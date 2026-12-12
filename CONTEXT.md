@@ -11,6 +11,12 @@ Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `ta
 - **Downstream & Icon Patterns:** `SCA`, `Argo Deploy`, configurable `downstreamStagePatterns`, plus `enableJobPageView` and `customIconMappings` (`regex=iconKey`) in `FleetStagesConfiguration`.
 - **Frontend & CSP:** Vanilla ES6 Modules + inline SVG + Jenkins Design Library CSS tokens (`--button-background`, `--card-background`, `--panel-background`, `--background`, `--input-background`, `--text-color`, etc. + `data-theme="dark"` / `prefers-color-scheme: dark` fallbacks). Strict Jenkins CSP compliance: zero inline `<script>` tags in `.jelly`, zero inline `onclick=`/`onmouseenter=` attributes, config passed via `#jfs-root` `data-*` attributes, Jenkins CSRF Crumb on `@POST` actions, and safe DOM/XML escaping.
 
+## Build & Verification Commands (Docker + JS)
+- **Important (Windows Docker Sandbox):** `.\build.ps1` talks to Docker Desktop via `npipe:////./pipe/docker_engine`, which is blocked inside the default shell sandbox (`permission denied`). Always run `.\build.ps1` with `BypassSandbox: true` (or ask the user to approve outside-sandbox execution). Locally `mvn` is not installed.
+- **Targeted Java test:** `.\build.ps1 test "-Dtest=FleetStagesRestApiTest"` (or comma-separated test classes).
+- **Package `.hpi`:** `.\build.ps1 package -DskipTests` (or `.\build.ps1 package` for full suite) -> `target/fleet-stages.hpi`.
+- **JS syntax check (ES modules):** `Get-ChildItem src\main\webapp\js\*.js | ForEach-Object { node --check --input-type=module $_.FullName }` (always run after editing any `.js` file).
+
 ## Performance & Security Guarantees
 - Zero `Jenkins.getAllItems()` on HTTP requests: `FleetRunIndex` uses thread-safe `FolderRingBuffer` (300 runs per root folder) updated in `O(1)` by `FleetRunListener`, with non-blocking async warmup (`ensureWarmedUpAsync()`) and deterministic `warmupSync()`/`warmupFromFolder()`. Queued items are collected via `QueueRunCollector` (`Jenkins.get().getQueue().getItems()`).
 - Two-level `GraphCache`: synchronized LRU cache (500 entries, 6h TTL) for completed builds + `ConcurrentHashMap` 3s micro-cache for active builds.
