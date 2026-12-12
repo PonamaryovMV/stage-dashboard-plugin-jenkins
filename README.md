@@ -4,6 +4,24 @@
 
 ---
 
+## Скриншоты
+
+### Общий дашборд: массовые сбои, Subway-граф, `parallel`, `downstream` и `fleetNote`
+![Fleet Stages Dashboard](docs/images/dashboard.png)
+
+### Живой граф ресурсов Argo CD (Inline Tail Extension)
+![Argo CD Inline Tail](docs/images/argo-tail.png)
+
+### Переключатель `Timeline (Gantt)` и встроенное окно логов стадии
+| Timeline (Gantt) | Лог стадии с таймлайном шагов |
+| --- | --- |
+| ![Timeline Gantt](docs/images/timeline-gantt.png) | ![Stage Log Drawer](docs/images/stage-log.png) |
+
+### Встроенный блок на странице конкретного Pipeline (`WorkflowJob`)
+![Job Page Block](docs/images/job-page.png)
+
+---
+
 ## Основные возможности
 
 - **Три точки входа в UI Jenkins:**

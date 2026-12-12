@@ -13,11 +13,11 @@
 
     <groupId>io.jenkins.plugins</groupId>
     <artifactId>fleet-stages</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <packaging>hpi</packaging>
 
     <name>Jenkins Fleet Stages Plugin</name>
-    <url>https://github.com/jenkins-infra/fleet-stages-plugin</url>
+    <url>https://github.com/PonamaryovMV/stage-dashboard-plugin-jenkins</url>
 
     <licenses>
         <license>
@@ -30,7 +30,7 @@
         <jenkins.version>2.462.3</jenkins.version>
         <java.level>17</java.level>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <gitHubRepo>jenkinsci/fleet-stages-plugin</gitHubRepo>
+        <gitHubRepo>PonamaryovMV/stage-dashboard-plugin-jenkins</gitHubRepo>
     </properties>
 
     <dependencyManagement>
