@@ -4,6 +4,7 @@ import com.cloudbees.hudson.plugins.folder.AbstractFolder;
 import hudson.model.Action;
 import hudson.model.Item;
 import io.jenkins.plugins.fleetstages.api.FleetStagesRestApi;
+import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import java.util.Objects;
 
 /**
@@ -19,7 +20,9 @@ public class FleetStagesFolderAction implements Action {
 
     @Override
     public String getIconFileName() {
-        return "graph.png";
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        boolean allowed = cfg == null || cfg.hasDashboardAccess();
+        return (allowed && folder.hasPermission(Item.READ)) ? "graph.png" : null;
     }
 
     @Override
@@ -38,6 +41,11 @@ public class FleetStagesFolderAction implements Action {
 
     public String getFolderDisplayName() {
         return folder.getDisplayName();
+    }
+
+    public int getDefaultRunLimit() {
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        return cfg != null ? cfg.getDefaultRunLimit() : 5;
     }
 
     /**

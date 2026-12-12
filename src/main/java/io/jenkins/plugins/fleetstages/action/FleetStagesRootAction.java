@@ -4,6 +4,7 @@ import com.cloudbees.hudson.plugins.folder.AbstractFolder;
 import hudson.Extension;
 import hudson.model.RootAction;
 import io.jenkins.plugins.fleetstages.api.FleetStagesRestApi;
+import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import jenkins.model.Jenkins;
 
 /**
@@ -14,7 +15,8 @@ public class FleetStagesRootAction implements RootAction {
 
     @Override
     public String getIconFileName() {
-        return "graph.png";
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        return (cfg == null || cfg.hasDashboardAccess()) ? "graph.png" : null;
     }
 
     @Override
@@ -25,6 +27,11 @@ public class FleetStagesRootAction implements RootAction {
     @Override
     public String getUrlName() {
         return "fleet-stages";
+    }
+
+    public int getDefaultRunLimit() {
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        return cfg != null ? cfg.getDefaultRunLimit() : 5;
     }
 
     /**

@@ -8,6 +8,7 @@ import hudson.model.ItemGroup;
 import hudson.model.Result;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import io.jenkins.plugins.fleetstages.index.QueueRunCollector.SearchMatcher;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -158,8 +159,7 @@ public class FleetRunIndex {
         }
         String normFp = normalizeFilter(fpFilter);
         String normStatus = normalizeFilter(statusFilter);
-        String normQuery = (searchQuery != null && !searchQuery.isBlank())
-                ? searchQuery.trim().toLowerCase(Locale.ROOT) : null;
+        SearchMatcher matcher = QueueRunCollector.compileSearch(searchQuery);
 
         List<RunRef> matched = new ArrayList<>();
         for (RunRef ref : buffer.snapshot()) {
@@ -171,7 +171,7 @@ public class FleetRunIndex {
             boolean liveBuilding = run.isBuilding();
             String liveStatus = resolveRunStatus(run);
             if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
-            if (normQuery != null && !matchesQuery(ref, fp, normQuery)) continue;
+            if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null)) continue;
             matched.add(new RunRef(
                     ref.getKey(), ref.getJobFullName(), ref.getAppName(),
                     ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
@@ -189,8 +189,7 @@ public class FleetRunIndex {
             return Collections.emptyList();
         }
         String normStatus = normalizeFilter(statusFilter);
-        String normQuery = (searchQuery != null && !searchQuery.isBlank())
-                ? searchQuery.trim().toLowerCase(Locale.ROOT) : null;
+        SearchMatcher matcher = QueueRunCollector.compileSearch(searchQuery);
         int maxResults = Math.max(1, limit);
 
         List<RunRef> matched = new ArrayList<>();
@@ -201,7 +200,7 @@ public class FleetRunIndex {
             RunRef ref = new RunRef(
                     runKey(run), job.getFullName(), job.getName(),
                     run.getNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus);
-            if (normQuery != null && !matchesQuery(ref, "", normQuery)) continue;
+            if (matcher != null && !matcher.matches(ref.getAppName(), "", ref.getJobFullName(), ref.getBuildNumber(), null)) continue;
             matched.add(ref);
             if (matched.size() >= maxResults && !liveBuilding) break;
         }
@@ -283,12 +282,5 @@ public class FleetRunIndex {
 
     private static String normalizeFilter(String value) {
         return (value == null || value.isBlank() || "ALL".equalsIgnoreCase(value.trim())) ? null : value.trim();
-    }
-
-    private static boolean matchesQuery(RunRef ref, String fp, String queryLower) {
-        return ref.getAppName().toLowerCase(Locale.ROOT).contains(queryLower)
-                || fp.toLowerCase(Locale.ROOT).contains(queryLower)
-                || ref.getJobFullName().toLowerCase(Locale.ROOT).contains(queryLower)
-                || ("#" + ref.getBuildNumber()).contains(queryLower);
     }
 }

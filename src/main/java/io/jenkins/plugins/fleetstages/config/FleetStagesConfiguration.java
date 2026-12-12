@@ -1,9 +1,17 @@
 package io.jenkins.plugins.fleetstages.config;
 
 import hudson.Extension;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import jenkins.model.GlobalConfiguration;
+import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
 import org.kohsuke.stapler.StaplerRequest;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 
 /**
  * Global configuration for Jenkins Fleet Stages Plugin.
@@ -12,11 +20,14 @@ import org.kohsuke.stapler.StaplerRequest;
 public class FleetStagesConfiguration extends GlobalConfiguration {
 
     private int maxRunsPerFolder = 300;
-    private int defaultRunLimit = 25;
+    private int defaultRunLimit = 5;
     private int maxDownstreamDepth = 2;
     private String downstreamStagePatterns = "(?i).*(sca|argo\\s*deploy|deploy|security).*";
     private boolean enableJobPageView = true;
     private String customIconMappings = "";
+    private boolean allowAllAuthenticated = true;
+    private String allowedGroups = "";
+    private List<ArgoClusterConfig> argoClusters = new ArrayList<>();
 
     public FleetStagesConfiguration() {
         load();
@@ -40,7 +51,7 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     }
 
     public void setDefaultRunLimit(int defaultRunLimit) {
-        this.defaultRunLimit = Math.max(5, Math.min(100, defaultRunLimit));
+        this.defaultRunLimit = Math.max(1, Math.min(100, defaultRunLimit));
         save();
     }
 
@@ -80,8 +91,103 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
         save();
     }
 
+    public boolean isAllowAllAuthenticated() {
+        return allowAllAuthenticated;
+    }
+
+    public void setAllowAllAuthenticated(boolean allowAllAuthenticated) {
+        this.allowAllAuthenticated = allowAllAuthenticated;
+        save();
+    }
+
+    public String getAllowedGroups() {
+        return allowedGroups;
+    }
+
+    public void setAllowedGroups(String allowedGroups) {
+        this.allowedGroups = allowedGroups != null ? allowedGroups : "";
+        save();
+    }
+
+    public List<ArgoClusterConfig> getArgoClusters() {
+        return argoClusters != null ? argoClusters : new ArrayList<>();
+    }
+
+    public void setArgoClusters(List<ArgoClusterConfig> argoClusters) {
+        this.argoClusters = argoClusters != null ? new ArrayList<>(argoClusters) : new ArrayList<>();
+        save();
+    }
+
+    /**
+     * Resolves an Argo CD cluster config by exact {@code env.CLUSTER_NAME_ARGOCD} (trimmed, case-insensitive).
+     */
+    public ArgoClusterConfig findClusterByName(String clusterName) {
+        if (clusterName == null || clusterName.isBlank() || argoClusters == null) {
+            return null;
+        }
+        String needle = clusterName.trim();
+        for (ArgoClusterConfig cluster : argoClusters) {
+            if (cluster != null && cluster.getClusterName() != null
+                    && cluster.getClusterName().trim().equalsIgnoreCase(needle)) {
+                return cluster;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Checks FR-24 global dashboard/API access restriction by group or user name.
+     */
+    public boolean hasDashboardAccess() {
+        if (allowAllAuthenticated) {
+            return true;
+        }
+        Jenkins jenkins = Jenkins.getInstanceOrNull();
+        if (jenkins == null || jenkins.hasPermission(Jenkins.ADMINISTER)) {
+            return true;
+        }
+        Set<String> allowed = parseAllowedEntries(allowedGroups);
+        if (allowed.isEmpty()) {
+            return false;
+        }
+        Authentication auth = Jenkins.getAuthentication2();
+        if (auth == null) {
+            return false;
+        }
+        String name = auth.getName();
+        if (name != null && allowed.contains(name.trim().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if (authority != null && authority.getAuthority() != null) {
+                String authName = authority.getAuthority().trim().toLowerCase(Locale.ROOT);
+                if (allowed.contains(authName)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> parseAllowedEntries(String raw) {
+        Set<String> entries = new HashSet<>();
+        if (raw == null || raw.isBlank()) {
+            return entries;
+        }
+        for (String part : raw.split(",")) {
+            String trimmed = part.trim().toLowerCase(Locale.ROOT);
+            if (!trimmed.isEmpty()) {
+                entries.add(trimmed);
+            }
+        }
+        return entries;
+    }
+
     @Override
     public boolean configure(StaplerRequest req, JSONObject json) throws FormException {
+        if (!json.has("argoClusters")) {
+            this.argoClusters = new ArrayList<>();
+        }
         req.bindJSON(this, json);
         save();
         return true;

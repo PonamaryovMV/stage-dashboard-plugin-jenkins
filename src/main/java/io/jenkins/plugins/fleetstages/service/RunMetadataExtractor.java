@@ -3,19 +3,25 @@ package io.jenkins.plugins.fleetstages.service;
 import hudson.EnvVars;
 import hudson.model.Action;
 import hudson.model.Cause;
+import hudson.model.ParameterValue;
+import hudson.model.ParametersAction;
 import hudson.model.TaskListener;
 import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.jenkinsci.plugins.workflow.support.actions.EnvironmentAction;
 
 /**
- * Package-private helper extracting cause summary and optional Git branch/commit metadata
- * without adding a hard plugin dependency on the git plugin.
+ * Package-private helper extracting cause summary, Git metadata, Argo CD tags,
+ * and {@code TAG_FLEET_SORT_*} tags without adding hard plugin dependencies.
  */
 final class RunMetadataExtractor {
 
     private static final String BUILD_DATA_CLASS = "hudson.plugins.git.util.BuildData";
+    private static final String TAG_PREFIX = "TAG_FLEET_SORT_";
 
     private RunMetadataExtractor() {
     }
@@ -27,48 +33,95 @@ final class RunMetadataExtractor {
         return StageNodeSupport.sanitizeErrorSummary(causes.get(0).getShortDescription());
     }
 
-    static GitInfo extractGitInfo(WorkflowRun run) {
+    static RunEnvInfo extractEnvInfo(WorkflowRun run) {
         if (run == null) {
-            return new GitInfo(null, null);
+            return new RunEnvInfo(null, null, null, null, Map.of());
         }
         String branch = null;
         String commitShort = null;
 
         for (Action action : run.getAllActions()) {
             if (action != null && BUILD_DATA_CLASS.equals(action.getClass().getName())) {
-                GitInfo fromAction = readGitBuildDataViaReflection(action);
+                RunEnvInfo fromAction = readGitBuildDataViaReflection(action);
                 branch = fromAction.branch;
                 commitShort = fromAction.commitShort;
-                if (branch != null || commitShort != null) {
-                    break;
+                if (branch != null || commitShort != null) break;
+            }
+        }
+
+        String clusterName = null;
+        String argoAppName = null;
+        Map<String, String> tags = new TreeMap<>();
+
+        ParametersAction params = run.getAction(ParametersAction.class);
+        if (params != null) {
+            clusterName = readParamString(params, "CLUSTER_NAME_ARGOCD");
+            argoAppName = readParamString(params, "APPLICATION_NAME_ARGOCD");
+            for (ParameterValue pv : params.getParameters()) {
+                if (pv != null && pv.getName() != null && pv.getValue() != null) {
+                    putTagIfPrefixed(tags, pv.getName(), String.valueOf(pv.getValue()));
                 }
             }
         }
 
-        if (branch == null || commitShort == null) {
+        try {
+            EnvVars env = run.getEnvironment(TaskListener.NULL);
+            if (env != null) {
+                if (branch == null) branch = cleanBranch(firstNonBlank(env.get("GIT_BRANCH"), env.get("BRANCH_NAME")));
+                if (commitShort == null) commitShort = shortenSha(env.get("GIT_COMMIT"));
+                if (clusterName == null) clusterName = cleanText(env.get("CLUSTER_NAME_ARGOCD"));
+                if (argoAppName == null) argoAppName = cleanText(env.get("APPLICATION_NAME_ARGOCD"));
+                collectTagsFromMap(tags, env);
+            }
+        } catch (IOException | InterruptedException | RuntimeException ignored) {
+            if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
+        }
+
+        EnvironmentAction envAction = run.getAction(EnvironmentAction.class);
+        if (envAction != null) {
             try {
-                EnvVars env = run.getEnvironment(TaskListener.NULL);
-                if (branch == null) {
-                    branch = cleanBranch(firstNonBlank(env.get("GIT_BRANCH"), env.get("BRANCH_NAME")));
-                }
-                if (commitShort == null) {
-                    commitShort = shortenSha(env.get("GIT_COMMIT"));
+                EnvVars actionEnv = envAction.getEnvironment();
+                if (actionEnv != null) {
+                    String aCluster = cleanText(actionEnv.get("CLUSTER_NAME_ARGOCD"));
+                    String aApp = cleanText(actionEnv.get("APPLICATION_NAME_ARGOCD"));
+                    if (aCluster != null) clusterName = aCluster;
+                    if (aApp != null) argoAppName = aApp;
+                    if (branch == null) branch = cleanBranch(firstNonBlank(actionEnv.get("GIT_BRANCH"), actionEnv.get("BRANCH_NAME")));
+                    if (commitShort == null) commitShort = shortenSha(actionEnv.get("GIT_COMMIT"));
+                    collectTagsFromMap(tags, actionEnv);
                 }
             } catch (IOException | InterruptedException | RuntimeException ignored) {
-                if (Thread.currentThread().isInterrupted()) {
-                    Thread.currentThread().interrupt();
-                }
+                if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
             }
         }
-        return new GitInfo(branch, commitShort);
+
+        return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, tags);
     }
 
-    private static GitInfo readGitBuildDataViaReflection(Action action) {
+    private static void collectTagsFromMap(Map<String, String> tags, Map<String, String> source) {
+        for (Map.Entry<String, String> entry : source.entrySet()) {
+            putTagIfPrefixed(tags, entry.getKey(), entry.getValue());
+        }
+    }
+
+    private static void putTagIfPrefixed(Map<String, String> tags, String key, String value) {
+        if (key == null || !key.startsWith(TAG_PREFIX)) return;
+        String tagKey = key.substring(TAG_PREFIX.length()).trim();
+        String tagVal = cleanText(value);
+        if (!tagKey.isEmpty() && tagVal != null) {
+            tags.put(tagKey, tagVal);
+        }
+    }
+
+    private static String readParamString(ParametersAction params, String name) {
+        ParameterValue pv = params.getParameter(name);
+        return (pv != null && pv.getValue() != null) ? cleanText(String.valueOf(pv.getValue())) : null;
+    }
+
+    private static RunEnvInfo readGitBuildDataViaReflection(Action action) {
         try {
             Object rev = action.getClass().getMethod("getLastBuiltRevision").invoke(action);
-            if (rev == null) {
-                return new GitInfo(null, null);
-            }
+            if (rev == null) return new RunEnvInfo(null, null, null, null, Map.of());
             Object shaObj = rev.getClass().getMethod("getSha1String").invoke(rev);
             String commitShort = shaObj instanceof String ? shortenSha((String) shaObj) : null;
             String branch = null;
@@ -79,38 +132,34 @@ final class RunMetadataExtractor {
                         Object nameObj = b.getClass().getMethod("getName").invoke(b);
                         if (nameObj instanceof String) {
                             branch = cleanBranch((String) nameObj);
-                            if (branch != null) {
-                                break;
-                            }
+                            if (branch != null) break;
                         }
                     }
                 }
             }
-            return new GitInfo(branch, commitShort);
+            return new RunEnvInfo(branch, commitShort, null, null, Map.of());
         } catch (ReflectiveOperationException | RuntimeException ex) {
-            return new GitInfo(null, null);
+            return new RunEnvInfo(null, null, null, null, Map.of());
         }
     }
 
-    private static String cleanBranch(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
+    private static String cleanText(String raw) {
+        if (raw == null) return null;
         String trimmed = raw.trim();
-        if (trimmed.startsWith("refs/remotes/origin/")) {
-            return trimmed.substring("refs/remotes/origin/".length());
-        }
-        if (trimmed.startsWith("origin/")) {
-            return trimmed.substring("origin/".length());
-        }
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static String cleanBranch(String raw) {
+        String trimmed = cleanText(raw);
+        if (trimmed == null) return null;
+        if (trimmed.startsWith("refs/remotes/origin/")) return trimmed.substring("refs/remotes/origin/".length());
+        if (trimmed.startsWith("origin/")) return trimmed.substring("origin/".length());
         return trimmed;
     }
 
     private static String shortenSha(String sha) {
-        if (sha == null || sha.isBlank()) {
-            return null;
-        }
-        String trimmed = sha.trim();
+        String trimmed = cleanText(sha);
+        if (trimmed == null) return null;
         return trimmed.length() > 7 ? trimmed.substring(0, 7) : trimmed;
     }
 
@@ -120,13 +169,20 @@ final class RunMetadataExtractor {
         return null;
     }
 
-    static final class GitInfo {
+    static final class RunEnvInfo {
         final String branch;
         final String commitShort;
+        final String clusterName;
+        final String argoAppName;
+        final Map<String, String> tags;
 
-        private GitInfo(String branch, String commitShort) {
+        private RunEnvInfo(
+                String branch, String commitShort, String clusterName, String argoAppName, Map<String, String> tags) {
             this.branch = branch;
             this.commitShort = commitShort;
+            this.clusterName = clusterName;
+            this.argoAppName = argoAppName;
+            this.tags = tags;
         }
     }
 }

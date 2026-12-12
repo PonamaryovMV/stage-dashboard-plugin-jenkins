@@ -98,6 +98,14 @@ export function isHubExpanded(runUid, stage, idx, hubOverrides, hubMode = 'auto'
   });
 }
 
+export function isArgoExpanded(runUid, hubOverrides, hubMode = 'auto') {
+  const key = `${runUid}::argo`;
+  if (hubOverrides && hubOverrides.has(key)) return hubOverrides.get(key);
+  if (hubMode === 'none' || hubMode === 'collapse') return false;
+  if (hubMode === 'all' || hubMode === 'expand') return true;
+  return true;
+}
+
 export function buildBranchPath(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext) {
   const dy = branchY - yMain;
   const vertX1 = hubRightX + ARC_R;

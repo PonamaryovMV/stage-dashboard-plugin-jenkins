@@ -5,7 +5,7 @@
             <f:number default="300"/>
         </f:entry>
         <f:entry title="Default API Runs Limit" field="defaultRunLimit">
-            <f:number default="25"/>
+            <f:number default="5"/>
         </f:entry>
         <f:entry title="Max Downstream Depth" field="maxDownstreamDepth">
             <f:number default="2"/>
@@ -18,6 +18,15 @@
         </f:entry>
         <f:entry title="Custom Stage Icon Mappings (regex=iconKey per line)" field="customIconMappings">
             <f:textarea/>
+        </f:entry>
+        <f:entry title="Allow All Authenticated Users (with Item.READ)" field="allowAllAuthenticated">
+            <f:checkbox default="true"/>
+        </f:entry>
+        <f:entry title="Allowed Groups / Users (comma-separated, when restricted)" field="allowedGroups">
+            <f:textbox/>
+        </f:entry>
+        <f:entry title="Argo CD Clusters">
+            <f:repeatableProperty field="argoClusters" add="Add Argo CD Cluster"/>
         </f:entry>
     </f:section>
 </j:jelly>

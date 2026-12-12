@@ -20,6 +20,8 @@ const NOISE_RE = /^\s*(?:\[[^\]]+\]\s*)?(?:Downloading from|Downloaded from|Prog
 const ICON_PATHS = {
   pause: ['M5 3v8M9 3v8'],
   play: ['M4 3l7 4-7 4z'],
+  stop: ['M4 4h6v6H4z'],
+  edit: ['M9 2.5l2.5 2.5L4.5 12H2V9.5z', 'M7.5 4l2.5 2.5'],
   refresh: ['M11.5 5A4.5 4.5 0 1 0 12 8', 'M12 2.5V5H9.5'],
   expand: ['M3 5l4 4 4-4', 'M3 8.5l4 4 4-4'],
   collapse: ['M3 9l4-4 4 4', 'M3 5.5l4-4 4 4'],

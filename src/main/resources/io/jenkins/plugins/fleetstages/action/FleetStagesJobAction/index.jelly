@@ -15,7 +15,8 @@
                  data-api-runs="api/runs"
                  data-root-url="${rootURL}"
                  data-title="${it.displayName}"
-                 data-compact="true">
+                 data-compact="true"
+                 data-limit="${it.defaultRunLimit}">
                 <div class="jfs-loading">Loading Fleet Stages...</div>
             </div>
             <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js"></script>

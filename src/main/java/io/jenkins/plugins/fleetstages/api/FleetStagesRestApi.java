@@ -13,25 +13,32 @@ import hudson.security.ACLContext;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
 import io.jenkins.plugins.fleetstages.index.RunRef;
+import io.jenkins.plugins.fleetstages.model.FailureClusterDto;
 import io.jenkins.plugins.fleetstages.model.FleetRunsResponse;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageLogDto;
+import io.jenkins.plugins.fleetstages.service.ArgoCdService;
 import io.jenkins.plugins.fleetstages.service.DownstreamStageAssembler;
+import io.jenkins.plugins.fleetstages.service.FailureClusterDetector;
+import io.jenkins.plugins.fleetstages.service.FleetI18nService;
 import io.jenkins.plugins.fleetstages.service.StageLogService;
 import io.jenkins.plugins.fleetstages.service.StageTreeExtractor;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.servlet.http.HttpServletResponse;
 import jenkins.model.Jenkins;
-import net.sf.json.JSONObject;
+import org.jenkinsci.plugins.workflow.cps.replay.ReplayAction;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.kohsuke.stapler.HttpResponse;
+import org.kohsuke.stapler.HttpResponses;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.Stapler;
 import org.kohsuke.stapler.StaplerRequest;
@@ -40,7 +47,7 @@ import org.kohsuke.stapler.verb.GET;
 import org.kohsuke.stapler.verb.POST;
 
 /**
- * Stapler REST endpoints for Fleet Stages ({@code runs}, {@code stage-log}, {@code abort}, {@code rebuild}).
+ * Stapler REST endpoints for Fleet Stages ({@code runs}, {@code stage-log}, {@code abort}, {@code rebuild}, {@code presets}).
  */
 public class FleetStagesRestApi {
 
@@ -70,26 +77,35 @@ public class FleetStagesRestApi {
             @QueryParameter String fp,
             @QueryParameter String status,
             @QueryParameter String q,
+            @QueryParameter String tag,
             @QueryParameter(fixEmpty = true) Integer limit,
             @QueryParameter(fixEmpty = true) Integer maxDepth) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
 
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
-        int defaultLimit = cfg != null ? cfg.getDefaultRunLimit() : 25;
+        int defaultLimit = cfg != null ? cfg.getDefaultRunLimit() : 5;
         int defaultDepth = cfg != null ? cfg.getMaxDownstreamDepth() : DownstreamStageAssembler.DEFAULT_MAX_DEPTH;
         int effectiveLimit = clamp((limit != null && limit > 0) ? limit : defaultLimit, 1, 100);
         int effectiveMaxDepth = clamp(maxDepth != null ? maxDepth : defaultDepth, 0, 3);
+        boolean hasTagFilter = tag != null && !tag.isBlank() && !"ALL".equalsIgnoreCase(tag.trim());
+        int fetchLimit = hasTagFilter ? Math.max(effectiveLimit, 100) : effectiveLimit;
 
         FleetRunIndex index = FleetRunIndex.get();
         String rootFolderFullName = folder != null ? folder.getFullName() : "";
         List<RunRef> refs = jobScope != null
-                ? index.getRecentRunsForJob(jobScope, status, q, effectiveLimit)
-                : index.getRecentRuns(folder, fp, status, q, effectiveLimit);
+                ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit)
+                : index.getRecentRuns(folder, fp, status, q, fetchLimit);
         List<String> folders = jobScope != null ? Collections.emptyList() : index.getChildFolderNames(folder);
 
-        List<RunGraphDto> runs = new ArrayList<>(
-                index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix()));
+        Set<String> availableTags = new TreeSet<>();
+        List<RunGraphDto> runs = new ArrayList<>();
+        for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix())) {
+            FleetPresetSupport.collectAvailableTags(qRun, availableTags);
+            if (!hasTagFilter || FleetPresetSupport.matchesTagFilter(qRun, tag)) {
+                runs.add(qRun);
+            }
+        }
 
         for (RunRef ref : refs) {
             WorkflowJob job = jenkins.getItemByFullName(ref.getJobFullName(), WorkflowJob.class);
@@ -104,7 +120,13 @@ public class FleetStagesRestApi {
                     rootFolderFullName, ref.getJobFullName(), ref.getAppName(), ref.getBuildNumber());
             boolean canAbort = run.isBuilding() && job.hasPermission(Item.CANCEL);
             boolean canRebuild = !run.isBuilding() && job.hasPermission(Item.BUILD) && job.isBuildable();
-            runs.add(graph.withScopeAndPermissions(expectedUid, expectedFp, canAbort, canRebuild));
+            RunGraphDto scoped = graph.withScopeAndPermissions(expectedUid, expectedFp, canAbort, canRebuild);
+            FleetPresetSupport.collectAvailableTags(scoped, availableTags);
+            if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(scoped, tag)) {
+                continue;
+            }
+            ArgoCdService.enrichRun(run, scoped);
+            runs.add(scoped);
         }
 
         runs.sort(Comparator
@@ -117,8 +139,14 @@ public class FleetStagesRestApi {
         }
 
         boolean hasRunning = runs.stream().anyMatch(r -> r.isBuilding() || r.isQueued());
-        FleetRunsResponse response = new FleetRunsResponse(System.currentTimeMillis(), hasRunning, folders, runs);
-        return jsonResponse(HttpServletResponse.SC_OK, response.toJson().toString());
+        List<FailureClusterDto> clusters = FailureClusterDetector.detect(runs);
+        FleetRunsResponse response = new FleetRunsResponse(
+                System.currentTimeMillis(), hasRunning, folders,
+                new ArrayList<>(availableTags), clusters, runs);
+        StaplerRequest req = Stapler.getCurrentRequest();
+        Locale locale = req != null ? req.getLocale() : Locale.ENGLISH;
+        response.setI18n(FleetI18nService.messagesFor(locale));
+        return FleetPresetSupport.jsonResponse(HttpServletResponse.SC_OK, response.toJson().toString());
     }
 
     @GET
@@ -132,25 +160,20 @@ public class FleetStagesRestApi {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
         if (job == null || job.isBlank() || nodeId == null || nodeId.isBlank() || build <= 0) {
-            return jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing or invalid job, build, or nodeId");
+            return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing or invalid job, build, or nodeId");
         }
         WorkflowJob wfJob = jenkins.getItemByFullName(job, WorkflowJob.class);
-        if (wfJob == null) {
-            return jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
-        }
+        if (wfJob == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
         wfJob.checkPermission(Item.READ);
         WorkflowRun run = wfJob.getBuildByNumber(build);
-        if (run == null) {
-            return jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
-        }
+        if (run == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
+
         int defaultBudget = Boolean.TRUE.equals(full)
-                ? StageLogService.FULL_MAX_BYTES
-                : StageLogService.DEFAULT_MAX_BYTES;
+                ? StageLogService.FULL_MAX_BYTES : StageLogService.DEFAULT_MAX_BYTES;
         int effectiveMaxBytes = clamp(
-                (maxBytes != null && maxBytes > 0) ? maxBytes : defaultBudget,
-                1, MAX_STAGE_LOG_BYTES);
+                (maxBytes != null && maxBytes > 0) ? maxBytes : defaultBudget, 1, MAX_STAGE_LOG_BYTES);
         StageLogDto dto = StageLogService.getStageLog(run, nodeId, effectiveMaxBytes);
-        return jsonResponse(HttpServletResponse.SC_OK, dto.toJson().toString());
+        return FleetPresetSupport.jsonResponse(HttpServletResponse.SC_OK, dto.toJson().toString());
     }
 
     @POST
@@ -161,47 +184,33 @@ public class FleetStagesRestApi {
             @QueryParameter(fixEmpty = true) Long queueId) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
-        if (job == null || job.isBlank()) {
-            return jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing job");
-        }
+        if (job == null || job.isBlank()) return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing job");
         WorkflowJob wfJob = jenkins.getItemByFullName(job, WorkflowJob.class);
-        if (wfJob == null) {
-            return jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
-        }
+        if (wfJob == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
         wfJob.checkPermission(Item.CANCEL);
 
         if (queueId != null && queueId > 0L) {
             Queue.Item item = jenkins.getQueue().getItem(queueId);
-            if (item != null && wfJob.equals(item.task)) {
-                jenkins.getQueue().cancel(item);
-            }
-            return okJson(false);
+            if (item != null && wfJob.equals(item.task)) jenkins.getQueue().cancel(item);
+            return FleetPresetSupport.okJson(false);
         }
-        if (build <= 0) {
-            return jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing build or queueId");
-        }
+        if (build <= 0) return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing build or queueId");
         WorkflowRun run = wfJob.getBuildByNumber(build);
-        if (run == null) {
-            return jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
-        }
+        if (run == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
         if (run.isBuilding()) {
             try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
                 run.doTerm();
-                if (run.isBuilding()) {
-                    Thread.sleep(250);
-                }
-                if (run.isBuilding()) {
-                    run.doKill();
-                }
+                if (run.isBuilding()) Thread.sleep(250);
+                if (run.isBuilding()) run.doKill();
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                return jsonError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Interrupted while aborting build");
+                return FleetPresetSupport.jsonError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Interrupted while aborting build");
             } catch (Exception ex) {
                 LOGGER.log(Level.WARNING, "doAbort failed", ex);
-                return jsonError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed to abort build");
+                return FleetPresetSupport.jsonError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed to abort build");
             }
         }
-        return okJson(false);
+        return FleetPresetSupport.okJson(false);
     }
 
     @POST
@@ -210,65 +219,71 @@ public class FleetStagesRestApi {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
         if (job == null || job.isBlank() || build <= 0) {
-            return jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing job or build");
+            return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing job or build");
         }
         WorkflowJob wfJob = jenkins.getItemByFullName(job, WorkflowJob.class);
-        if (wfJob == null) {
-            return jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
-        }
+        if (wfJob == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
         wfJob.checkPermission(Item.BUILD);
-        if (!wfJob.isBuildable()) {
-            return jsonError(HttpServletResponse.SC_BAD_REQUEST, "Job is disabled");
-        }
+        if (!wfJob.isBuildable()) return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Job is disabled");
         WorkflowRun run = wfJob.getBuildByNumber(build);
-        if (run == null) {
-            return jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
+        if (run == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
+
+        ReplayAction replay = run.getAction(ReplayAction.class);
+        if (replay != null && (replay.isRebuildEnabled() || replay.isEnabled()) && replay.getOriginalScript() != null) {
+            Queue.Item queuedItem = replay.run2(replay.getOriginalScript(), replay.getOriginalLoadedScripts());
+            return FleetPresetSupport.okJson(queuedItem != null);
         }
         List<Action> actions = new ArrayList<>();
         ParametersAction params = run.getAction(ParametersAction.class);
-        if (params != null) {
-            actions.add(params);
-        }
+        if (params != null) actions.add(params);
         actions.add(new CauseAction(new Cause.UserIdCause()));
         QueueTaskFuture<WorkflowRun> future = wfJob.scheduleBuild2(0, actions.toArray(new Action[0]));
-        return okJson(future != null);
+        return FleetPresetSupport.okJson(future != null);
+    }
+
+    @POST
+    @WebMethod(name = "replay")
+    public HttpResponse doReplay(@QueryParameter String job, @QueryParameter int build) {
+        return doRebuild(job, build);
+    }
+
+    @GET
+    @WebMethod(name = "presets")
+    public HttpResponse doPresets() {
+        checkRootPermission(Jenkins.get());
+        return FleetPresetSupport.getPresetsResponse();
+    }
+
+    @POST
+    @WebMethod(name = "save-preset")
+    public HttpResponse doSavePreset(@QueryParameter String name, @QueryParameter String pattern) {
+        checkRootPermission(Jenkins.get());
+        return FleetPresetSupport.savePreset(name, pattern);
+    }
+
+    @POST
+    @WebMethod(name = "delete-preset")
+    public HttpResponse doDeletePreset(@QueryParameter String id) {
+        checkRootPermission(Jenkins.get());
+        return FleetPresetSupport.deletePreset(id);
+    }
+
+    @GET
+    @WebMethod(name = "events")
+    public HttpResponse doEvents() {
+        checkRootPermission(Jenkins.get());
+        String scope = jobScope != null
+                ? jobScope.getFullName()
+                : (folder != null ? folder.getFullName() + "/" : "");
+        return FleetPresetSupport.streamEvents(scope);
     }
 
     private void checkRootPermission(Jenkins jenkins) {
-        if (jobScope != null) {
-            jobScope.checkPermission(Item.READ);
-        } else if (folder != null) {
-            folder.checkPermission(Item.READ);
-        } else {
-            jenkins.checkPermission(Jenkins.READ);
-        }
-    }
-
-    private static HttpResponse okJson(boolean includeQueued) {
-        JSONObject obj = new JSONObject();
-        obj.put("ok", true);
-        if (includeQueued) {
-            obj.put("queued", true);
-        }
-        return jsonResponse(HttpServletResponse.SC_OK, obj.toString());
-    }
-
-    private static HttpResponse jsonError(int status, String message) {
-        JSONObject err = new JSONObject();
-        err.put("error", message);
-        return jsonResponse(status, err.toString());
-    }
-
-    private static HttpResponse jsonResponse(int status, String jsonBody) {
-        return (req, rsp, node) -> {
-            rsp.setStatus(status);
-            rsp.setCharacterEncoding("UTF-8");
-            rsp.setContentType("application/json;charset=UTF-8");
-            rsp.setHeader("Cache-Control", "no-store");
-            byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
-            rsp.setContentLength(bytes.length);
-            rsp.getOutputStream().write(bytes);
-        };
+        if (jobScope != null) jobScope.checkPermission(Item.READ);
+        else if (folder != null) folder.checkPermission(Item.READ);
+        else jenkins.checkPermission(Jenkins.READ);
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        if (cfg != null && !cfg.hasDashboardAccess()) throw HttpResponses.forbidden();
     }
 
     private static String resolveContextPrefix() {

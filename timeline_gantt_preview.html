@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Переключатель Subway ↔ Timeline (Gantt)</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .tabular { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-4 sm:p-6">
+  <div class="max-w-[1160px] mx-auto space-y-4">
+
+    <!-- Toolbar Preview -->
+    <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[var(--card-border)]">
+      <div>
+        <h1 class="text-base font-semibold">Переключатель <code>Subway ↔ Timeline (Gantt)</code></h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          Один и тот же запуск <b>payments-api #412</b> (общая длительность <code>29s</code>): в режиме <b>Timeline</b> сразу видно, какая ветка держит весь билд.
+        </p>
+      </div>
+      <div class="inline-flex rounded-lg border border-[var(--card-border)] bg-[var(--card)] p-0.5" id="mode-btns"></div>
+    </div>
+
+    <!-- Run Card -->
+    <section class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--card-border)] text-xs">
+        <div class="flex items-center gap-2 font-semibold">
+          <span class="w-2.5 h-2.5 rounded-full inline-block" style="background:var(--warning)"></span>
+          <span>payments-api</span>
+          <span class="font-mono text-[var(--muted-foreground)] font-normal">#412</span>
+          <span class="text-[var(--muted-foreground)] font-normal">· ФП-Платежи · 29s</span>
+        </div>
+        <div class="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)]">
+          <span class="px-2 py-0.5 rounded border border-[var(--card-border)] font-mono">agent: k8s-12</span>
+          <span class="px-2 py-0.5 rounded font-medium" style="color:var(--warning); background:color-mix(in srgb, var(--warning) 14%, transparent)">UNSTABLE · SCA</span>
+        </div>
+      </div>
+
+      <div id="view-body" class="overflow-x-auto"></div>
+    </section>
+
+  </div>
+
+  <script>
+    let mode = 'timeline'; // 'subway' | 'timeline'
+
+    // Timeline data (start/end in seconds, total = 29s)
+    const ROWS = [
+      { label: 'Checkout', start: 0, dur: 2, st: 'ok', kind: 'stage' },
+      { label: 'Build Services', start: 2, dur: 8, st: 'ok', kind: 'group', note: 'critical path: +5s wait' },
+      { label: '↳ Build: api (Compile + Docker)', start: 2, dur: 8, st: 'ok', kind: 'parallel', critical: true },
+      { label: '↳ Build: consumer', start: 2, dur: 3, st: 'ok', kind: 'parallel' },
+      { label: 'SCA (Downstream)', start: 10, dur: 11, st: 'warn', kind: 'group', note: 'bottleneck: 11s' },
+      { label: '↳ test2 #2 ↗ (Git + Sync + Pods)', start: 10, dur: 6, st: 'ok', kind: 'downstream' },
+      { label: '↳ test2 #3 ↗ (Coverage 76%)', start: 10, dur: 11, st: 'warn', kind: 'downstream', critical: true },
+      { label: 'UnitTest', start: 21, dur: 5, st: 'ok', kind: 'group' },
+      { label: '↳ unit-fast', start: 21, dur: 2, st: 'ok', kind: 'parallel' },
+      { label: '↳ unit-db', start: 21, dur: 5, st: 'ok', kind: 'parallel', critical: true },
+      { label: 'Argo Deploy', start: 26, dur: 3, st: 'ok', kind: 'stage' }
+    ];
+    const TOTAL = 29;
+
+    function colFor(st) {
+      if (st === 'warn') return 'var(--warning)';
+      if (st === 'fail') return 'var(--error)';
+      return 'var(--success)';
+    }
+
+    function renderTimeline() {
+      const ticks = [0, 5, 10, 15, 20, 25, 29];
+      const leftW = 248;
+      const chartW = 760;
+      const svgW = leftW + chartW + 30;
+      const rowH = 30;
+      const topPad = 28;
+      const svgH = topPad + ROWS.length * rowH + 16;
+
+      let grid = '';
+      for (const t of ticks) {
+        const x = leftW + (t / TOTAL) * chartW;
+        grid += `
+          <line x1="${x}" y1="${topPad - 6}" x2="${x}" y2="${svgH - 8}" stroke="var(--card-border)" stroke-width="1" stroke-dasharray="3 3"/>
+          <text x="${x}" y="14" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" style="font-size:10.5px" font-family="monospace">${t}s</text>
+        `;
+      }
+
+      let rowsSvg = '';
+      ROWS.forEach((r, idx) => {
+        const y = topPad + idx * rowH;
+        const barX = leftW + (r.start / TOTAL) * chartW;
+        const barW = Math.max(8, (r.dur / TOTAL) * chartW);
+        const col = colFor(r.st);
+        const isGroup = r.kind === 'group';
+        const isDs = r.kind === 'downstream';
+        const isChild = r.kind === 'parallel' || isDs;
+
+        if (idx % 2 === 1) {
+          rowsSvg += `<rect x="0" y="${y}" width="${svgW}" height="${rowH}" rx="4" fill="var(--background)" fill-opacity="0.35"/>`;
+        }
+
+        const labelCol = r.st === 'warn' ? 'var(--warning)' : isDs ? 'var(--primary)' : isChild ? 'var(--muted-foreground)' : 'var(--foreground)';
+        rowsSvg += `<text x="${isChild ? 18 : 8}" y="${y + 19}" fill="${labelCol}" font-size="12" style="font-size:${isChild ? '11px' : '11.5px'}" font-weight="${isGroup || !isChild ? '600' : '500'}">${r.label}</text>`;
+
+        if (isGroup) {
+          // Bracket bar spanning group
+          rowsSvg += `
+            <rect x="${barX}" y="${y + 10}" width="${barW}" height="10" rx="5" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-opacity="0.5" stroke-width="1"/>
+            <text x="${barX + barW + 8}" y="${y + 19}" fill="${col}" font-size="12" style="font-size:10.5px" font-family="monospace" font-weight="600">${r.dur}s${r.note ? ` · ${r.note}` : ''}</text>
+          `;
+        } else {
+          const strokeDash = isDs ? ' stroke-dasharray="4 2"' : '';
+          rowsSvg += `
+            <rect x="${barX}" y="${y + 6}" width="${barW}" height="18" rx="5" fill="${col}" fill-opacity="${r.critical ? '0.85' : '0.42'}"${isDs ? ` stroke="var(--primary)" stroke-width="1.3"${strokeDash}` : ''}/>
+            <text x="${barX + barW + 8}" y="${y + 19}" fill="${r.critical ? col : 'var(--muted-foreground)'}" font-size="12" style="font-size:10.5px" font-family="monospace" font-weight="${r.critical ? '700' : '500'}">${r.dur}s${r.critical ? ' ★' : ''}</text>
+          `;
+        }
+      });
+
+      return `<svg viewBox="0 0 ${svgW} ${svgH}" class="w-full h-auto" style="min-width:740px">${grid}${rowsSvg}</svg>`;
+    }
+
+    function renderSubway() {
+      const ym = 66;
+      const node = (x, y, name, dur, st = 'ok') => {
+        const col = colFor(st);
+        return `
+          <text x="${x}" y="${y-18}" text-anchor="middle" fill="${st==='warn'?col:'var(--muted-foreground)'}" font-size="12" style="font-size:11px" font-weight="${st==='warn'?'700':'500'}">${name}</text>
+          <circle cx="${x}" cy="${y}" r="11" fill="var(--card)" stroke="${col}" stroke-width="2.2"/>
+          <text x="${x}" y="${y+23}" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" style="font-size:10.5px" font-family="monospace">${dur}</text>
+        `;
+      };
+      return `<svg viewBox="0 0 980 228" class="w-full h-auto" style="min-width:740px">
+        <line x1="40" y1="${ym}" x2="210" y2="${ym}" stroke="var(--success)" stroke-opacity="0.5" stroke-width="4"/>
+        <path d="M 210 ${ym} C 228 ${ym}, 224 ${ym-36}, 244 ${ym-36} L 340 ${ym-36} C 360 ${ym-36}, 356 ${ym}, 374 ${ym}" fill="none" stroke="var(--success)" stroke-opacity="0.55" stroke-width="3"/>
+        <path d="M 210 ${ym} C 228 ${ym}, 224 ${ym+36}, 244 ${ym+36} L 340 ${ym+36} C 360 ${ym+36}, 356 ${ym}, 374 ${ym}" fill="none" stroke="var(--success)" stroke-opacity="0.55" stroke-width="3"/>
+        <line x1="374" y1="${ym}" x2="650" y2="${ym}" stroke="var(--warning)" stroke-opacity="0.6" stroke-width="4"/>
+        <line x1="650" y1="${ym}" x2="920" y2="${ym}" stroke="var(--success)" stroke-opacity="0.5" stroke-width="4"/>
+
+        <!-- Local Sub-Deck Bunker -->
+        <rect x="424" y="108" width="210" height="106" rx="10" fill="var(--background)" fill-opacity="0.85" stroke="var(--warning)" stroke-opacity="0.55" stroke-width="1.4"/>
+        <rect x="436" y="98" width="142" height="20" rx="5" fill="var(--card)" stroke="var(--warning)" stroke-width="1.2"/>
+        <text x="507" y="111.5" text-anchor="middle" fill="var(--warning)" font-size="12" style="font-size:9.5px" font-weight="700">DOWNSTREAM · SCA (2)</text>
+        <line x1="444" y1="146" x2="614" y2="146" stroke="var(--success)" stroke-opacity="0.5" stroke-width="2.8"/>
+        <line x1="444" y1="186" x2="614" y2="186" stroke="var(--warning)" stroke-opacity="0.7" stroke-width="2.8"/>
+        <text x="528" y="142" text-anchor="middle" fill="var(--muted-foreground)" font-size="12" style="font-size:10.5px" font-family="monospace">↳ test2 #2 ↗ · 6s</text>
+        <text x="528" y="182" text-anchor="middle" fill="var(--warning)" font-size="12" style="font-size:10.5px" font-family="monospace" font-weight="700">↳ test2 #3 ↗ · 11s</text>
+
+        ${node(70, ym, 'Checkout', '2s')}
+        ${node(185, ym, 'Build Services', '8s')}
+        ${node(292, ym-36, 'Build: api', '8s')}
+        ${node(292, ym+36, 'Build: cons', '3s')}
+        ${node(410, ym, 'SCA', '11s', 'warn')}
+        ${node(715, ym, 'UnitTest', '5s')}
+        ${node(865, ym, 'Argo Deploy', '3s')}
+      </svg>`;
+    }
+
+    function render() {
+      const btns = [
+        { id: 'subway', label: 'Subway Graph' },
+        { id: 'timeline', label: 'Timeline (Gantt)' }
+      ];
+      document.getElementById('mode-btns').innerHTML = btns.map(b => `
+        <button onclick="mode='${b.id}'; render();"
+          class="px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+            mode === b.id
+              ? 'bg-[var(--primary)] text-[var(--primary-foreground)]'
+              : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+          }">${b.label}</button>
+      `).join('');
+
+      document.getElementById('view-body').innerHTML = mode === 'timeline' ? renderTimeline() : renderSubway();
+    }
+
+    render();
+  </script>
+</body>
+</html>

@@ -3,6 +3,9 @@
  * for Fleet Stages (FR-18, FR-20).
  */
 
+import { createLogDrawer } from './fleet-log.js';
+import { normalizeStatus } from './icon-pack-c.js';
+
 export const ZOOM_STEPS = [0.6, 0.75, 0.9, 1, 1.15, 1.35, 1.6];
 
 export function nextZoomStep(current, delta) {
@@ -127,4 +130,201 @@ export function attachTooltipHandlers(root, tipEl) {
   root.addEventListener('mouseout', (e) => { if (e.target.closest('[data-tip]')) tipEl.classList.add('jfs-hidden'); });
   root.addEventListener('focusin', (e) => { const t = e.target.closest('[data-tip]'); if (t) show(t); });
   root.addEventListener('focusout', () => tipEl.classList.add('jfs-hidden'));
+}
+
+const VALID_STATUSES = new Set(['', 'RUNNING', 'FAILED', 'UNSTABLE', 'SUCCESS']);
+
+export function clampRunLimit(val) {
+  const n = Math.floor(Number(val));
+  if (!Number.isFinite(n) || n < 1) return null;
+  return Math.max(1, Math.min(100, n));
+}
+
+export function readUrlFilters() {
+  const p = new URLSearchParams(window.location.search);
+  const st = (p.get('status') || '').toUpperCase();
+  return {
+    tag: p.get('tag') || '',
+    status: VALID_STATUSES.has(st) ? st : '',
+    q: p.get('q') || '',
+    limit: clampRunLimit(p.get('limit'))
+  };
+}
+
+export function writeUrlFilters({ tag, status, q, limit, defaultLimit = 5 }) {
+  if (!window.history || !window.history.replaceState) return;
+  const url = new URL(window.location.href);
+  if (tag) url.searchParams.set('tag', tag); else url.searchParams.delete('tag');
+  if (status) url.searchParams.set('status', status); else url.searchParams.delete('status');
+  if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
+  if (limit && limit !== defaultLimit) url.searchParams.set('limit', String(limit)); else url.searchParams.delete('limit');
+  window.history.replaceState(null, '', url.toString());
+}
+
+export function readLimitPref(compact, jobFullName) {
+  const key = compact && jobFullName ? `jfs-run-limit:${jobFullName}` : 'jfs-run-limit';
+  try { return clampRunLimit(window.localStorage.getItem(key)); } catch (_) { return null; }
+}
+
+export function writeLimitPref(compact, jobFullName, limit) {
+  const key = compact && jobFullName ? `jfs-run-limit:${jobFullName}` : 'jfs-run-limit';
+  try { window.localStorage.setItem(key, String(limit)); } catch (_) {}
+}
+
+export async function fetchPresets(presetsUrl) {
+  try {
+    const resp = await fetch(presetsUrl, { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return Array.isArray(data.presets) ? data.presets : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+export function applyI18nToShell(dom, i18n, state) {
+  if (!i18n || typeof i18n !== 'object') return;
+  const setLbl = (btn, key) => {
+    if (!btn || !i18n[key]) return;
+    const lbl = btn.querySelector('.jfs-btn-label');
+    if (lbl) lbl.textContent = i18n[key];
+  };
+  const pillMap = { '': 'status.all', RUNNING: 'status.running', FAILED: 'status.failed', UNSTABLE: 'status.unstable', SUCCESS: 'status.success' };
+  for (const [id, btn] of dom.pillButtons.entries()) setLbl(btn, pillMap[id]);
+  setLbl(dom.hubButtons.get('all'), 'btn.expandAll');
+  setLbl(dom.hubButtons.get('none'), 'btn.collapseAll');
+  setLbl(dom.hubButtons.get('failed'), 'btn.onlyFailed');
+  setLbl(dom.zoomFitBtn, 'btn.fit');
+  setLbl(dom.refreshBtn, 'btn.refresh');
+  setLbl(dom.compactBtn, 'btn.compact');
+  setLbl(dom.tvBtn, 'btn.tvMode');
+  setLbl(dom.pauseBtn, state.paused ? 'btn.resume' : 'btn.pause');
+  if (dom.tagSelect.firstChild && i18n['tags.all']) dom.tagSelect.firstChild.textContent = i18n['tags.all'];
+  if (dom.presetSelect.firstChild && i18n['presets.label']) dom.presetSelect.firstChild.textContent = i18n['presets.label'];
+  if (dom.limitLabel && i18n['limit.label']) dom.limitLabel.textContent = i18n['limit.label'];
+  if (dom.limitWrap && i18n['limit.tip']) {
+    dom.limitWrap.dataset.tip = i18n['limit.tip'];
+    if (dom.limitSelect) dom.limitSelect.setAttribute('aria-label', i18n['limit.tip']);
+  }
+}
+
+export function createSseController(eventsUrl, onUpdate, onFallbackChange) {
+  let es = null;
+  let debounce = null;
+  let connected = false;
+
+  function close() {
+    clearTimeout(debounce);
+    if (es) { es.close(); es = null; }
+    if (connected) { connected = false; onFallbackChange(false); }
+  }
+
+  function open() {
+    if (es || typeof window.EventSource !== 'function') return;
+    try {
+      es = new window.EventSource(eventsUrl, { withCredentials: true });
+      es.addEventListener('open', () => { connected = true; onFallbackChange(true); });
+      es.addEventListener('update', () => {
+        clearTimeout(debounce);
+        debounce = setTimeout(onUpdate, 400);
+      });
+      es.addEventListener('error', () => {
+        if (es && es.readyState === window.EventSource.CLOSED) close();
+        else { connected = false; onFallbackChange(false); }
+      });
+    } catch (_) {
+      close();
+    }
+  }
+
+  return { open, close, isConnected: () => connected };
+}
+
+export function readJobHiddenPref(jobFullName) {
+  if (!jobFullName) return false;
+  try { return window.localStorage.getItem(`jfs-hide-job:${jobFullName}`) === '1'; } catch (_) { return false; }
+}
+
+export function writeJobHiddenPref(jobFullName, hidden) {
+  if (!jobFullName) return;
+  try { window.localStorage.setItem(`jfs-hide-job:${jobFullName}`, hidden ? '1' : '0'); } catch (_) {}
+}
+
+export function createDrawerManager(stageLogEndpoint, runsByUid) {
+  const openDrawers = new Map();
+
+  function closeDrawer(runUid) {
+    const entry = openDrawers.get(runUid);
+    if (!entry) return;
+    if (entry.abortCtrl) entry.abortCtrl.abort();
+    entry.drawer.el.remove();
+    openDrawers.delete(runUid);
+  }
+
+  async function fetchDrawerLog(runUid, full = false) {
+    const entry = openDrawers.get(runUid);
+    if (!entry) return;
+    const { stageInfo } = entry.drawer.state;
+    if (!stageInfo.job || !stageInfo.build || !stageInfo.nodeId) {
+      entry.drawer.setData({ lines: stageInfo.errorSummary ? [stageInfo.errorSummary] : [], segments: [], truncated: false });
+      return;
+    }
+    if (entry.abortCtrl) entry.abortCtrl.abort();
+    const ctrl = new AbortController();
+    entry.abortCtrl = ctrl;
+    const url = new URL(stageLogEndpoint.href);
+    url.searchParams.set('job', stageInfo.job);
+    url.searchParams.set('build', stageInfo.build);
+    url.searchParams.set('nodeId', stageInfo.nodeId);
+    if (full || entry.drawer.state.fullLoaded) url.searchParams.set('full', 'true');
+
+    try {
+      const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
+      if (!resp.ok) {
+        entry.drawer.setError(stageInfo.errorSummary
+          ? `Summary: ${stageInfo.errorSummary}\n(Stage log unavailable: HTTP ${resp.status})`
+          : `Stage log unavailable (HTTP ${resp.status}).`);
+        return;
+      }
+      entry.drawer.setData(await resp.json());
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      entry.drawer.setError(stageInfo.errorSummary || `Unable to load stage log: ${err.message || 'Network error'}`);
+    } finally {
+      if (entry.abortCtrl === ctrl) entry.abortCtrl = null;
+    }
+  }
+
+  function openInspector(nodeEl) {
+    const cardEl = nodeEl.closest('[data-run-uid]');
+    if (!cardEl) return;
+    const runUid = cardEl.dataset.runUid;
+    const stageInfo = {
+      job: nodeEl.dataset.job || '', build: nodeEl.dataset.build || '', nodeId: nodeEl.dataset.nodeId || '',
+      stageName: nodeEl.dataset.stageName || 'Stage', stageStatus: nodeEl.dataset.stageStatus || '',
+      durationText: nodeEl.dataset.stageDuration || '', errorSummary: nodeEl.dataset.errorSummary || ''
+    };
+    let entry = openDrawers.get(runUid);
+    if (!entry) {
+      const drawer = createLogDrawer({ runUid, stageInfo, onClose: closeDrawer, onRequestFull: () => fetchDrawerLog(runUid, true) });
+      entry = { drawer, abortCtrl: null };
+      openDrawers.set(runUid, entry);
+      cardEl.append(drawer.el);
+    } else {
+      entry.drawer.setStage(stageInfo);
+      if (entry.drawer.el.parentElement !== cardEl) cardEl.append(entry.drawer.el);
+    }
+    fetchDrawerLog(runUid, false);
+  }
+
+  function liveTail() {
+    for (const [uid, entry] of openDrawers.entries()) {
+      const run = runsByUid.get(uid)?.run;
+      if (normalizeStatus(entry.drawer.state.stageInfo.stageStatus) === 'RUNNING' || (run && run.building)) {
+        fetchDrawerLog(uid, entry.drawer.state.fullLoaded);
+      }
+    }
+  }
+
+  return { openDrawers, closeDrawer, openInspector, liveTail };
 }

@@ -3,7 +3,8 @@
  */
 
 import { normalizeStatus } from './icon-pack-c.js';
-import { formatDuration, isHubExpanded, renderSubwaySvg } from './subway-renderer.js';
+import { formatDuration, isArgoExpanded, isHubExpanded, renderSubwaySvg } from './subway-renderer.js';
+import { renderTimelineSvg } from './timeline-renderer.js';
 import { makeSvgIcon } from './fleet-log-helpers.js';
 
 export const STATUS_FILTERS = [
@@ -24,14 +25,10 @@ export function el(tag, className, text) {
 export function safeJenkinsUrl(rawUrl, rootUrl) {
   if (!rawUrl) return null;
   const trimmed = String(rawUrl).trim();
-  if (!trimmed || trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return null;
-  }
+  if (!trimmed || trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return null;
   if (trimmed.startsWith('/')) return trimmed;
   const base = String(rootUrl || '').trim().replace(/\/+$/, '');
-  if (base && (base.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(base))) {
-    return null;
-  }
+  if (base && (base.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(base))) return null;
   return `${base}/${trimmed.replace(/^\/+/, '')}`;
 }
 
@@ -42,27 +39,24 @@ function formatStartTime(ms) {
 }
 
 function stageSig(s) {
-  const n = s.note ? `${s.note.tone || ''}:${s.note.title || ''}:${s.note.text || ''}` : '';
-  return `${s.nodeId}:${s.status}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}:${n}`;
+  return `${s.nodeId}:${s.status}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}`;
 }
 
-export function computeRunSignature(run, hubOverrides, hubMode = 'auto') {
+export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMode = 'subway', i18n = {}) {
   const stages = Array.isArray(run.stages) ? run.stages : [];
   const stagePart = stages.map((st, idx) => {
     const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
     const ds = Array.isArray(st.downstream) ? st.downstream : [];
     const exp = (pbs.length || ds.length) ? (isHubExpanded(run.uid, st, idx, hubOverrides, hubMode) ? '1' : '0') : '';
-    const pbSig = pbs.map((pb) => {
-      const cs = Array.isArray(pb.stages) ? pb.stages.map(stageSig).join(',') : '';
-      return `${pb.name || ''}:${pb.status || ''}[${cs}]`;
-    }).join(';');
-    const dsSig = ds.map((d) => {
-      const cs = Array.isArray(d.stages) ? d.stages.map(stageSig).join(',') : '';
-      return `${d.buildNumber}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${cs}]`;
-    }).join(';');
+    const pbSig = pbs.map((pb) => `${pb.name || ''}:${pb.status || ''}[${(pb.stages || []).map(stageSig).join(',')}]`).join(';');
+    const dsSig = ds.map((d) => `${d.buildNumber}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map(stageSig).join(',')}]`).join(';');
     return `${stageSig(st)}:${st.overflowCount || 0}:${exp}(${pbSig})(${dsSig})`;
   }).join('|');
-  return `${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${stagePart}`;
+  const argo = run.argoCd
+    ? `${isArgoExpanded(run.uid, hubOverrides, hubMode) ? '1' : '0'}:${run.argoCd.appName || ''}:${run.argoCd.syncStatus || ''}:${run.argoCd.healthStatus || ''}:${run.argoCd.error || ''}:${(run.argoCd.resources || []).map((r) => `${r.kind}:${r.name}:${r.healthStatus}:${r.message || ''}`).join(',')}` : '';
+  const tags = run.tags ? Object.entries(run.tags).sort().map(([k, v]) => `${k}=${v}`).join(',') : '';
+  const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}`;
+  return `${viewMode}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${tags}|${argo}|${stagePart}`;
 }
 
 function mkBtn(text, cls, dataset = {}, iconName = null, tip = null) {
@@ -104,24 +98,30 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   ]);
   for (const b of hubButtons.values()) hubGroup.append(b);
 
-  const zoomGroup = el('div', 'jfs-btn-group');
+  const zoomGroup = el('div', 'jfs-btn-group jfs-zoom-group');
   const zoomOutBtn = mkBtn('Zoom -', 'jfs-btn jfs-btn-sm', { zoom: 'out' }, 'zoomOut', 'Уменьшить масштаб графа');
   const zoomResetBtn = mkBtn('100%', 'jfs-btn jfs-btn-sm is-active', { zoom: 'reset' }, null, 'Сбросить масштаб до 100%');
   const zoomInBtn = mkBtn('Zoom +', 'jfs-btn jfs-btn-sm', { zoom: 'in' }, 'zoomIn', 'Увеличить масштаб графа');
   const zoomFitBtn = mkBtn('Fit', 'jfs-btn jfs-btn-sm', { zoom: 'fit' }, 'fit', 'Вписать граф по ширине контейнера');
   zoomGroup.append(zoomOutBtn, zoomResetBtn, zoomInBtn, zoomFitBtn);
 
+  const compactBtn = !compact ? mkBtn('Compact', 'jfs-btn jfs-btn-sm', {}, null, 'Компактная плотность карточек') : null;
+  const tvBtn = !compact ? mkBtn('TV Mode', 'jfs-btn jfs-btn-sm', {}, 'fit', 'Полноэкранный режим киоска / TV (Esc — выход)') : null;
   const pauseBtn = mkBtn('Pause', 'jfs-btn', {}, 'pause', 'Приостановить или возобновить автообновление');
   const refreshBtn = mkBtn('Refresh', 'jfs-btn', {}, 'refresh', 'Обновить список запусков сейчас');
-  actions.append(hubGroup, zoomGroup, pauseBtn, refreshBtn);
+  const hideJobBtn = compact ? mkBtn('Скрыть', 'jfs-btn jfs-btn-sm', {}, null, 'Скрыть или показать панель Fleet Stages для этой джобы') : null;
+  actions.append(hubGroup, zoomGroup);
+  if (compactBtn) actions.append(compactBtn, tvBtn);
+  actions.append(pauseBtn, refreshBtn);
+  if (hideJobBtn) actions.append(hideJobBtn);
   headerRow.append(titleWrap, actions);
 
   const filtersRow = el('div', 'jfs-filters-row');
-  const fpSelect = el('select', `jfs-select${compact ? ' jfs-hidden' : ''}`);
-  fpSelect.setAttribute('aria-label', 'Filter by ФП');
-  const allOpt = el('option', null, 'All ФП');
+  const tagSelect = el('select', `jfs-select${compact ? ' jfs-hidden' : ''}`);
+  tagSelect.setAttribute('aria-label', 'Фильтр по тегам');
+  const allOpt = el('option', null, 'Все теги');
   allOpt.value = '';
-  fpSelect.append(allOpt);
+  tagSelect.append(allOpt);
 
   const pillsWrap = el('div', 'jfs-pills');
   const pillButtons = new Map();
@@ -134,10 +134,35 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
 
   const searchInput = el('input', 'jfs-search');
   searchInput.type = 'search';
-  searchInput.placeholder = 'Search АПП, ФП, #build… ( / )';
+  searchInput.placeholder = 'Search АПП, ФП, #build, regex:... ( / )';
   searchInput.setAttribute('aria-label', 'Search pipelines');
 
-  filtersRow.append(fpSelect, pillsWrap, searchInput);
+  const presetWrap = el('div', `jfs-preset-wrap${compact ? ' jfs-hidden' : ''}`);
+  const presetSelect = el('select', 'jfs-select jfs-preset-select');
+  presetSelect.setAttribute('aria-label', 'Пресеты фильтров');
+  presetSelect.append(Object.assign(el('option', null, 'Пресеты'), { value: '' }));
+  const presetSaveOpenBtn = mkBtn('+ Сохранить', 'jfs-btn jfs-btn-sm', {}, null, 'Сохранить фильтр/regex как пресет');
+  const presetDelBtn = mkBtn('Удалить', 'jfs-btn jfs-btn-sm jfs-btn-danger jfs-hidden', {}, null, 'Удалить выбранный пресет');
+  presetWrap.append(presetSelect, presetSaveOpenBtn, presetDelBtn);
+
+  const presetEditor = el('div', 'jfs-preset-editor jfs-hidden');
+  const presetNameInput = Object.assign(el('input', 'jfs-search jfs-preset-input'), { type: 'text', placeholder: 'Имя пресета...' });
+  const presetPatInput = Object.assign(el('input', 'jfs-search jfs-preset-input'), { type: 'text', placeholder: 'Regex паттерн...' });
+  const presetConfirmBtn = mkBtn('OK', 'jfs-btn jfs-btn-sm');
+  const presetCancelBtn = mkBtn('Отмена', 'jfs-btn jfs-btn-sm');
+  presetEditor.append(presetNameInput, presetPatInput, presetConfirmBtn, presetCancelBtn);
+
+  const limitWrap = el('div', 'jfs-limit-wrap');
+  limitWrap.dataset.tip = 'Количество отображаемых сборок';
+  const limitLabel = el('span', 'jfs-limit-label', 'Сборок');
+  const limitSelect = el('select', 'jfs-select jfs-limit-select');
+  limitSelect.setAttribute('aria-label', 'Количество отображаемых сборок');
+  for (const n of [5, 10, 15, 25, 50, 100]) {
+    limitSelect.append(Object.assign(el('option', null, String(n)), { value: String(n) }));
+  }
+  limitWrap.append(limitLabel, limitSelect);
+
+  filtersRow.append(tagSelect, pillsWrap, searchInput, limitWrap, presetWrap, presetEditor);
   toolbar.append(headerRow, filtersRow);
 
   const errorBanner = el('div', 'jfs-error jfs-hidden');
@@ -145,6 +170,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   const retryBtn = mkBtn('Retry', 'jfs-btn');
   errorBanner.append(errorText, retryBtn);
 
+  const clusterBanner = el('div', 'jfs-cluster-banner jfs-hidden');
   const runsContainer = el('div', 'jfs-runs');
   const emptyBox = el('div', 'jfs-empty');
   const emptyText = el('span', null, 'Loading Fleet Stages...');
@@ -153,35 +179,84 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
 
   const tipEl = el('div', 'jfs-tip jfs-hidden');
   tipEl.setAttribute('role', 'tooltip');
-  root.append(toolbar, errorBanner, emptyBox, runsContainer, tipEl);
+  root.append(toolbar, errorBanner, clusterBanner, emptyBox, runsContainer, tipEl);
 
   return {
     liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn,
-    pauseBtn, refreshBtn, fpSelect, pillsWrap, pillButtons, searchInput,
-    errorBanner, errorText, retryBtn, runsContainer, emptyBox, emptyText, resetBtn,
-    tipEl
+    compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow, tagSelect, pillsWrap, pillButtons, searchInput,
+    limitWrap, limitLabel, limitSelect,
+    presetSelect, presetSaveOpenBtn, presetDelBtn, presetEditor, presetNameInput, presetPatInput,
+    presetConfirmBtn, presetCancelBtn, clusterBanner, errorBanner, errorText, retryBtn,
+    runsContainer, emptyBox, emptyText, resetBtn, tipEl
   };
 }
 
-export function syncFolderOptions(fpSelect, nextFolders, prevFolders) {
-  if (!Array.isArray(nextFolders) || nextFolders.join('\u0000') === prevFolders.join('\u0000')) {
-    return null;
+export function syncSelectOptions(selectEl, items, prevItems, defaultLabel, desiredVal) {
+  const sig = (Array.isArray(items) ? items : []).map((x) => (typeof x === 'string' ? x : `${x.id}:${x.name}`)).join('\u0000');
+  const prevSig = prevItems.map((x) => (typeof x === 'string' ? x : `${x.id}:${x.name}`)).join('\u0000');
+  if (sig === prevSig) return null;
+  const prev = desiredVal !== undefined ? desiredVal : selectEl.value;
+  selectEl.textContent = '';
+  selectEl.append(Object.assign(el('option', null, defaultLabel), { value: '' }));
+  for (const item of items) {
+    const val = typeof item === 'string' ? item : item.id;
+    const lbl = typeof item === 'string' ? item : item.name;
+    selectEl.append(Object.assign(el('option', null, lbl), { value: val }));
   }
-  const prev = fpSelect.value;
-  fpSelect.textContent = '';
-  const allOpt = el('option', null, 'All ФП');
-  allOpt.value = '';
-  fpSelect.append(allOpt);
-  for (const f of nextFolders) {
-    const opt = el('option', null, f);
-    opt.value = f;
-    fpSelect.append(opt);
-  }
-  fpSelect.value = nextFolders.includes(prev) ? prev : '';
-  return { folders: nextFolders.slice(), fp: fpSelect.value };
+  const hasPrev = items.some((x) => (typeof x === 'string' ? x : x.id) === prev);
+  selectEl.value = hasPrev ? prev : '';
+  return { items: items.slice(), value: selectEl.value };
 }
 
-export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto') {
+export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
+  bannerEl.textContent = '';
+  if (!Array.isArray(clusters) || clusters.length === 0) {
+    bannerEl.classList.add('jfs-hidden');
+    return;
+  }
+  const sorted = [...clusters].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
+  const maxCount = Math.max(...sorted.map((c) => Number(c.count) || 0), 1);
+
+  const header = el('div', 'jfs-cluster-header');
+  const title = el('span', 'jfs-cluster-title');
+  title.append(el('span', 'jfs-cluster-dot'), el('span', null, `Массовые сбои (${sorted.length})`));
+  header.append(title, el('span', 'jfs-cluster-hint', 'Сортировка по числу АПП · клик для фильтра'));
+  bannerEl.append(header);
+
+  for (const c of sorted) {
+    const q = c.filterQuery || c.stageName || '';
+    const isActive = Boolean(activeQuery && q && activeQuery === q);
+    const row = el('button', isActive ? 'jfs-cluster-row is-active' : 'jfs-cluster-row');
+    row.type = 'button';
+    row.dataset.clusterQ = q;
+
+    const apps = Array.isArray(c.apps) ? c.apps.join(', ') : '';
+    const tipParts = [];
+    if (c.normalizedError) tipParts.push(c.normalizedError);
+    if (apps) tipParts.push(`Затронутые АПП: ${apps}`);
+    if (tipParts.length > 0) row.dataset.tip = tipParts.join(' | ');
+
+    const count = Number(c.count) || 0;
+    const pct = Math.max(8, Math.round((count / maxCount) * 100));
+
+    const impact = el('div', 'jfs-cluster-impact');
+    const track = el('div', 'jfs-cluster-bar-track');
+    const fill = el('div', 'jfs-cluster-bar-fill');
+    fill.style.width = `${pct}%`;
+    track.append(fill);
+    impact.append(track, el('span', 'jfs-cluster-count', `${count} АПП`));
+
+    row.append(
+      el('span', 'jfs-cluster-stage', c.stageName || ''),
+      el('span', 'jfs-cluster-err', c.normalizedError || ''),
+      impact
+    );
+    bannerEl.append(row);
+  }
+  bannerEl.classList.remove('jfs-hidden');
+}
+
+export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto', viewMode = 'subway', i18n = {}) {
   const card = el('article', 'jfs-run-card');
   card.dataset.runUid = run.uid;
 
@@ -202,10 +277,10 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
     titleLine.append(el('span', 'jfs-app-link', run.app || run.jobFullName || 'pipeline'));
   }
 
+  const safeBuildUrl = safeJenkinsUrl(run.buildUrl, rootUrl);
   if (isQueued) {
     titleLine.append(el('span', 'jfs-queued-pill', 'Queued'));
   } else if (run.buildNumber) {
-    const safeBuildUrl = safeJenkinsUrl(run.buildUrl, rootUrl);
     const buildLabel = `#${run.buildNumber}`;
     if (safeBuildUrl) {
       const bLink = el('a', 'jfs-build-link', buildLabel);
@@ -217,9 +292,7 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
   }
   meta.append(titleLine);
 
-  const sub1 = el('div', 'jfs-run-sub', [run.fp, run.sharedLibVersion].filter(Boolean).join(' · ') || run.jobFullName || '');
-  meta.append(sub1);
-
+  meta.append(el('div', 'jfs-run-sub', [run.fp, run.sharedLibVersion].filter(Boolean).join(' · ') || run.jobFullName || ''));
   if (isQueued) {
     const qSub = el('div', 'jfs-run-sub', run.queueWhy || 'Waiting in build queue');
     if (run.queueWhy) qSub.dataset.tip = run.queueWhy;
@@ -243,24 +316,54 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
     meta.append(infoLine);
   }
 
+  if (run.tags && Object.keys(run.tags).length > 0) {
+    const tagsRow = el('div', 'jfs-run-tags');
+    for (const [k, v] of Object.entries(run.tags)) {
+      const chip = el('span', 'jfs-tag-chip', `${k}: ${v}`);
+      chip.dataset.tip = `TAG_FLEET_SORT_${k}=${v}`;
+      tagsRow.append(chip);
+    }
+    meta.append(tagsRow);
+  }
+
+  const viewSwitch = el('div', 'jfs-view-switch');
+  const subBtn = el('button', `jfs-view-btn${viewMode !== 'timeline' ? ' is-active' : ''}`, i18n['view.subway'] || 'Subway');
+  subBtn.type = 'button'; subBtn.dataset.viewMode = 'subway'; subBtn.dataset.uid = run.uid;
+  const tlBtn = el('button', `jfs-view-btn${viewMode === 'timeline' ? ' is-active' : ''}`, i18n['view.timeline'] || 'Timeline');
+  tlBtn.type = 'button'; tlBtn.dataset.viewMode = 'timeline'; tlBtn.dataset.uid = run.uid;
+  viewSwitch.append(subBtn, tlBtn);
+  meta.append(viewSwitch);
+
   if (run.canAbort || run.canRebuild) {
     const actRow = el('div', 'jfs-run-actions');
     if (run.canAbort) {
-      actRow.append(mkBtn('Abort', 'jfs-btn jfs-btn-sm jfs-btn-danger', {
+      actRow.append(mkBtn(i18n['action.stop'] || 'Остановить', 'jfs-btn jfs-btn-sm jfs-btn-stop', {
         action: 'abort', job: run.jobFullName || '', build: String(run.buildNumber ?? 0), queueId: run.queueId ?? ''
-      }));
+      }, 'stop', 'Остановить выполняющийся билд'));
     }
     if (run.canRebuild) {
-      actRow.append(mkBtn('Rebuild', 'jfs-btn jfs-btn-sm', {
+      actRow.append(mkBtn(i18n['action.rebuild'] || 'Rebuild', 'jfs-btn jfs-btn-sm', {
         action: 'rebuild', job: run.jobFullName || '', build: String(run.buildNumber ?? 0)
-      }));
+      }, 'refresh', 'Перезапустить билд в 1 клик с теми же параметрами'));
+      if (safeBuildUrl) {
+        const replayLink = el('a', 'jfs-btn jfs-btn-sm jfs-btn-link');
+        replayLink.href = `${safeBuildUrl.replace(/\/+$/, '')}/replay/`;
+        replayLink.target = '_blank';
+        replayLink.rel = 'noopener noreferrer';
+        replayLink.dataset.tip = 'Открыть страницу Replay билда в Jenkins';
+        replayLink.append(makeSvgIcon('edit'), el('span', 'jfs-btn-label', i18n['action.replay'] || 'Replay'));
+        actRow.append(replayLink);
+      }
     }
     meta.append(actRow);
   }
 
   const mainRow = el('div', 'jfs-run-main');
   const graphWrap = el('div', 'jfs-graph-wrap');
-  graphWrap.innerHTML = renderSubwaySvg(run, hubOverrides, (u) => safeJenkinsUrl(u, rootUrl), hubMode);
+  const safeFn = (u) => safeJenkinsUrl(u, rootUrl);
+  graphWrap.innerHTML = viewMode === 'timeline'
+    ? renderTimelineSvg(run, safeFn)
+    : renderSubwaySvg(run, hubOverrides, safeFn, hubMode);
   mainRow.append(meta, graphWrap);
   card.append(mainRow);
   return card;

@@ -4,6 +4,7 @@ import hudson.model.Action;
 import hudson.model.Item;
 import io.jenkins.plugins.fleetstages.api.FleetStagesRestApi;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
+import io.jenkins.plugins.fleetstages.config.FleetStagesUserProperty;
 import java.util.Objects;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 
@@ -21,8 +22,9 @@ public class FleetStagesJobAction implements Action {
     @Override
     public String getIconFileName() {
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
-        boolean enabled = cfg == null || cfg.isEnableJobPageView();
-        return (enabled && job.hasPermission(Item.READ)) ? "graph.png" : null;
+        boolean globalEnabled = cfg == null || (cfg.isEnableJobPageView() && cfg.hasDashboardAccess());
+        boolean userEnabled = FleetStagesUserProperty.isEnabledForCurrentUser();
+        return (globalEnabled && userEnabled && job.hasPermission(Item.READ)) ? "graph.png" : null;
     }
 
     @Override
@@ -45,6 +47,11 @@ public class FleetStagesJobAction implements Action {
 
     public String getJobFullName() {
         return job.getFullName();
+    }
+
+    public int getDefaultRunLimit() {
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        return cfg != null ? cfg.getDefaultRunLimit() : 5;
     }
 
     /**

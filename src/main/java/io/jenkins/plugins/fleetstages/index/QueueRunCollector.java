@@ -9,11 +9,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 
 /**
- * Package-private helper converting queued {@link WorkflowJob} items into {@link RunGraphDto} entries.
+ * Package-private helper converting queued {@link WorkflowJob} items into {@link RunGraphDto} entries
+ * and compiling substring / {@code regex:} search queries safely.
  */
 final class QueueRunCollector {
 
@@ -36,28 +39,19 @@ final class QueueRunCollector {
             return Collections.emptyList();
         }
         String normFp = normalizeFilter(fpFilter);
-        String normQuery = (searchQuery != null && !searchQuery.isBlank())
-                ? searchQuery.trim().toLowerCase(Locale.ROOT) : null;
+        SearchMatcher matcher = compileSearch(searchQuery);
         String rootFolderFullName = folder != null ? folder.getFullName() : "";
 
         List<RunGraphDto> queued = new ArrayList<>();
         for (Queue.Item item : jenkins.getQueue().getItems()) {
-            if (!(item.task instanceof WorkflowJob)) {
-                continue;
-            }
+            if (!(item.task instanceof WorkflowJob)) continue;
             WorkflowJob job = (WorkflowJob) item.task;
-            if (!matchesScope(job, folder, jobScope) || !job.hasPermission(Item.READ)) {
-                continue;
-            }
+            if (!matchesScope(job, folder, jobScope) || !job.hasPermission(Item.READ)) continue;
             String jobFullName = job.getFullName();
             String fp = FleetRunIndex.extractFp(rootFolderFullName, jobFullName);
-            if (normFp != null && !normFp.equals(fp)) {
-                continue;
-            }
+            if (normFp != null && !normFp.equals(fp)) continue;
             String why = sanitizeSingleLine(item.getWhy(), 160);
-            if (normQuery != null && !matchesQuery(job, fp, why, normQuery)) {
-                continue;
-            }
+            if (matcher != null && !matcher.matches(job.getName(), fp, jobFullName, 0, why)) continue;
 
             String relUid = (rootFolderFullName.isEmpty() || !jobFullName.startsWith(rootFolderFullName + "/"))
                     ? jobFullName : jobFullName.substring(rootFolderFullName.length() + 1);
@@ -80,46 +74,65 @@ final class QueueRunCollector {
         return queued;
     }
 
+    static SearchMatcher compileSearch(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank()) {
+            return null;
+        }
+        String trimmed = rawQuery.trim();
+        if (trimmed.startsWith("regex:")) {
+            String body = trimmed.substring("regex:".length());
+            if (body.isBlank()) return null;
+            try {
+                return new SearchMatcher(Pattern.compile(body, Pattern.CASE_INSENSITIVE), body.toLowerCase(Locale.ROOT));
+            } catch (PatternSyntaxException ex) {
+                return new SearchMatcher(null, body.toLowerCase(Locale.ROOT));
+            }
+        }
+        return new SearchMatcher(null, trimmed.toLowerCase(Locale.ROOT));
+    }
+
+    static final class SearchMatcher {
+        private final Pattern regex;
+        private final String lowerSubstr;
+
+        private SearchMatcher(Pattern regex, String lowerSubstr) {
+            this.regex = regex;
+            this.lowerSubstr = lowerSubstr;
+        }
+
+        boolean matches(String app, String fp, String jobFullName, int buildNumber, String extra) {
+            if (regex != null) {
+                return regex.matcher(jobFullName).find()
+                        || regex.matcher(app).find()
+                        || (fp != null && !fp.isEmpty() && regex.matcher(fp).find());
+            }
+            return app.toLowerCase(Locale.ROOT).contains(lowerSubstr)
+                    || (fp != null && fp.toLowerCase(Locale.ROOT).contains(lowerSubstr))
+                    || jobFullName.toLowerCase(Locale.ROOT).contains(lowerSubstr)
+                    || (buildNumber > 0 && ("#" + buildNumber).contains(lowerSubstr))
+                    || (buildNumber == 0 && "queued".contains(lowerSubstr))
+                    || (extra != null && extra.toLowerCase(Locale.ROOT).contains(lowerSubstr));
+        }
+    }
+
     private static boolean matchesScope(WorkflowJob job, AbstractFolder<?> folder, WorkflowJob jobScope) {
-        if (jobScope != null) {
-            return job.getFullName().equals(jobScope.getFullName());
-        }
-        if (folder != null) {
-            return job.getFullName().startsWith(folder.getFullName() + "/");
-        }
+        if (jobScope != null) return job.getFullName().equals(jobScope.getFullName());
+        if (folder != null) return job.getFullName().startsWith(folder.getFullName() + "/");
         return true;
     }
 
-    private static boolean matchesQuery(WorkflowJob job, String fp, String why, String queryLower) {
-        return job.getName().toLowerCase(Locale.ROOT).contains(queryLower)
-                || fp.toLowerCase(Locale.ROOT).contains(queryLower)
-                || job.getFullName().toLowerCase(Locale.ROOT).contains(queryLower)
-                || "queued".contains(queryLower)
-                || (why != null && why.toLowerCase(Locale.ROOT).contains(queryLower));
-    }
-
     private static String extractCauseSummary(List<Cause> causes) {
-        if (causes == null || causes.isEmpty()) {
-            return null;
-        }
-        return sanitizeSingleLine(causes.get(0).getShortDescription(), 120);
+        return (causes == null || causes.isEmpty()) ? null : sanitizeSingleLine(causes.get(0).getShortDescription(), 120);
     }
 
     private static String sanitizeSingleLine(String raw, int maxLen) {
-        if (raw == null) {
-            return null;
-        }
+        if (raw == null) return null;
         String cleaned = raw.replace('\r', ' ').replace('\n', ' ').trim().replaceAll("\\s+", " ");
-        if (cleaned.isEmpty()) {
-            return null;
-        }
+        if (cleaned.isEmpty()) return null;
         return cleaned.length() > maxLen ? cleaned.substring(0, maxLen - 3) + "..." : cleaned;
     }
 
     private static String normalizeFilter(String value) {
-        if (value == null || value.isBlank() || "ALL".equalsIgnoreCase(value.trim())) {
-            return null;
-        }
-        return value.trim();
+        return (value == null || value.isBlank() || "ALL".equalsIgnoreCase(value.trim())) ? null : value.trim();
     }
 }

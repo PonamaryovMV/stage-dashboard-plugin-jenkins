@@ -2,7 +2,9 @@ package io.jenkins.plugins.fleetstages.model;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONNull;
 import net.sf.json.JSONObject;
@@ -34,6 +36,10 @@ public class RunGraphDto {
     private String queueWhy;
     private boolean canAbort;
     private boolean canRebuild;
+    private String argoClusterName;
+    private String argoAppName;
+    private ArgoStatusDto argoCd;
+    private Map<String, String> tags = new LinkedHashMap<>();
     private List<StageNodeDto> stages = new ArrayList<>();
 
     public RunGraphDto() {
@@ -126,24 +132,29 @@ public class RunGraphDto {
     public boolean isCanRebuild() { return canRebuild; }
     public void setCanRebuild(boolean canRebuild) { this.canRebuild = canRebuild; }
 
-    public List<StageNodeDto> getStages() {
-        return Collections.unmodifiableList(stages);
+    public String getArgoClusterName() { return argoClusterName; }
+    public void setArgoClusterName(String argoClusterName) { this.argoClusterName = argoClusterName; }
+
+    public String getArgoAppName() { return argoAppName; }
+    public void setArgoAppName(String argoAppName) { this.argoAppName = argoAppName; }
+
+    public ArgoStatusDto getArgoCd() { return argoCd; }
+    public void setArgoCd(ArgoStatusDto argoCd) { this.argoCd = argoCd; }
+
+    public Map<String, String> getTags() { return Collections.unmodifiableMap(tags); }
+    public void setTags(Map<String, String> tags) {
+        this.tags = tags != null ? new LinkedHashMap<>(tags) : new LinkedHashMap<>();
     }
 
+    public List<StageNodeDto> getStages() { return Collections.unmodifiableList(stages); }
     public void setStages(List<StageNodeDto> stages) {
         this.stages = stages != null ? new ArrayList<>(stages) : new ArrayList<>();
     }
 
-    /**
-     * Returns a shallow copy with updated view-relative {@code uid} and {@code fp} while sharing {@code stages}.
-     */
     public RunGraphDto withScope(String scopedUid, String scopedFp) {
         return withScopeAndPermissions(scopedUid, scopedFp, canAbort, canRebuild);
     }
 
-    /**
-     * Returns a shallow copy with updated view-relative {@code uid}, {@code fp}, and caller permissions.
-     */
     public RunGraphDto withScopeAndPermissions(
             String scopedUid, String scopedFp, boolean abortAllowed, boolean rebuildAllowed) {
         RunGraphDto copy = new RunGraphDto(
@@ -158,6 +169,10 @@ public class RunGraphDto {
         copy.setQueueWhy(queueWhy);
         copy.setCanAbort(abortAllowed);
         copy.setCanRebuild(rebuildAllowed);
+        copy.setArgoClusterName(argoClusterName);
+        copy.setArgoAppName(argoAppName);
+        copy.setArgoCd(argoCd);
+        copy.setTags(tags);
         return copy;
     }
 
@@ -185,6 +200,12 @@ public class RunGraphDto {
         obj.put("queueWhy", orNull(queueWhy));
         obj.put("canAbort", canAbort);
         obj.put("canRebuild", canRebuild);
+        obj.put("argoCd", argoCd != null ? argoCd.toJson() : JSONNull.getInstance());
+        JSONObject tagsObj = new JSONObject();
+        for (Map.Entry<String, String> entry : tags.entrySet()) {
+            tagsObj.put(entry.getKey(), entry.getValue());
+        }
+        obj.put("tags", tagsObj);
         JSONArray stagesArray = new JSONArray();
         for (StageNodeDto stage : stages) {
             stagesArray.add(stage.toJson());

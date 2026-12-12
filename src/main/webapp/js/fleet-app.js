@@ -1,15 +1,21 @@
 /**
  * Jenkins Fleet Stages Dashboard controller.
- * Manages filter state, smart polling, DOM diffing by run.uid,
- * global hub expand/collapse, SVG zoom/pan, delegated tooltips,
- * inline per-build stage log drawer with live-tail, and Abort/Rebuild actions.
+ * Manages tag/status/regex filters, URL sync (FR-25), failure clusters (FR-09),
+ * saved presets (FR-12), Compact/TV Mode (FR-28), Subway/Timeline switch (FR-26),
+ * i18n (FR-14), SSE live updates (FR-27), per-job collapse (FR-21), and log drawer.
  */
 
-import { applyZoom, attachPanHandlers, attachTooltipHandlers, nextZoomStep, postRunAction } from './fleet-actions.js';
-import { buildDashboardShell, buildRunCardElement, computeRunSignature, syncFolderOptions } from './fleet-dom.js';
-import { createLogDrawer } from './fleet-log.js';
+import {
+  applyI18nToShell, applyZoom, attachPanHandlers, attachTooltipHandlers,
+  clampRunLimit, createDrawerManager, createSseController, fetchPresets, nextZoomStep,
+  postRunAction, readLimitPref, readUrlFilters, writeLimitPref, writeUrlFilters,
+  readJobHiddenPref, writeJobHiddenPref
+} from './fleet-actions.js';
+import {
+  buildDashboardShell, buildRunCardElement, computeRunSignature,
+  renderClusterBanner, syncSelectOptions
+} from './fleet-dom.js';
 import { makeSvgIcon } from './fleet-log-helpers.js';
-import { normalizeStatus } from './icon-pack-c.js';
 
 const POLL_RUNNING_MS = 5000;
 const POLL_IDLE_MS = 30000;
@@ -23,117 +29,99 @@ function createApp() {
   const rootUrl = root.dataset.rootUrl || '';
   const pageTitle = root.dataset.title || 'Fleet Stages';
   const compact = root.dataset.compact === 'true';
-  const limit = Number(root.dataset.limit) || (compact ? 15 : 25);
+  const jobFullName = root.dataset.jobFullName || '';
+  const defaultLimit = clampRunLimit(root.dataset.limit) || 5;
+  const initFilters = compact ? { tag: '', status: '', q: '', limit: null } : readUrlFilters();
+  const initialLimit = initFilters.limit || readLimitPref(compact, jobFullName) || defaultLimit;
 
   const baseDir = window.location.pathname.endsWith('/') ? window.location.pathname : `${window.location.pathname}/`;
   const runsEndpoint = new URL(apiRunsAttr, window.location.origin + baseDir);
   const stageLogEndpoint = new URL(`${apiBaseAttr}stage-log`, window.location.origin + baseDir);
   const abortEndpoint = new URL(`${apiBaseAttr}abort`, window.location.origin + baseDir);
   const rebuildEndpoint = new URL(`${apiBaseAttr}rebuild`, window.location.origin + baseDir);
+  const presetsEndpoint = new URL(`${apiBaseAttr}presets`, window.location.origin + baseDir);
+  const savePresetEndpoint = new URL(`${apiBaseAttr}save-preset`, window.location.origin + baseDir);
+  const delPresetEndpoint = new URL(`${apiBaseAttr}delete-preset`, window.location.origin + baseDir);
+  const eventsEndpoint = new URL(`${apiBaseAttr}events`, window.location.origin + baseDir);
   const fullViewHref = apiRunsAttr === 'fleet-stages/api/runs'
     ? new URL('fleet-stages/', window.location.origin + baseDir).pathname : null;
 
   const dom = buildDashboardShell(root, pageTitle, { compact, fullViewHref });
+  const runsByUid = new Map();
+  const drawers = createDrawerManager(stageLogEndpoint, runsByUid);
   const state = {
-    fp: '', status: '', q: '', paused: false, hasRunning: false,
-    folders: [], runsByUid: new Map(), hubOverrides: new Map(), openDrawers: new Map(),
-    hubMode: 'auto', zoom: 1,
-    pollTimer: null, searchTimer: null, abortCtrl: null, initialLoaded: false
+    tag: initFilters.tag, status: initFilters.status, q: initFilters.q, limit: initialLimit,
+    paused: false, hasRunning: false, jobHidden: compact && readJobHiddenPref(jobFullName),
+    densityCompact: false, tvMode: false, i18n: {},
+    tags: [], presets: [], runsByUid, hubOverrides: new Map(), viewModes: new Map(),
+    hubMode: 'auto', zoom: 1, pollTimer: null, searchTimer: null, abortCtrl: null, initialLoaded: false
   };
+
+  const sse = createSseController(eventsEndpoint.href, () => fetchRuns(), () => { updateLiveBadge(); scheduleNextPoll(); });
 
   function updateLiveBadge() {
     dom.liveBadge.classList.remove('is-running', 'is-paused');
     dom.pauseBtn.classList.toggle('is-paused', state.paused);
     dom.pauseBtn.textContent = '';
-    dom.pauseBtn.append(makeSvgIcon(state.paused ? 'play' : 'pause'), Object.assign(document.createElement('span'), { className: 'jfs-btn-label', textContent: state.paused ? 'Resume' : 'Pause' }));
+    const pauseLbl = state.paused ? (state.i18n['btn.resume'] || 'Resume') : (state.i18n['btn.pause'] || 'Pause');
+    dom.pauseBtn.append(makeSvgIcon(state.paused ? 'play' : 'pause'), Object.assign(document.createElement('span'), { className: 'jfs-btn-label', textContent: pauseLbl }));
     if (state.paused) { dom.liveBadge.classList.add('is-paused'); dom.liveText.textContent = 'Paused'; }
     else if (document.hidden) { dom.liveBadge.classList.add('is-paused'); dom.liveText.textContent = 'Tab hidden'; }
+    else if (sse.isConnected()) { dom.liveBadge.classList.toggle('is-running', state.hasRunning); dom.liveText.textContent = 'Live SSE'; }
     else if (state.hasRunning) { dom.liveBadge.classList.add('is-running'); dom.liveText.textContent = 'Live 5s'; }
     else { dom.liveText.textContent = 'Live 30s'; }
   }
-
-  function updateHubButtons() {
-    for (const [mode, btn] of dom.hubButtons.entries()) btn.classList.toggle('is-active', state.hubMode === mode);
-  }
-
+  function updateHubButtons() { for (const [m, b] of dom.hubButtons.entries()) b.classList.toggle('is-active', state.hubMode === m); }
   function updateZoomUi() {
     const isFit = state.zoom === 'fit';
-    dom.zoomFitBtn.classList.toggle('is-active', isFit);
-    dom.zoomResetBtn.classList.toggle('is-active', !isFit);
+    dom.zoomFitBtn.classList.toggle('is-active', isFit); dom.zoomResetBtn.classList.toggle('is-active', !isFit);
     const lbl = dom.zoomResetBtn.querySelector('.jfs-btn-label');
     if (lbl) lbl.textContent = isFit ? '100%' : `${Math.round(Number(state.zoom) * 100)}%`;
     applyZoom(dom.runsContainer, state.zoom);
   }
-
-  function closeDrawer(runUid) {
-    const entry = state.openDrawers.get(runUid);
-    if (!entry) return;
-    if (entry.abortCtrl) entry.abortCtrl.abort();
-    entry.drawer.el.remove();
-    state.openDrawers.delete(runUid);
+  function syncPresetsUi(nextPresets) {
+    const synced = syncSelectOptions(dom.presetSelect, nextPresets, state.presets, state.i18n['presets.label'] || 'Пресеты');
+    if (synced) state.presets = synced.items;
+    dom.presetDelBtn.classList.toggle('jfs-hidden', !dom.presetSelect.value);
   }
 
-  async function fetchDrawerLog(runUid, full = false) {
-    const entry = state.openDrawers.get(runUid);
-    if (!entry) return;
-    const { stageInfo } = entry.drawer.state;
-    if (!stageInfo.job || !stageInfo.build || !stageInfo.nodeId) {
-      entry.drawer.setData({ lines: stageInfo.errorSummary ? [stageInfo.errorSummary] : [], segments: [], truncated: false });
-      return;
-    }
-
-    if (entry.abortCtrl) entry.abortCtrl.abort();
-    const ctrl = new AbortController();
-    entry.abortCtrl = ctrl;
-    const url = new URL(stageLogEndpoint.href);
-    url.searchParams.set('job', stageInfo.job);
-    url.searchParams.set('build', stageInfo.build);
-    url.searchParams.set('nodeId', stageInfo.nodeId);
-    if (full || entry.drawer.state.fullLoaded) url.searchParams.set('full', 'true');
-
-    try {
-      const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
-      if (!resp.ok) {
-        entry.drawer.setError(stageInfo.errorSummary
-          ? `Summary: ${stageInfo.errorSummary}\n(Stage log unavailable: HTTP ${resp.status})`
-          : `Stage log unavailable (HTTP ${resp.status}).`);
-        return;
-      }
-      const data = await resp.json();
-      entry.drawer.setData(data);
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      entry.drawer.setError(stageInfo.errorSummary || `Unable to load stage log: ${err.message || 'Network error'}`);
-    } finally {
-      if (entry.abortCtrl === ctrl) entry.abortCtrl = null;
+  function applyJobHiddenUi() {
+    if (!dom.hideJobBtn) return;
+    const hide = state.jobHidden;
+    dom.hideJobBtn.querySelector('.jfs-btn-label').textContent = hide ? 'Показать' : 'Скрыть';
+    [dom.filtersRow, dom.runsContainer, dom.hubGroup, dom.zoomGroup, dom.pauseBtn, dom.refreshBtn]
+      .forEach((node) => node.classList.toggle('jfs-hidden', hide));
+    if (hide) {
+      dom.errorBanner.classList.add('jfs-hidden'); dom.clusterBanner.classList.add('jfs-hidden'); dom.emptyBox.classList.add('jfs-hidden');
+      clearTimeout(state.pollTimer); state.pollTimer = null; sse.close();
     }
   }
 
   function reconcileRuns(runs) {
     const nextUids = new Set(runs.map((r) => r.uid));
     for (const [uid, entry] of state.runsByUid.entries()) {
-      if (!nextUids.has(uid)) { entry.el.remove(); state.runsByUid.delete(uid); closeDrawer(uid); }
+      if (!nextUids.has(uid)) { entry.el.remove(); state.runsByUid.delete(uid); drawers.closeDrawer(uid); }
     }
-
     runs.forEach((run, index) => {
-      const sig = computeRunSignature(run, state.hubOverrides, state.hubMode);
+      const vm = state.viewModes.get(run.uid) || 'subway';
+      const sig = computeRunSignature(run, state.hubOverrides, state.hubMode, vm, state.i18n);
       const existing = state.runsByUid.get(run.uid);
       let cardEl;
       if (existing && existing.sig === sig) {
-        cardEl = existing.el;
-        existing.run = run;
+        cardEl = existing.el; existing.run = run;
       } else {
-        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode);
+        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n);
         if (existing) existing.el.replaceWith(cardEl);
         state.runsByUid.set(run.uid, { sig, el: cardEl, run });
-        const open = state.openDrawers.get(run.uid);
+        const open = drawers.openDrawers.get(run.uid);
         if (open) cardEl.append(open.drawer.el);
       }
-      const currentAtIdx = dom.runsContainer.children[index];
-      if (currentAtIdx !== cardEl) dom.runsContainer.insertBefore(cardEl, currentAtIdx || null);
+      if (dom.runsContainer.children[index] !== cardEl) {
+        dom.runsContainer.insertBefore(cardEl, dom.runsContainer.children[index] || null);
+      }
     });
 
-    const hasFilters = Boolean(state.fp || state.status || state.q);
+    const hasFilters = Boolean(state.tag || state.status || state.q);
     if (runs.length === 0) {
       dom.emptyText.textContent = hasFilters ? 'No pipeline runs match the active filters.' : 'No pipeline runs indexed in this scope yet.';
       dom.resetBtn.classList.toggle('jfs-hidden', !hasFilters);
@@ -144,33 +132,24 @@ function createApp() {
     applyZoom(dom.runsContainer, state.zoom);
   }
 
-  function liveTailOpenDrawers() {
-    for (const [uid, entry] of state.openDrawers.entries()) {
-      const run = state.runsByUid.get(uid)?.run;
-      const st = normalizeStatus(entry.drawer.state.stageInfo.stageStatus);
-      if (st === 'RUNNING' || (run && run.building)) {
-        fetchDrawerLog(uid, entry.drawer.state.fullLoaded);
-      }
-    }
-  }
-
   function scheduleNextPoll() {
     clearTimeout(state.pollTimer);
-    state.pollTimer = (state.paused || document.hidden)
-      ? null
-      : setTimeout(fetchRuns, state.hasRunning ? POLL_RUNNING_MS : POLL_IDLE_MS);
+    if (state.paused || state.jobHidden || document.hidden) { state.pollTimer = null; return; }
+    const delay = (!sse.isConnected() && state.hasRunning) ? POLL_RUNNING_MS : POLL_IDLE_MS;
+    state.pollTimer = setTimeout(() => { if (!sse.isConnected()) sse.open(); fetchRuns(); }, delay);
   }
 
   async function fetchRuns() {
+    if (state.jobHidden) return;
     if (state.abortCtrl) state.abortCtrl.abort();
     const ctrl = new AbortController();
     state.abortCtrl = ctrl;
 
     const url = new URL(runsEndpoint.href);
-    if (state.fp) url.searchParams.set('fp', state.fp);
+    if (state.tag) url.searchParams.set('tag', state.tag);
     if (state.status) url.searchParams.set('status', state.status);
     if (state.q) url.searchParams.set('q', state.q);
-    url.searchParams.set('limit', String(limit));
+    url.searchParams.set('limit', String(state.limit));
 
     try {
       const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
@@ -178,14 +157,16 @@ function createApp() {
       const data = await resp.json();
       state.initialLoaded = true;
       state.hasRunning = Boolean(data.hasRunning);
+      if (data.i18n) { state.i18n = data.i18n; applyI18nToShell(dom, state.i18n, state); }
       dom.errorBanner.classList.add('jfs-hidden');
       if (!compact) {
-        const synced = syncFolderOptions(dom.fpSelect, data.folders, state.folders);
-        if (synced) { state.folders = synced.folders; state.fp = synced.fp; }
+        const synced = syncSelectOptions(dom.tagSelect, data.availableTags || [], state.tags, state.i18n['tags.all'] || 'Все теги', state.tag);
+        if (synced) { state.tags = synced.items; state.tag = synced.value; }
+        renderClusterBanner(dom.clusterBanner, data.clusters, state.q);
       }
       reconcileRuns(Array.isArray(data.runs) ? data.runs : []);
       updateLiveBadge();
-      liveTailOpenDrawers();
+      drawers.liveTail();
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       dom.errorText.textContent = `Failed to load pipeline runs: ${err.message || 'Network error'}`;
@@ -196,66 +177,35 @@ function createApp() {
     }
   }
 
-  function openStageInspector(nodeEl) {
-    const cardEl = nodeEl.closest('[data-run-uid]');
-    if (!cardEl) return;
-    const runUid = cardEl.dataset.runUid;
-    const stageInfo = {
-      job: nodeEl.dataset.job || '',
-      build: nodeEl.dataset.build || '',
-      nodeId: nodeEl.dataset.nodeId || '',
-      stageName: nodeEl.dataset.stageName || 'Stage',
-      stageStatus: nodeEl.dataset.stageStatus || '',
-      durationText: nodeEl.dataset.stageDuration || '',
-      errorSummary: nodeEl.dataset.errorSummary || ''
-    };
-
-    let entry = state.openDrawers.get(runUid);
-    if (!entry) {
-      const drawer = createLogDrawer({
-        runUid,
-        stageInfo,
-        onClose: closeDrawer,
-        onRequestFull: () => fetchDrawerLog(runUid, true)
-      });
-      entry = { drawer, abortCtrl: null };
-      state.openDrawers.set(runUid, entry);
-      cardEl.append(drawer.el);
-    } else {
-      entry.drawer.setStage(stageInfo);
-      if (entry.drawer.el.parentElement !== cardEl) cardEl.append(entry.drawer.el);
-    }
-    fetchDrawerLog(runUid, false);
-  }
-
   async function triggerRunAction(btn) {
-    const action = btn.dataset.action;
-    const endpoint = action === 'abort' ? abortEndpoint.href : rebuildEndpoint.href;
-    const origText = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = action === 'abort' ? 'Aborting…' : 'Queuing…';
+    const action = btn.dataset.action, endpoint = action === 'abort' ? abortEndpoint.href : rebuildEndpoint.href;
+    const lbl = btn.querySelector('.jfs-btn-label') || btn, origText = lbl.textContent;
+    btn.disabled = true; lbl.textContent = action === 'abort' ? 'Остановка…' : 'Запуск…';
     try {
       await postRunAction(endpoint, { job: btn.dataset.job, build: btn.dataset.build, queueId: btn.dataset.queueId }, rootUrl);
       await fetchRuns();
     } catch (err) {
       dom.errorText.textContent = `Action ${action} failed: ${err.message || 'Request failed'}`;
       dom.errorBanner.classList.remove('jfs-hidden');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = origText;
-    }
+    } finally { btn.disabled = false; lbl.textContent = origText; }
   }
 
-  function setStatusFilter(nextStatus) {
+  const setStatusFilter = (nextStatus) => {
     state.status = nextStatus;
     for (const [id, b] of dom.pillButtons.entries()) {
-      const active = id === state.status;
-      b.classList.toggle('is-active', active);
-      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      b.classList.toggle('is-active', id === state.status);
+      b.setAttribute('aria-pressed', id === state.status ? 'true' : 'false');
     }
-  }
+  };
+  const onFiltersChanged = () => { if (!compact) writeUrlFilters({ ...state, defaultLimit }); fetchRuns(); };
 
   function handleActivate(target) {
+    const viewBtn = target.closest('[data-view-mode]');
+    if (viewBtn) {
+      state.viewModes.set(viewBtn.dataset.uid, viewBtn.dataset.viewMode);
+      reconcileRuns(Array.from(state.runsByUid.values(), (v) => v.run));
+      return;
+    }
     const actionBtn = target.closest('[data-action]');
     if (actionBtn) { triggerRunAction(actionBtn); return; }
     const hubEl = target.closest('[data-hub-id]');
@@ -267,7 +217,7 @@ function createApp() {
       return;
     }
     const stageEl = target.closest('[data-stage-node]');
-    if (stageEl) openStageInspector(stageEl);
+    if (stageEl) drawers.openInspector(stageEl);
   }
 
   dom.hubGroup.addEventListener('click', (e) => {
@@ -285,25 +235,82 @@ function createApp() {
     updateZoomUi();
   });
 
-  dom.fpSelect.addEventListener('change', () => { state.fp = dom.fpSelect.value; fetchRuns(); });
+  if (dom.compactBtn) dom.compactBtn.addEventListener('click', () => {
+    state.densityCompact = !state.densityCompact;
+    root.classList.toggle('jfs-density-compact', state.densityCompact);
+    dom.compactBtn.classList.toggle('is-active', state.densityCompact);
+  });
+  if (dom.tvBtn) dom.tvBtn.addEventListener('click', () => {
+    state.tvMode = !state.tvMode;
+    root.classList.toggle('jfs-kiosk-mode', state.tvMode);
+    dom.tvBtn.classList.toggle('is-active', state.tvMode);
+    if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom);
+  });
+
+  dom.tagSelect.addEventListener('change', () => { state.tag = dom.tagSelect.value; onFiltersChanged(); });
+  dom.limitSelect.addEventListener('change', () => {
+    state.limit = clampRunLimit(dom.limitSelect.value) || defaultLimit;
+    writeLimitPref(compact, jobFullName, state.limit);
+    onFiltersChanged();
+  });
   dom.pillsWrap.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-status-filter]');
-    if (btn) { setStatusFilter(btn.dataset.statusFilter || ''); fetchRuns(); }
+    if (btn) { setStatusFilter(btn.dataset.statusFilter || ''); onFiltersChanged(); }
   });
   dom.searchInput.addEventListener('input', () => {
     clearTimeout(state.searchTimer);
-    state.searchTimer = setTimeout(() => { state.q = dom.searchInput.value.trim(); fetchRuns(); }, 220);
+    state.searchTimer = setTimeout(() => { state.q = dom.searchInput.value.trim(); onFiltersChanged(); }, 220);
   });
+  dom.clusterBanner.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cluster-q]');
+    if (!btn) return;
+    const nextQ = btn.dataset.clusterQ || '';
+    state.q = state.q === nextQ ? '' : nextQ;
+    dom.searchInput.value = state.q;
+    onFiltersChanged();
+  });
+
+  dom.presetSelect.addEventListener('change', () => {
+    const id = dom.presetSelect.value;
+    dom.presetDelBtn.classList.toggle('jfs-hidden', !id);
+    const p = state.presets.find((x) => x.id === id);
+    if (p) { state.q = p.pattern.startsWith('regex:') ? p.pattern : `regex:${p.pattern}`; dom.searchInput.value = state.q; onFiltersChanged(); }
+  });
+  dom.presetSaveOpenBtn.addEventListener('click', () => {
+    dom.presetNameInput.value = ''; dom.presetPatInput.value = state.q.replace(/^regex:/, '');
+    dom.presetEditor.classList.remove('jfs-hidden'); dom.presetNameInput.focus();
+  });
+  dom.presetCancelBtn.addEventListener('click', () => dom.presetEditor.classList.add('jfs-hidden'));
+  dom.presetConfirmBtn.addEventListener('click', async () => {
+    const name = dom.presetNameInput.value.trim(), pattern = dom.presetPatInput.value.trim();
+    if (!name || !pattern) return;
+    const res = await postRunAction(savePresetEndpoint.href, { name, pattern }, rootUrl).catch(() => null);
+    if (res && res.presets) syncPresetsUi(res.presets);
+    dom.presetEditor.classList.add('jfs-hidden');
+  });
+  dom.presetDelBtn.addEventListener('click', async () => {
+    const id = dom.presetSelect.value;
+    if (!id) return;
+    const res = await postRunAction(delPresetEndpoint.href, { id }, rootUrl).catch(() => null);
+    dom.presetSelect.value = '';
+    if (res && res.presets) syncPresetsUi(res.presets);
+  });
+
   dom.pauseBtn.addEventListener('click', () => {
-    state.paused = !state.paused;
-    updateLiveBadge();
-    if (state.paused) { clearTimeout(state.pollTimer); state.pollTimer = null; } else fetchRuns();
+    state.paused = !state.paused; updateLiveBadge();
+    if (state.paused) { clearTimeout(state.pollTimer); state.pollTimer = null; sse.close(); }
+    else { sse.open(); fetchRuns(); }
+  });
+  if (dom.hideJobBtn) dom.hideJobBtn.addEventListener('click', () => {
+    state.jobHidden = !state.jobHidden; writeJobHiddenPref(jobFullName, state.jobHidden);
+    applyJobHiddenUi();
+    if (!state.jobHidden) { sse.open(); fetchRuns(); }
   });
   dom.refreshBtn.addEventListener('click', fetchRuns);
   dom.retryBtn.addEventListener('click', fetchRuns);
   dom.resetBtn.addEventListener('click', () => {
-    state.fp = ''; state.q = ''; dom.fpSelect.value = ''; dom.searchInput.value = '';
-    setStatusFilter(''); fetchRuns();
+    state.tag = ''; state.q = ''; dom.tagSelect.value = ''; dom.searchInput.value = ''; dom.presetSelect.value = '';
+    dom.presetDelBtn.classList.add('jfs-hidden'); setStatusFilter(''); onFiltersChanged();
   });
 
   dom.runsContainer.addEventListener('click', (e) => handleActivate(e.target));
@@ -319,26 +326,35 @@ function createApp() {
   window.addEventListener('resize', () => { if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom); });
   document.addEventListener('visibilitychange', () => {
     updateLiveBadge();
-    if (document.hidden) { clearTimeout(state.pollTimer); state.pollTimer = null; } else if (!state.paused) fetchRuns();
+    if (document.hidden) { clearTimeout(state.pollTimer); state.pollTimer = null; sse.close(); }
+    else if (!state.paused && !state.jobHidden) { sse.open(); fetchRuns(); }
   });
   document.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
       e.preventDefault(); dom.searchInput.focus(); dom.searchInput.select();
     } else if (e.key === 'Escape') {
-      if (state.openDrawers.size > 0) {
-        const lastUid = Array.from(state.openDrawers.keys()).pop();
-        closeDrawer(lastUid);
-      } else if (document.activeElement === dom.searchInput && dom.searchInput.value) {
-        dom.searchInput.value = ''; state.q = ''; fetchRuns();
+      if (drawers.openDrawers.size > 0) drawers.closeDrawer(Array.from(drawers.openDrawers.keys()).pop());
+      else if (state.tvMode) { state.tvMode = false; root.classList.remove('jfs-kiosk-mode'); if (dom.tvBtn) dom.tvBtn.classList.remove('is-active'); }
+      else if (document.activeElement === dom.searchInput && dom.searchInput.value) {
+        dom.searchInput.value = ''; state.q = ''; onFiltersChanged();
       }
     }
   });
 
+  if (state.q) dom.searchInput.value = state.q;
+  if (!Array.from(dom.limitSelect.options).some((o) => o.value === String(state.limit))) {
+    const opt = Object.assign(document.createElement('option'), { value: String(state.limit), textContent: String(state.limit) });
+    dom.limitSelect.append(opt);
+  }
+  dom.limitSelect.value = String(state.limit);
+  setStatusFilter(state.status);
   updateLiveBadge();
   updateHubButtons();
   updateZoomUi();
-  fetchRuns();
+  applyJobHiddenUi();
+  if (!compact) fetchPresets(presetsEndpoint.href).then(syncPresetsUi);
+  if (!state.jobHidden) { sse.open(); fetchRuns(); }
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', createApp);

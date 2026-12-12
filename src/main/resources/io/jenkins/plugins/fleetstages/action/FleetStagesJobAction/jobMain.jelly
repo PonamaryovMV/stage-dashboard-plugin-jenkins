@@ -8,6 +8,7 @@
                  data-api-runs="fleet-stages/api/runs"
                  data-root-url="${rootURL}"
                  data-title="Fleet Stages"
+                 data-job-full-name="${it.jobFullName}"
                  data-compact="true"
                  data-limit="5">
                 <div class="jfs-loading">Loading Fleet Stages...</div>

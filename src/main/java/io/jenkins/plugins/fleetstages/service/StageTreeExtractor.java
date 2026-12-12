@@ -6,7 +6,7 @@ import hudson.scm.ChangeLogSet;
 import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
-import io.jenkins.plugins.fleetstages.service.RunMetadataExtractor.GitInfo;
+import io.jenkins.plugins.fleetstages.service.RunMetadataExtractor.RunEnvInfo;
 import io.jenkins.plugins.fleetstages.service.StageNodeSupport.BranchBuilder;
 import io.jenkins.plugins.fleetstages.service.StageNodeSupport.StageBuilder;
 import java.util.ArrayList;
@@ -66,9 +66,12 @@ public final class StageTreeExtractor {
 
         dto.setNodeName(extracted.runNodeName);
         dto.setCauseSummary(RunMetadataExtractor.extractCauseSummary(run.getCauses()));
-        GitInfo gitInfo = RunMetadataExtractor.extractGitInfo(run);
-        dto.setGitBranch(gitInfo.branch);
-        dto.setGitCommitShort(gitInfo.commitShort);
+        RunEnvInfo envInfo = RunMetadataExtractor.extractEnvInfo(run);
+        dto.setGitBranch(envInfo.branch);
+        dto.setGitCommitShort(envInfo.commitShort);
+        dto.setArgoClusterName(envInfo.clusterName);
+        dto.setArgoAppName(envInfo.argoAppName);
+        dto.setTags(envInfo.tags);
         dto.setQueued(false);
         dto.setCanAbort(job != null && building && job.hasPermission(Item.CANCEL));
         dto.setCanRebuild(job != null && !building && job.hasPermission(Item.BUILD) && job.isBuildable());

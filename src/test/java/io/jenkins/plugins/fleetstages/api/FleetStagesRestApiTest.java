@@ -164,4 +164,26 @@ public class FleetStagesRestApiTest {
         assertFalse(bobBody.contains("payments-api"));
         assertFalse(bobBody.contains("secret-api"));
     }
+
+    @Test
+    public void defaultLimitIsFiveAndRespectsQueryLimit() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Limit");
+        WorkflowJob job = ac.createProject(WorkflowJob.class, "limit-app");
+        job.setDefinition(new CpsFlowDefinition("stage('Build') { echo 'ok' }", true));
+        for (int i = 0; i < 7; i++) {
+            j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        }
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        Page defaultPage = wc.getPage(new URL(j.getURL(), "job/AC-Limit/fleet-stages/api/runs"));
+        JSONObject defaultJson = JSONObject.fromObject(defaultPage.getWebResponse().getContentAsString());
+        assertEquals(5, defaultJson.getJSONArray("runs").size());
+
+        Page customPage = wc.getPage(new URL(j.getURL(), "job/AC-Limit/fleet-stages/api/runs?limit=7"));
+        JSONObject customJson = JSONObject.fromObject(customPage.getWebResponse().getContentAsString());
+        assertEquals(7, customJson.getJSONArray("runs").size());
+
+        Page uiPage = wc.getPage(new URL(j.getURL(), "job/AC-Limit/fleet-stages/"));
+        assertTrue(uiPage.getWebResponse().getContentAsString().contains("data-limit=\"5\""));
+    }
 }

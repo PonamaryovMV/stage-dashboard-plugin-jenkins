@@ -5,14 +5,15 @@
  */
 
 import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode } from './icon-pack-c.js';
+import { computeArgoTailSize, renderArgoInlineTail } from './subway-argo.js';
 import {
   R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, DELTA_DOWNSTREAM,
   formatDuration, stageLabelSpan, stepBetweenNames, shortJobName,
-  buildTip, worstStatus, parallelOffsets, isHubExpanded,
+  buildTip, worstStatus, parallelOffsets, isHubExpanded, isArgoExpanded,
   buildBranchPath, computeBranchColumns
 } from './subway-geometry.js';
 
-export { formatDuration, isHubExpanded };
+export { formatDuration, isHubExpanded, isArgoExpanded };
 
 function buildStageTracks(run, stage, yMain, ySep) {
   const tracks = [];
@@ -251,7 +252,9 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     return { isHub, expanded };
   });
 
-  const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58);
+  const argoExpanded = run && run.argoCd ? isArgoExpanded(run.uid, hubOverrides, hubMode) : true;
+  const argoHalfH = run && run.argoCd ? computeArgoTailSize(run.argoCd, argoExpanded).halfH : 0;
+  const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58, argoHalfH + 20);
   const ySep = yMain + Math.max(66, maxParallelBelow + 48);
   let curX = Math.max(56, Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
   let maxX = curX, maxBunkerRight = 0;
@@ -313,12 +316,21 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     }
   }
 
-  const svgWidth = Math.max(480, Math.ceil(Math.max(maxX + 96, maxBunkerRight + 24)));
-  const svgHeight = hasExpandedDownstream
+  const baseRight = Math.max(maxX + 96, maxBunkerRight + 24);
+  const lastStageEdge = stageMeta[stages.length - 1].isHub
+    ? (stageMeta[stages.length - 1].expanded ? maxX : curX + R_HUB + 2)
+    : curX + R_REGULAR + 2;
+  const argoTail = run && run.argoCd
+    ? renderArgoInlineTail(run.argoCd, lastStageEdge, yMain, Math.max(maxX + 42, maxBunkerRight + 28), { expanded: argoExpanded, hubId: `${run.uid}::argo` })
+    : { svg: '', rightX: 0, bottomY: 0 };
+
+  const svgWidth = Math.max(480, Math.ceil(Math.max(baseRight, argoTail.rightX + 24)));
+  const baseHeight = hasExpandedDownstream
     ? (ySep - 6) + 46 + (maxDownstreamRows - 1) * DELTA_DOWNSTREAM + 50 + (hasOverflow ? 22 : 0) + 18
     : yMain + Math.max(66, maxParallelBelow + 58);
+  const svgHeight = Math.max(baseHeight, argoTail.bottomY + 18);
 
   return `<svg viewBox="0 0 ${svgWidth} ${svgHeight}" width="${svgWidth}" height="${svgHeight}" role="img" aria-label="Pipeline stages">
-    ${bunkersSvg}${trunkSvg}${branchesSvg}${nodesSvg}
+    ${bunkersSvg}${trunkSvg}${branchesSvg}${nodesSvg}${argoTail.svg}
   </svg>`;
 }
