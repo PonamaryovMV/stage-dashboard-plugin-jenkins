@@ -1,0 +1,203 @@
+package io.jenkins.plugins.fleetstages.action;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import com.cloudbees.hudson.plugins.folder.Folder;
+import hudson.model.Cause;
+import hudson.model.CauseAction;
+import hudson.model.Item;
+import hudson.model.Queue;
+import hudson.model.Result;
+import hudson.model.User;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
+import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
+import java.net.URL;
+import jenkins.model.Jenkins;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONObject;
+import org.htmlunit.HttpMethod;
+import org.htmlunit.Page;
+import org.htmlunit.WebRequest;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.junit.Rule;
+import org.junit.Test;
+import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
+
+/**
+ * Integration tests for FR-13, FR-15, FR-16, FR-19, and FR-20:
+ * {@link FleetStagesJobAction}, node/cause extraction, queued items, and {@code abort}/{@code rebuild} RBAC.
+ */
+public class FleetStagesJobAndActionsTest {
+
+    @Rule
+    public JenkinsRule j = new JenkinsRule();
+
+    {
+        j.timeout = 360;
+    }
+
+    @Test
+    public void jobActionVisibilityAndMetadataAndQueuedAndAbortRebuildRbac() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC");
+        Folder fp1 = ac.createProject(Folder.class, "FP-1");
+
+        WorkflowJob paymentsJob = fp1.createProject(WorkflowJob.class, "payments-api");
+        paymentsJob.setDefinition(new CpsFlowDefinition(
+                "stage('Build') {\n"
+                        + "  node {\n"
+                        + "    echo 'built on controller'\n"
+                        + "  }\n"
+                        + "}\n",
+                true));
+
+        WorkflowJob slowJob = fp1.createProject(WorkflowJob.class, "slow-app");
+        slowJob.setDefinition(new CpsFlowDefinition(
+                "stage('Wait') { sleep time: 300, unit: 'SECONDS' }", true));
+
+        WorkflowJob queuedJob = fp1.createProject(WorkflowJob.class, "queued-app");
+        queuedJob.setDefinition(new CpsFlowDefinition("stage('Fast') { echo 'ok' }", true));
+
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+        auth.grant(Jenkins.READ).everywhere().to("reader", "operator");
+        auth.grant(Item.READ).onFolders(ac).to("reader", "operator");
+        auth.grant(Item.BUILD, Item.CANCEL).onFolders(ac).to("operator");
+        j.jenkins.setAuthorizationStrategy(auth);
+
+        // Run paymentsJob as operator so UserIdCause is recorded
+        WorkflowRun paymentsRun;
+        try (ACLContext ignored = ACL.as(User.getById("operator", true))) {
+            paymentsRun = j.assertBuildStatusSuccess(
+                    paymentsJob.scheduleBuild2(0, new CauseAction(new Cause.UserIdCause())));
+        }
+        assertNotNull(paymentsRun);
+
+        // FR-15: FleetStagesJobAction visibility toggles with enableJobPageView and Item.READ
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        assertNotNull(cfg);
+        assertTrue(cfg.isEnableJobPageView());
+
+        try (ACLContext ignored = ACL.as(User.getById("reader", true))) {
+            FleetStagesJobAction action = paymentsJob.getAction(FleetStagesJobAction.class);
+            assertNotNull(action);
+            assertEquals("graph.png", action.getIconFileName());
+            assertEquals("fleet-stages", action.getUrlName());
+
+            cfg.setEnableJobPageView(false);
+            assertNull(action.getIconFileName());
+            cfg.setEnableJobPageView(true);
+            assertEquals("graph.png", action.getIconFileName());
+        }
+
+        User stranger = User.getById("stranger", true);
+        try (ACLContext ignored = ACL.as(stranger)) {
+            assertNull(paymentsJob.getAction(FleetStagesJobAction.class));
+            assertNull(new FleetStagesJobAction(paymentsJob).getIconFileName());
+        }
+
+        // FR-13, FR-15, FR-19: verify job-scoped UI + api/runs returns built-in node + cause
+        JenkinsRule.WebClient readerWc = newClient();
+        readerWc.login("reader", "reader");
+
+        Page jobUi = readerWc.getPage(new URL(j.getURL(), "job/AC/job/FP-1/job/payments-api/fleet-stages/"));
+        assertEquals(200, jobUi.getWebResponse().getStatusCode());
+        assertTrue(jobUi.getWebResponse().getContentAsString().contains("jfs-root"));
+
+        Page jobApi = readerWc.getPage(new URL(j.getURL(), "job/AC/job/FP-1/job/payments-api/fleet-stages/api/runs"));
+        assertEquals(200, jobApi.getWebResponse().getStatusCode());
+        JSONObject jobApiJson = JSONObject.fromObject(jobApi.getWebResponse().getContentAsString());
+        assertTrue(jobApiJson.getJSONArray("folders").isEmpty());
+        JSONArray jobRuns = jobApiJson.getJSONArray("runs");
+        assertEquals(1, jobRuns.size());
+
+        JSONObject payJson = jobRuns.getJSONObject(0);
+        assertEquals("built-in", payJson.getString("nodeName"));
+        assertTrue(payJson.getString("causeSummary").contains("operator"));
+        assertFalse(payJson.getBoolean("canRebuild"));
+        assertFalse(payJson.getBoolean("canAbort"));
+        assertEquals("built-in", payJson.getJSONArray("stages").getJSONObject(0).getString("nodeName"));
+
+        // Start running and quiet-period queued jobs AFTER first-time Jelly compilation
+        WorkflowRun slowRun = slowJob.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("Sleeping", slowRun);
+        assertNotNull(queuedJob.scheduleBuild2(300));
+
+        // FR-16: Folder api/runs shows QUEUED first, then RUNNING, then completed
+        Page acApi = readerWc.getPage(new URL(j.getURL(), "job/AC/fleet-stages/api/runs"));
+        assertEquals(200, acApi.getWebResponse().getStatusCode());
+        JSONObject acJson = JSONObject.fromObject(acApi.getWebResponse().getContentAsString());
+        assertTrue(acJson.getBoolean("hasRunning"));
+        JSONArray acRuns = acJson.getJSONArray("runs");
+        assertEquals(3, acRuns.size());
+
+        JSONObject queuedJson = acRuns.getJSONObject(0);
+        assertEquals("queued-app", queuedJson.getString("app"));
+        assertEquals("QUEUED", queuedJson.getString("status"));
+        assertTrue(queuedJson.getBoolean("queued"));
+        assertFalse(queuedJson.getString("queueWhy").isBlank());
+        long queueId = queuedJson.getLong("queueId");
+        assertTrue(queueId > 0L);
+
+        assertEquals("slow-app", acRuns.getJSONObject(1).getString("app"));
+        assertEquals("RUNNING", acRuns.getJSONObject(1).getString("status"));
+
+        // FR-20: read-only user receives HTTP 403 on POST api/rebuild and POST api/abort
+        Page readerRebuild = postWithCrumb(
+                readerWc, "job/AC/fleet-stages/api/rebuild?job=AC/FP-1/payments-api&build=1");
+        assertEquals(403, readerRebuild.getWebResponse().getStatusCode());
+
+        Page readerAbort = postWithCrumb(
+                readerWc, "job/AC/fleet-stages/api/abort?job=AC/FP-1/slow-app&build=1");
+        assertEquals(403, readerAbort.getWebResponse().getStatusCode());
+
+        // FR-20: authorized operator can abort queued item, abort running build, and rebuild completed build
+        JenkinsRule.WebClient opWc = newClient();
+        opWc.login("operator", "operator");
+
+        Page abortQueued = postWithCrumb(
+                opWc, "job/AC/fleet-stages/api/abort?job=AC/FP-1/queued-app&queueId=" + queueId);
+        assertEquals(200, abortQueued.getWebResponse().getStatusCode());
+        assertTrue(JSONObject.fromObject(abortQueued.getWebResponse().getContentAsString()).getBoolean("ok"));
+        Queue.Item afterCancel = j.jenkins.getQueue().getItem(queueId);
+        assertTrue(afterCancel == null
+                || (afterCancel instanceof Queue.LeftItem && ((Queue.LeftItem) afterCancel).isCancelled()));
+
+        Page abortRunning = postWithCrumb(
+                opWc, "job/AC/fleet-stages/api/abort?job=AC/FP-1/slow-app&build=1");
+        assertEquals(200, abortRunning.getWebResponse().getStatusCode());
+        assertTrue(JSONObject.fromObject(abortRunning.getWebResponse().getContentAsString()).getBoolean("ok"));
+        j.assertBuildStatus(Result.ABORTED, j.waitForCompletion(slowRun));
+
+        Page rebuildOk = postWithCrumb(
+                opWc, "job/AC/fleet-stages/api/rebuild?job=AC/FP-1/payments-api&build=1");
+        assertEquals(200, rebuildOk.getWebResponse().getStatusCode());
+        JSONObject rebuildJson = JSONObject.fromObject(rebuildOk.getWebResponse().getContentAsString());
+        assertTrue(rebuildJson.getBoolean("ok"));
+        assertTrue(rebuildJson.getBoolean("queued"));
+
+        j.waitUntilNoActivity();
+        assertNotNull(paymentsJob.getBuildByNumber(2));
+    }
+
+    private JenkinsRule.WebClient newClient() {
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        wc.getOptions().setCssEnabled(false);
+        wc.getOptions().setThrowExceptionOnFailingStatusCode(false);
+        return wc;
+    }
+
+    private Page postWithCrumb(JenkinsRule.WebClient wc, String relativeUrl) throws Exception {
+        WebRequest req = new WebRequest(new URL(j.getURL(), relativeUrl), HttpMethod.POST);
+        wc.addCrumb(req);
+        return wc.getPage(req);
+    }
+}

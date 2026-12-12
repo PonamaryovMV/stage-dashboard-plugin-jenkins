@@ -1,0 +1,23 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+    <f:section title="Fleet Stages Plugin">
+        <f:entry title="Max Runs Buffered Per Root Folder" field="maxRunsPerFolder">
+            <f:number default="300"/>
+        </f:entry>
+        <f:entry title="Default API Runs Limit" field="defaultRunLimit">
+            <f:number default="25"/>
+        </f:entry>
+        <f:entry title="Max Downstream Depth" field="maxDownstreamDepth">
+            <f:number default="2"/>
+        </f:entry>
+        <f:entry title="Downstream Stage Regex Patterns" field="downstreamStagePatterns">
+            <f:textbox default="(?i).*(sca|argo\s*deploy|deploy|security).*"/>
+        </f:entry>
+        <f:entry title="Enable Job Page Fleet Stages View" field="enableJobPageView">
+            <f:checkbox default="true"/>
+        </f:entry>
+        <f:entry title="Custom Stage Icon Mappings (regex=iconKey per line)" field="customIconMappings">
+            <f:textarea/>
+        </f:entry>
+    </f:section>
+</j:jelly>

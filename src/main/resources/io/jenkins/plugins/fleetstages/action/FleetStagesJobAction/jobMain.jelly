@@ -1,0 +1,18 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core">
+    <j:if test="${it.iconFileName != null}">
+        <div class="jfs-job-main">
+            <link rel="stylesheet" href="${resURL}/plugin/fleet-stages/css/fleet-stages.css" type="text/css"/>
+            <div id="jfs-root"
+                 class="jfs-root jfs-compact"
+                 data-api-runs="fleet-stages/api/runs"
+                 data-root-url="${rootURL}"
+                 data-title="Fleet Stages"
+                 data-compact="true"
+                 data-limit="5">
+                <div class="jfs-loading">Loading Fleet Stages...</div>
+            </div>
+            <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js"></script>
+        </div>
+    </j:if>
+</j:jelly>

@@ -1,0 +1,227 @@
+/* Jenkins Fleet Stages Plugin — 3-Tier Design Tokens & Subway Animations */
+
+.jfs-root {
+  --jfs-bg: var(--background, #ffffff);
+  --jfs-card: var(--card-background, var(--panel-background, var(--table-background, var(--background, #ffffff))));
+  --jfs-border: var(--card-border-color, var(--panel-border-color, var(--border-color, rgba(128, 128, 128, 0.28))));
+  --jfs-fg: var(--text-color, #14141f);
+  --jfs-muted: var(--text-color-secondary, #5c6470);
+  --jfs-ok: var(--success-color, var(--green, #1ea64b));
+  --jfs-warn: var(--warning-color, var(--orange, #ea8b00));
+  --jfs-err: var(--error-color, var(--red, #d92d20));
+  --jfs-primary: var(--accent-color, var(--blue, #0b6aa2));
+
+  --jfs-primary-fg: #ffffff;
+  --jfs-surface-subtle: var(--very-light-grey, rgba(127, 127, 127, 0.1));
+  --jfs-surface-hover: var(--light-grey, rgba(127, 127, 127, 0.18));
+  --jfs-btn-bg: var(--button-background, var(--card-background, var(--jfs-card)));
+  --jfs-btn-bg-hover: var(--button-background--hover, var(--jfs-surface-hover));
+  --jfs-btn-fg: var(--text-color, var(--jfs-fg));
+  --jfs-btn-border: var(--card-border-color, var(--jfs-border));
+  --jfs-input-bg: var(--input-background, var(--input-color, var(--control-background, var(--background, var(--jfs-card)))));
+  --jfs-code-bg: var(--pre-background, rgba(127, 127, 127, 0.12));
+  --jfs-code-fg: var(--pre-color, var(--text-color, var(--jfs-fg)));
+  --jfs-shadow: var(--box-shadow-small, 0 6px 18px rgba(0, 0, 0, 0.22));
+
+  --jfs-radius: 10px;
+  --jfs-radius-sm: 6px;
+  --jfs-font-mono: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  --jfs-tip-bg: var(--jfs-fg);
+  --jfs-tip-fg: var(--jfs-bg);
+
+  color: var(--jfs-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 0 24px;
+}
+
+:is(html[data-theme="dark"], html[data-theme="dark-system"]) .jfs-root {
+  color-scheme: dark;
+  --jfs-bg: var(--background, #16181d);
+  --jfs-card: var(--card-background, var(--panel-background, var(--table-background, color-mix(in srgb, var(--background, #16181d) 92%, #ffffff 8%))));
+  --jfs-border: var(--card-border-color, var(--panel-border-color, var(--border-color, rgba(255, 255, 255, 0.16))));
+  --jfs-fg: var(--text-color, #e6edf3);
+  --jfs-muted: var(--text-color-secondary, #9da7b3);
+  --jfs-surface-subtle: var(--very-light-grey, rgba(255, 255, 255, 0.07));
+  --jfs-surface-hover: var(--light-grey, rgba(255, 255, 255, 0.14));
+  --jfs-btn-bg: var(--button-background, var(--card-background, color-mix(in srgb, var(--background, #16181d) 84%, #ffffff 16%)));
+  --jfs-btn-bg-hover: var(--button-background--hover, color-mix(in srgb, var(--background, #16181d) 76%, #ffffff 24%));
+  --jfs-btn-fg: var(--text-color, #e6edf3);
+  --jfs-btn-border: var(--card-border-color, rgba(255, 255, 255, 0.22));
+  --jfs-input-bg: var(--input-background, var(--input-color, var(--control-background, color-mix(in srgb, var(--background, #16181d) 86%, #ffffff 14%))));
+  --jfs-code-bg: var(--pre-background, rgba(0, 0, 0, 0.28));
+  --jfs-code-fg: var(--pre-color, var(--text-color, #e6edf3));
+  --jfs-shadow: var(--box-shadow-small, 0 8px 24px rgba(0, 0, 0, 0.5));
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) .jfs-root {
+    color-scheme: dark;
+    --jfs-bg: var(--background, #16181d);
+    --jfs-card: var(--card-background, var(--panel-background, var(--table-background, color-mix(in srgb, var(--background, #16181d) 92%, #ffffff 8%))));
+    --jfs-border: var(--card-border-color, var(--panel-border-color, var(--border-color, rgba(255, 255, 255, 0.16))));
+    --jfs-fg: var(--text-color, #e6edf3);
+    --jfs-muted: var(--text-color-secondary, #9da7b3);
+    --jfs-surface-subtle: var(--very-light-grey, rgba(255, 255, 255, 0.07));
+    --jfs-surface-hover: var(--light-grey, rgba(255, 255, 255, 0.14));
+    --jfs-btn-bg: var(--button-background, var(--card-background, color-mix(in srgb, var(--background, #16181d) 84%, #ffffff 16%)));
+    --jfs-btn-bg-hover: var(--button-background--hover, color-mix(in srgb, var(--background, #16181d) 76%, #ffffff 24%));
+    --jfs-btn-fg: var(--text-color, #e6edf3);
+    --jfs-btn-border: var(--card-border-color, rgba(255, 255, 255, 0.22));
+    --jfs-input-bg: var(--input-background, var(--input-color, var(--control-background, color-mix(in srgb, var(--background, #16181d) 86%, #ffffff 14%))));
+    --jfs-code-bg: var(--pre-background, rgba(0, 0, 0, 0.28));
+    --jfs-code-fg: var(--pre-color, var(--text-color, #e6edf3));
+  }
+}
+
+.jfs-root *, .jfs-root *::before, .jfs-root *::after { box-sizing: border-box; }
+.jfs-tabular { font-variant-numeric: tabular-nums; }
+.jfs-hidden { display: none !important; }
+.jfs-job-main { margin-top: 16px; }
+
+/* Animation #1: Marching Dashes + Spinning Outer Ring */
+@keyframes jfsDashFlow { to { stroke-dashoffset: -24; } }
+.jfs-rail-running { stroke-dasharray: 7 5; animation: jfsDashFlow 0.85s linear infinite; }
+@keyframes jfsSpinSlow { to { transform: rotate(360deg); } }
+.jfs-spin-slow { transform-box: fill-box; transform-origin: center; animation: jfsSpinSlow 1.5s linear infinite; }
+
+.jfs-node-hit {
+  cursor: pointer;
+  outline: none;
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.jfs-node-hit:hover { transform: scale(1.12); }
+.jfs-node-hit:focus { outline: none; }
+.jfs-node-hit:focus-visible { outline: 2px solid var(--jfs-primary); outline-offset: 3px; border-radius: 999px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .jfs-rail-running, .jfs-spin-slow, .jfs-node-hit { animation: none !important; transition: none !important; }
+}
+
+/* Header & Filter Toolbar */
+.jfs-toolbar {
+  background: var(--jfs-card);
+  border: 1px solid var(--jfs-border);
+  border-radius: var(--jfs-radius);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jfs-header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.jfs-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.jfs-title { margin: 0; font-size: 1.08rem; font-weight: 700; color: var(--jfs-fg); }
+
+.jfs-live-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; background: var(--jfs-surface-subtle);
+  border: 1px solid var(--jfs-border); color: var(--jfs-muted);
+}
+.jfs-live-badge.is-running { color: var(--jfs-primary); border-color: var(--jfs-primary); }
+.jfs-live-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--jfs-ok); flex-shrink: 0; }
+.jfs-live-badge.is-running .jfs-live-dot { background: var(--jfs-primary); }
+.jfs-live-badge.is-paused .jfs-live-dot { background: var(--jfs-muted); }
+
+.jfs-actions, .jfs-btn-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+.jfs-filters-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding-top: 8px; border-top: 1px solid var(--jfs-border);
+}
+
+.jfs-select, .jfs-search {
+  height: 30px; padding: 0 10px; border-radius: var(--jfs-radius-sm);
+  border: 1px solid var(--jfs-border); background: var(--jfs-input-bg); color: var(--jfs-fg); font-size: 12px;
+}
+.jfs-select option { background: var(--jfs-card); color: var(--jfs-fg); }
+.jfs-search::placeholder { color: var(--jfs-muted); }
+.jfs-select { min-width: 150px; }
+.jfs-search { flex: 1 1 200px; min-width: 170px; max-width: 280px; }
+.jfs-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+.jfs-btn, .jfs-pill {
+  height: 30px; padding: 0 10px; border-radius: var(--jfs-radius-sm);
+  border: 1px solid var(--jfs-btn-border); background: var(--jfs-btn-bg); color: var(--jfs-btn-fg);
+  font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+  text-decoration: none;
+}
+.jfs-pill {
+  height: 28px; border-radius: 999px; font-weight: 500;
+  background: var(--jfs-surface-subtle); color: var(--jfs-muted); border-color: var(--jfs-border);
+}
+.jfs-btn:hover { background: var(--jfs-btn-bg-hover); color: var(--jfs-btn-fg); }
+.jfs-pill:hover { background: var(--jfs-surface-hover); color: var(--jfs-fg); }
+.jfs-btn.is-active, .jfs-pill.is-active {
+  background: var(--jfs-primary); border-color: var(--jfs-primary); color: var(--jfs-primary-fg); font-weight: 600;
+}
+.jfs-btn.is-paused { border-color: var(--jfs-warn); color: var(--jfs-warn); }
+.jfs-btn-sm { height: 24px; padding: 0 8px; font-size: 11px; }
+.jfs-btn-danger { border-color: var(--jfs-err); color: var(--jfs-err); }
+.jfs-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Runs List & Cards */
+.jfs-runs { display: flex; flex-direction: column; gap: 12px; }
+.jfs-run-card {
+  background: var(--jfs-card); border: 1px solid var(--jfs-border); border-radius: var(--jfs-radius);
+  padding: 14px 16px; display: flex; align-items: flex-start; gap: 16px; overflow-x: auto;
+}
+.jfs-run-meta { width: 196px; flex-shrink: 0; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.jfs-run-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; min-width: 0; }
+
+.jfs-status-dot { width: 9px; height: 9px; border-radius: 999px; flex-shrink: 0; background: var(--jfs-muted); }
+.jfs-status-dot[data-status="SUCCESS"] { background: var(--jfs-ok); }
+.jfs-status-dot[data-status="UNSTABLE"] { background: var(--jfs-warn); }
+.jfs-status-dot[data-status="FAILED"], .jfs-status-dot[data-status="ABORTED"] { background: var(--jfs-err); }
+.jfs-status-dot[data-status="RUNNING"] { background: var(--jfs-primary); }
+.jfs-status-dot[data-status="QUEUED"] { background: var(--jfs-warn); }
+
+.jfs-queued-pill {
+  display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 700;
+  color: var(--jfs-warn); border: 1px solid var(--jfs-warn); background: var(--jfs-surface-subtle);
+}
+
+.jfs-app-link { color: var(--jfs-fg); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jfs-app-link:hover { text-decoration: underline; }
+.jfs-build-link { font-family: var(--jfs-font-mono); font-size: 11.5px; font-weight: 500; color: var(--jfs-muted); text-decoration: none; flex-shrink: 0; }
+.jfs-build-link:hover { color: var(--jfs-primary); text-decoration: underline; }
+
+.jfs-run-sub { font-size: 11px; color: var(--jfs-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jfs-run-git { font-family: var(--jfs-font-mono); font-size: 10.5px; color: var(--jfs-fg); opacity: 0.85; }
+.jfs-run-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+
+.jfs-graph-wrap { flex: 1 1 auto; min-width: 0; overflow-x: auto; cursor: grab; }
+.jfs-graph-wrap.is-panning { cursor: grabbing; user-select: none; }
+.jfs-graph-wrap svg { display: block; }
+.jfs-queued-box { padding: 18px 12px; font-size: 12px; color: var(--jfs-muted); }
+
+/* Floating Tooltip */
+.jfs-tip {
+  position: fixed; z-index: 9999; pointer-events: none; padding: 6px 10px; border-radius: var(--jfs-radius-sm);
+  background: var(--jfs-tip-bg); color: var(--jfs-tip-fg); border: 1px solid var(--jfs-border);
+  font-size: 11.5px; font-weight: 500; box-shadow: var(--jfs-shadow); max-width: 340px; white-space: normal; word-break: break-word;
+}
+
+/* Stage Log / Diagnostic Panel */
+.jfs-log-panel { background: var(--jfs-card); border: 1px solid var(--jfs-border); border-radius: var(--jfs-radius); overflow: hidden; }
+.jfs-log-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; background: var(--jfs-surface-subtle); border-bottom: 1px solid var(--jfs-border);
+  font-size: 12px; font-weight: 600;
+}
+.jfs-log-body {
+  margin: 0; padding: 12px 14px; font-family: var(--jfs-font-mono); font-size: 11.5px; line-height: 1.5;
+  color: var(--jfs-code-fg); background: var(--jfs-code-bg); max-height: 280px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word;
+}
+
+/* Empty & Error States */
+.jfs-loading, .jfs-empty, .jfs-error {
+  background: var(--jfs-card); border: 1px solid var(--jfs-border); border-radius: var(--jfs-radius);
+  padding: 20px; text-align: center; font-size: 13px; color: var(--jfs-muted);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.jfs-error { border-color: var(--jfs-err); color: var(--jfs-err); }

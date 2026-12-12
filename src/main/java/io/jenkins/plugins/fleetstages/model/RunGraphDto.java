@@ -1,0 +1,199 @@
+package io.jenkins.plugins.fleetstages.model;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONNull;
+import net.sf.json.JSONObject;
+
+/**
+ * DTO representing one pipeline run (or queued item) and its extracted stage graph.
+ */
+public class RunGraphDto {
+
+    private String uid;
+    private String fp;
+    private String app;
+    private String jobFullName;
+    private String jobUrl;
+    private int buildNumber;
+    private String buildUrl;
+    private String status;
+    private boolean building;
+    private long startTimeMillis;
+    private long durationMillis;
+    private String sharedLibVersion;
+    private int changesCount;
+    private String nodeName;
+    private String causeSummary;
+    private String gitBranch;
+    private String gitCommitShort;
+    private boolean queued;
+    private Long queueId;
+    private String queueWhy;
+    private boolean canAbort;
+    private boolean canRebuild;
+    private List<StageNodeDto> stages = new ArrayList<>();
+
+    public RunGraphDto() {
+    }
+
+    public RunGraphDto(
+            String uid, String fp, String app, String jobFullName, String jobUrl,
+            int buildNumber, String buildUrl, String status, boolean building,
+            long startTimeMillis, long durationMillis, String sharedLibVersion,
+            int changesCount, List<StageNodeDto> stages) {
+        this.uid = uid;
+        this.fp = fp;
+        this.app = app;
+        this.jobFullName = jobFullName;
+        this.jobUrl = jobUrl;
+        this.buildNumber = buildNumber;
+        this.buildUrl = buildUrl;
+        this.status = status;
+        this.building = building;
+        this.startTimeMillis = startTimeMillis;
+        this.durationMillis = durationMillis;
+        this.sharedLibVersion = sharedLibVersion;
+        this.changesCount = changesCount;
+        setStages(stages);
+    }
+
+    public String getUid() { return uid; }
+    public void setUid(String uid) { this.uid = uid; }
+
+    public String getFp() { return fp; }
+    public void setFp(String fp) { this.fp = fp; }
+
+    public String getApp() { return app; }
+    public void setApp(String app) { this.app = app; }
+
+    public String getJobFullName() { return jobFullName; }
+    public void setJobFullName(String jobFullName) { this.jobFullName = jobFullName; }
+
+    public String getJobUrl() { return jobUrl; }
+    public void setJobUrl(String jobUrl) { this.jobUrl = jobUrl; }
+
+    public int getBuildNumber() { return buildNumber; }
+    public void setBuildNumber(int buildNumber) { this.buildNumber = buildNumber; }
+
+    public String getBuildUrl() { return buildUrl; }
+    public void setBuildUrl(String buildUrl) { this.buildUrl = buildUrl; }
+
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+
+    public boolean isBuilding() { return building; }
+    public void setBuilding(boolean building) { this.building = building; }
+
+    public long getStartTimeMillis() { return startTimeMillis; }
+    public void setStartTimeMillis(long startTimeMillis) { this.startTimeMillis = startTimeMillis; }
+
+    public long getDurationMillis() { return durationMillis; }
+    public void setDurationMillis(long durationMillis) { this.durationMillis = durationMillis; }
+
+    public String getSharedLibVersion() { return sharedLibVersion; }
+    public void setSharedLibVersion(String sharedLibVersion) { this.sharedLibVersion = sharedLibVersion; }
+
+    public int getChangesCount() { return changesCount; }
+    public void setChangesCount(int changesCount) { this.changesCount = changesCount; }
+
+    public String getNodeName() { return nodeName; }
+    public void setNodeName(String nodeName) { this.nodeName = nodeName; }
+
+    public String getCauseSummary() { return causeSummary; }
+    public void setCauseSummary(String causeSummary) { this.causeSummary = causeSummary; }
+
+    public String getGitBranch() { return gitBranch; }
+    public void setGitBranch(String gitBranch) { this.gitBranch = gitBranch; }
+
+    public String getGitCommitShort() { return gitCommitShort; }
+    public void setGitCommitShort(String gitCommitShort) { this.gitCommitShort = gitCommitShort; }
+
+    public boolean isQueued() { return queued; }
+    public void setQueued(boolean queued) { this.queued = queued; }
+
+    public Long getQueueId() { return queueId; }
+    public void setQueueId(Long queueId) { this.queueId = queueId; }
+
+    public String getQueueWhy() { return queueWhy; }
+    public void setQueueWhy(String queueWhy) { this.queueWhy = queueWhy; }
+
+    public boolean isCanAbort() { return canAbort; }
+    public void setCanAbort(boolean canAbort) { this.canAbort = canAbort; }
+
+    public boolean isCanRebuild() { return canRebuild; }
+    public void setCanRebuild(boolean canRebuild) { this.canRebuild = canRebuild; }
+
+    public List<StageNodeDto> getStages() {
+        return Collections.unmodifiableList(stages);
+    }
+
+    public void setStages(List<StageNodeDto> stages) {
+        this.stages = stages != null ? new ArrayList<>(stages) : new ArrayList<>();
+    }
+
+    /**
+     * Returns a shallow copy with updated view-relative {@code uid} and {@code fp} while sharing {@code stages}.
+     */
+    public RunGraphDto withScope(String scopedUid, String scopedFp) {
+        return withScopeAndPermissions(scopedUid, scopedFp, canAbort, canRebuild);
+    }
+
+    /**
+     * Returns a shallow copy with updated view-relative {@code uid}, {@code fp}, and caller permissions.
+     */
+    public RunGraphDto withScopeAndPermissions(
+            String scopedUid, String scopedFp, boolean abortAllowed, boolean rebuildAllowed) {
+        RunGraphDto copy = new RunGraphDto(
+                scopedUid, scopedFp, app, jobFullName, jobUrl, buildNumber, buildUrl,
+                status, building, startTimeMillis, durationMillis, sharedLibVersion, changesCount, stages);
+        copy.setNodeName(nodeName);
+        copy.setCauseSummary(causeSummary);
+        copy.setGitBranch(gitBranch);
+        copy.setGitCommitShort(gitCommitShort);
+        copy.setQueued(queued);
+        copy.setQueueId(queueId);
+        copy.setQueueWhy(queueWhy);
+        copy.setCanAbort(abortAllowed);
+        copy.setCanRebuild(rebuildAllowed);
+        return copy;
+    }
+
+    public JSONObject toJson() {
+        JSONObject obj = new JSONObject();
+        obj.put("uid", orNull(uid));
+        obj.put("fp", orNull(fp));
+        obj.put("app", orNull(app));
+        obj.put("jobFullName", orNull(jobFullName));
+        obj.put("jobUrl", orNull(jobUrl));
+        obj.put("buildNumber", buildNumber);
+        obj.put("buildUrl", orNull(buildUrl));
+        obj.put("status", orNull(status));
+        obj.put("building", building);
+        obj.put("startTimeMillis", startTimeMillis);
+        obj.put("durationMillis", durationMillis);
+        obj.put("sharedLibVersion", orNull(sharedLibVersion));
+        obj.put("changesCount", changesCount);
+        obj.put("nodeName", orNull(nodeName));
+        obj.put("causeSummary", orNull(causeSummary));
+        obj.put("gitBranch", orNull(gitBranch));
+        obj.put("gitCommitShort", orNull(gitCommitShort));
+        obj.put("queued", queued);
+        obj.put("queueId", queueId != null ? queueId : JSONNull.getInstance());
+        obj.put("queueWhy", orNull(queueWhy));
+        obj.put("canAbort", canAbort);
+        obj.put("canRebuild", canRebuild);
+        JSONArray stagesArray = new JSONArray();
+        for (StageNodeDto stage : stages) {
+            stagesArray.add(stage.toJson());
+        }
+        obj.put("stages", stagesArray);
+        return obj;
+    }
+
+    private static Object orNull(String value) {
+        return value != null ? value : JSONNull.getInstance();
+    }
+}

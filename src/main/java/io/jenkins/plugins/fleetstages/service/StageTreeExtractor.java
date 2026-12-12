@@ -1,0 +1,246 @@
+package io.jenkins.plugins.fleetstages.service;
+
+import hudson.model.Item;
+import hudson.model.Result;
+import hudson.scm.ChangeLogSet;
+import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
+import io.jenkins.plugins.fleetstages.model.RunGraphDto;
+import io.jenkins.plugins.fleetstages.model.StageNodeDto;
+import io.jenkins.plugins.fleetstages.service.RunMetadataExtractor.GitInfo;
+import io.jenkins.plugins.fleetstages.service.StageNodeSupport.BranchBuilder;
+import io.jenkins.plugins.fleetstages.service.StageNodeSupport.StageBuilder;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.jenkinsci.plugins.workflow.actions.LabelAction;
+import org.jenkinsci.plugins.workflow.actions.ThreadNameAction;
+import org.jenkinsci.plugins.workflow.actions.WorkspaceAction;
+import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.graph.BlockEndNode;
+import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
+import org.jenkinsci.plugins.workflow.graph.FlowNode;
+import org.jenkinsci.plugins.workflow.graphanalysis.ForkScanner;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.kohsuke.stapler.Stapler;
+import org.kohsuke.stapler.StaplerRequest;
+
+/**
+ * Extracts topological stage nodes, parallel branches, timings, agent nodes, causes, Git metadata,
+ * statuses, and scoped error summaries from a {@link WorkflowRun} using {@link ForkScanner}.
+ */
+public final class StageTreeExtractor {
+
+    private StageTreeExtractor() {
+    }
+
+    /**
+     * Builds a {@link RunGraphDto} for the given {@link WorkflowRun} scoped to {@code rootFolderFullName}.
+     */
+    public static RunGraphDto extractRunGraph(WorkflowRun run, String rootFolderFullName) {
+        WorkflowJob job = run.getParent();
+        String jobFullName = job != null ? job.getFullName() : "";
+        String app = job != null ? job.getName() : "";
+        String fp = FleetRunIndex.extractFp(rootFolderFullName, jobFullName);
+        String uid = computeUid(rootFolderFullName, jobFullName, app, run.getNumber());
+
+        String prefix = resolveContextPrefix();
+        String jobUrl = job != null ? prefix + "/" + job.getUrl() : "";
+        String buildUrl = prefix + "/" + run.getUrl();
+
+        boolean building = run.isBuilding();
+        String status = FleetRunIndex.resolveRunStatus(run);
+        long startTimeMillis = run.getStartTimeInMillis();
+        long durationMillis = building
+                ? Math.max(0L, System.currentTimeMillis() - startTimeMillis)
+                : run.getDuration();
+
+        ExtractionResult extracted = extractStagesWithMetadata(run);
+        RunGraphDto dto = new RunGraphDto(
+                uid, fp, app, jobFullName, jobUrl, run.getNumber(), buildUrl,
+                status, building, startTimeMillis, durationMillis,
+                null, countChanges(run), extracted.stages);
+
+        dto.setNodeName(extracted.runNodeName);
+        dto.setCauseSummary(RunMetadataExtractor.extractCauseSummary(run.getCauses()));
+        GitInfo gitInfo = RunMetadataExtractor.extractGitInfo(run);
+        dto.setGitBranch(gitInfo.branch);
+        dto.setGitCommitShort(gitInfo.commitShort);
+        dto.setQueued(false);
+        dto.setCanAbort(job != null && building && job.hasPermission(Item.CANCEL));
+        dto.setCanRebuild(job != null && !building && job.hasPermission(Item.BUILD) && job.isBuildable());
+        return dto;
+    }
+
+    /**
+     * Extracts user-visible pipeline stages in topological start-to-end order,
+     * grouping parallel branches under their enclosing parent stage.
+     */
+    public static List<StageNodeDto> extractStages(WorkflowRun run) {
+        return extractStagesWithMetadata(run).stages;
+    }
+
+    public static String computeUid(String rootFolderFullName, String jobFullName, String app, int buildNumber) {
+        if (rootFolderFullName != null
+                && !rootFolderFullName.isEmpty()
+                && jobFullName.startsWith(rootFolderFullName + "/")) {
+            return jobFullName.substring(rootFolderFullName.length() + 1) + "#" + buildNumber;
+        }
+        return !jobFullName.isEmpty() ? jobFullName + "#" + buildNumber : app + "#" + buildNumber;
+    }
+
+    static String sanitizeErrorSummary(String raw) {
+        return StageNodeSupport.sanitizeErrorSummary(raw);
+    }
+
+    private static ExtractionResult extractStagesWithMetadata(WorkflowRun run) {
+        if (run == null || run.getExecution() == null) {
+            return new ExtractionResult(Collections.emptyList(), null);
+        }
+        FlowExecution execution = run.getExecution();
+        List<FlowNode> heads = execution.getCurrentHeads();
+        if (heads == null || heads.isEmpty()) {
+            return new ExtractionResult(Collections.emptyList(), null);
+        }
+
+        List<FlowNode> nodes = scanTopologically(heads);
+        Map<String, BlockEndNode> endNodesByStartId = new HashMap<>();
+        Map<String, StageBuilder> allBuildersById = new LinkedHashMap<>();
+        Map<String, BranchBuilder> branchesById = new HashMap<>();
+        List<StageBuilder> trunkStages = new ArrayList<>();
+
+        for (FlowNode node : nodes) {
+            if (node instanceof BlockEndNode) {
+                BlockEndNode endNode = (BlockEndNode) node;
+                BlockStartNode start = endNode.getStartNode();
+                if (start != null) {
+                    endNodesByStartId.put(start.getId(), endNode);
+                }
+            } else if (node instanceof BlockStartNode) {
+                classifyStageNode((BlockStartNode) node, allBuildersById, branchesById, trunkStages);
+            }
+        }
+
+        String runNodeName = StageNodeSupport.applyNodeNames(nodes, allBuildersById);
+        if (runNodeName == null) {
+            runNodeName = findAnyWorkspaceNode(nodes);
+        }
+        if (allBuildersById.isEmpty()) {
+            return new ExtractionResult(Collections.emptyList(), runNodeName);
+        }
+
+        StageNodeSupport.applyScopedErrorsAndWarnings(nodes, allBuildersById);
+
+        long now = System.currentTimeMillis();
+        boolean runBuilding = run.isBuilding();
+        Result runResult = run.getResult();
+        List<StageNodeDto> stages = new ArrayList<>(trunkStages.size());
+        for (StageBuilder sb : trunkStages) {
+            stages.add(StageNodeSupport.buildStageDto(sb, endNodesByStartId, runBuilding, runResult, now));
+        }
+        return new ExtractionResult(stages, runNodeName);
+    }
+
+    private static String findAnyWorkspaceNode(List<FlowNode> nodes) {
+        for (FlowNode node : nodes) {
+            WorkspaceAction ws = node.getAction(WorkspaceAction.class);
+            if (ws != null) {
+                String raw = ws.getNode();
+                return (raw == null || raw.isBlank()) ? "built-in" : raw.trim();
+            }
+        }
+        return null;
+    }
+
+    private static void classifyStageNode(
+            BlockStartNode start,
+            Map<String, StageBuilder> allBuildersById,
+            Map<String, BranchBuilder> branchesById,
+            List<StageBuilder> trunkStages) {
+        LabelAction label = start.getAction(LabelAction.class);
+        if (label == null) {
+            return;
+        }
+        boolean isThreadBranch = label instanceof ThreadNameAction;
+        String name = isThreadBranch
+                ? ((ThreadNameAction) label).getThreadName()
+                : label.getDisplayName();
+        if (name == null || name.isBlank() || StageNodeSupport.isSyntheticStage(start, name)) {
+            return;
+        }
+
+        StageBuilder sb = new StageBuilder(start, name, isThreadBranch);
+        allBuildersById.put(start.getId(), sb);
+
+        BranchBuilder enclosingBranch = null;
+        StageBuilder enclosingParentStage = null;
+        for (BlockStartNode enc : start.getEnclosingBlocks()) {
+            if (enclosingBranch == null && branchesById.containsKey(enc.getId())) {
+                enclosingBranch = branchesById.get(enc.getId());
+            }
+            if (enclosingParentStage == null) {
+                StageBuilder candidate = allBuildersById.get(enc.getId());
+                if (candidate != null && !candidate.threadBranch) {
+                    enclosingParentStage = candidate;
+                }
+            }
+        }
+
+        if (isThreadBranch) {
+            BranchBuilder branchBuilder = new BranchBuilder(sb);
+            if (enclosingParentStage != null) {
+                branchesById.put(start.getId(), branchBuilder);
+                enclosingParentStage.branches.add(branchBuilder);
+            } else {
+                trunkStages.add(sb);
+            }
+        } else if (enclosingBranch != null) {
+            enclosingBranch.childStages.add(sb);
+        } else {
+            trunkStages.add(sb);
+        }
+    }
+
+    private static List<FlowNode> scanTopologically(List<FlowNode> heads) {
+        ForkScanner scanner = new ForkScanner();
+        scanner.setup(heads);
+        List<FlowNode> nodes = new ArrayList<>();
+        while (scanner.hasNext()) {
+            nodes.add(scanner.next());
+        }
+        Collections.reverse(nodes);
+        return nodes;
+    }
+
+    private static int countChanges(WorkflowRun run) {
+        int count = 0;
+        for (ChangeLogSet<? extends ChangeLogSet.Entry> set : run.getChangeSets()) {
+            for (ChangeLogSet.Entry ignored : set) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static String resolveContextPrefix() {
+        StaplerRequest req = Stapler.getCurrentRequest();
+        if (req == null) {
+            return "";
+        }
+        String ctx = req.getContextPath();
+        return (ctx == null || "/".equals(ctx)) ? "" : ctx;
+    }
+
+    private static final class ExtractionResult {
+        private final List<StageNodeDto> stages;
+        private final String runNodeName;
+
+        private ExtractionResult(List<StageNodeDto> stages, String runNodeName) {
+            this.stages = stages;
+            this.runNodeName = runNodeName;
+        }
+    }
+}

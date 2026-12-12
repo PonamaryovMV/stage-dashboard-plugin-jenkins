@@ -1,0 +1,270 @@
+package io.jenkins.plugins.fleetstages.service;
+
+import hudson.model.Result;
+import io.jenkins.plugins.fleetstages.model.FleetStageNoteAction;
+import io.jenkins.plugins.fleetstages.model.ParallelBranchDto;
+import io.jenkins.plugins.fleetstages.model.StageNodeDto;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import org.jenkinsci.plugins.pipeline.StageStatus;
+import org.jenkinsci.plugins.pipeline.SyntheticStage;
+import org.jenkinsci.plugins.workflow.actions.ErrorAction;
+import org.jenkinsci.plugins.workflow.actions.TagsAction;
+import org.jenkinsci.plugins.workflow.actions.TimingAction;
+import org.jenkinsci.plugins.workflow.actions.WarningAction;
+import org.jenkinsci.plugins.workflow.actions.WorkspaceAction;
+import org.jenkinsci.plugins.workflow.graph.BlockEndNode;
+import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
+import org.jenkinsci.plugins.workflow.graph.FlowNode;
+import org.jenkinsci.plugins.workflow.steps.FlowInterruptedException;
+
+/**
+ * Package-private helper for stage status, timing, synthetic filtering, parallel grouping,
+ * agent node attribution, and scoped error attribution.
+ */
+final class StageNodeSupport {
+
+    private static final int MAX_ERROR_SUMMARY_LENGTH = 120;
+
+    private StageNodeSupport() {
+    }
+
+    static void applyScopedErrorsAndWarnings(
+            List<FlowNode> nodes, Map<String, StageBuilder> stageCandidates) {
+        for (FlowNode node : nodes) {
+            ErrorAction errAction = node.getAction(ErrorAction.class);
+            WarningAction warnAction = node.getAction(WarningAction.class);
+            if (errAction == null && warnAction == null) {
+                continue;
+            }
+            List<StageBuilder> enclosingStages = collectEnclosingStages(node, stageCandidates);
+            if (enclosingStages.isEmpty()) {
+                continue;
+            }
+            if (errAction != null) {
+                Throwable err = errAction.getError();
+                IssueLevel level = classifyError(err);
+                String summary = extractErrorMessage(err);
+                for (StageBuilder sb : enclosingStages) {
+                    if (!isSkippedStage(sb.startNode)) {
+                        sb.recordIssue(level, summary);
+                    }
+                }
+            }
+            if (warnAction != null) {
+                IssueLevel level = classifyWarning(warnAction.getResult());
+                String summary = sanitizeErrorSummary(warnAction.getMessage());
+                for (StageBuilder sb : enclosingStages) {
+                    if (!isSkippedStage(sb.startNode)) {
+                        sb.recordIssue(level, summary);
+                    }
+                }
+            }
+        }
+    }
+
+    static String applyNodeNames(
+            List<FlowNode> nodes, Map<String, StageBuilder> allBuildersById) {
+        String runNodeName = null;
+        for (FlowNode node : nodes) {
+            WorkspaceAction ws = node.getAction(WorkspaceAction.class);
+            if (ws == null) {
+                continue;
+            }
+            String normalized = normalizeNodeName(ws.getNode());
+            if (runNodeName == null) {
+                runNodeName = normalized;
+            }
+            for (StageBuilder sb : collectEnclosingStages(node, allBuildersById)) {
+                if (sb.nodeName == null) {
+                    sb.nodeName = normalized;
+                }
+            }
+        }
+        for (StageBuilder sb : allBuildersById.values()) {
+            if (sb.nodeName == null) {
+                for (BlockStartNode enc : sb.startNode.getEnclosingBlocks()) {
+                    WorkspaceAction ws = enc.getAction(WorkspaceAction.class);
+                    if (ws != null) {
+                        sb.nodeName = normalizeNodeName(ws.getNode());
+                        break;
+                    }
+                }
+            }
+        }
+        return runNodeName;
+    }
+
+    static StageNodeDto buildStageDto(
+            StageBuilder sb,
+            Map<String, BlockEndNode> endNodesByStartId,
+            boolean runBuilding,
+            Result runResult,
+            long now) {
+        BlockEndNode endNode = endNodesByStartId.get(sb.startNode.getId());
+        long durationMillis = computeDuration(sb.startNode, endNode, runBuilding, now);
+        String status = resolveStageStatus(sb, endNode, runBuilding, runResult);
+        String iconHint = StageIconMatcher.matchIcon(sb.name, false);
+
+        List<ParallelBranchDto> branchDtos = new ArrayList<>(sb.branches.size());
+        for (BranchBuilder bb : sb.branches) {
+            List<StageNodeDto> branchStages = new ArrayList<>();
+            if (bb.childStages.isEmpty()) {
+                branchStages.add(buildStageDto(bb.threadBuilder, endNodesByStartId, runBuilding, runResult, now));
+            } else {
+                for (StageBuilder child : bb.childStages) {
+                    branchStages.add(buildStageDto(child, endNodesByStartId, runBuilding, runResult, now));
+                }
+            }
+            branchDtos.add(new ParallelBranchDto(bb.threadBuilder.name, branchStages));
+        }
+
+        StageNodeDto dto = new StageNodeDto(
+                sb.startNode.getId(), sb.name, status, durationMillis, iconHint,
+                sb.errorSummary, Collections.emptyList(), branchDtos, 0, sb.nodeName);
+        List<FleetStageNoteAction> notes = sb.startNode.getActions(FleetStageNoteAction.class);
+        if (!notes.isEmpty()) {
+            dto.setNote(notes.get(notes.size() - 1));
+        }
+        return dto;
+    }
+
+    static boolean isSyntheticStage(BlockStartNode start, String name) {
+        if (name.startsWith("Declarative: ")) {
+            return true;
+        }
+        TagsAction tags = start.getAction(TagsAction.class);
+        return tags != null && tags.getTagValue(SyntheticStage.TAG_NAME) != null;
+    }
+
+    static long computeDuration(
+            BlockStartNode startNode, BlockEndNode endNode, boolean runBuilding, long now) {
+        long startMs = getTimingMillis(startNode);
+        if (startMs <= 0L) return 0L;
+        if (endNode != null) {
+            long endMs = getTimingMillis(endNode);
+            return endMs >= startMs ? (endMs - startMs) : 0L;
+        }
+        return runBuilding ? Math.max(0L, now - startMs) : 0L;
+    }
+
+    static String resolveStageStatus(
+            StageBuilder sb, BlockEndNode endNode, boolean runBuilding, Result runResult) {
+        if (isSkippedStage(sb.startNode)) return "SKIPPED";
+        if (sb.issueLevel == IssueLevel.FAILED) return "FAILED";
+        if (sb.issueLevel == IssueLevel.ABORTED) return "ABORTED";
+        if (sb.issueLevel == IssueLevel.UNSTABLE) return "UNSTABLE";
+        if (endNode == null && runBuilding) return "RUNNING";
+        if (endNode == null && !runBuilding) {
+            if (Result.ABORTED.equals(runResult) || Result.NOT_BUILT.equals(runResult)) return "ABORTED";
+            if (Result.FAILURE.equals(runResult)) return "FAILED";
+        }
+        return "SUCCESS";
+    }
+
+    static String sanitizeErrorSummary(String raw) {
+        if (raw == null) return null;
+        String cleaned = raw.replace('\r', ' ').replace('\n', ' ').trim().replaceAll("\\s+", " ");
+        if (cleaned.isEmpty()) return null;
+        return cleaned.length() > MAX_ERROR_SUMMARY_LENGTH
+                ? cleaned.substring(0, MAX_ERROR_SUMMARY_LENGTH - 3) + "..."
+                : cleaned;
+    }
+
+    private static String normalizeNodeName(String raw) {
+        return (raw == null || raw.isBlank()) ? "built-in" : raw.trim();
+    }
+
+    private static List<StageBuilder> collectEnclosingStages(
+            FlowNode node, Map<String, StageBuilder> stageCandidates) {
+        List<StageBuilder> matched = new ArrayList<>();
+        StageBuilder direct = stageCandidates.get(node.getId());
+        if (direct != null) matched.add(direct);
+        if (node instanceof BlockEndNode) {
+            BlockStartNode start = ((BlockEndNode) node).getStartNode();
+            if (start != null) {
+                StageBuilder closedStage = stageCandidates.get(start.getId());
+                if (closedStage != null && !matched.contains(closedStage)) matched.add(closedStage);
+            }
+        }
+        for (BlockStartNode enc : node.getEnclosingBlocks()) {
+            StageBuilder encStage = stageCandidates.get(enc.getId());
+            if (encStage != null && !matched.contains(encStage)) matched.add(encStage);
+        }
+        return matched;
+    }
+
+    private static boolean isSkippedStage(BlockStartNode start) {
+        TagsAction tags = start.getAction(TagsAction.class);
+        if (tags == null) return false;
+        String stageStatus = tags.getTagValue(StageStatus.TAG_NAME);
+        return stageStatus != null && (stageStatus.equals(StageStatus.getSkippedForConditional())
+                || stageStatus.equals(StageStatus.getSkippedForFailure())
+                || stageStatus.equals(StageStatus.getSkippedForUnstable()));
+    }
+
+    private static long getTimingMillis(FlowNode node) {
+        TimingAction timing = node.getAction(TimingAction.class);
+        return timing != null ? timing.getStartTime() : 0L;
+    }
+
+    private static IssueLevel classifyError(Throwable err) {
+        if (err instanceof FlowInterruptedException) {
+            Result result = ((FlowInterruptedException) err).getResult();
+            if (Result.ABORTED.equals(result) || Result.NOT_BUILT.equals(result)) return IssueLevel.ABORTED;
+            if (Result.UNSTABLE.equals(result)) return IssueLevel.UNSTABLE;
+        }
+        return IssueLevel.FAILED;
+    }
+
+    private static IssueLevel classifyWarning(Result result) {
+        if (Result.FAILURE.equals(result)) return IssueLevel.FAILED;
+        if (Result.ABORTED.equals(result) || Result.NOT_BUILT.equals(result)) return IssueLevel.ABORTED;
+        return IssueLevel.UNSTABLE;
+    }
+
+    private static String extractErrorMessage(Throwable err) {
+        if (err == null) return null;
+        String msg = sanitizeErrorSummary(err.getMessage());
+        return msg != null ? msg : sanitizeErrorSummary(err.getClass().getSimpleName());
+    }
+
+    enum IssueLevel {
+        NONE(0), UNSTABLE(1), ABORTED(2), FAILED(3);
+        final int priority;
+        IssueLevel(int priority) { this.priority = priority; }
+    }
+
+    static final class BranchBuilder {
+        final StageBuilder threadBuilder;
+        final List<StageBuilder> childStages = new ArrayList<>();
+        BranchBuilder(StageBuilder threadBuilder) { this.threadBuilder = threadBuilder; }
+    }
+
+    static final class StageBuilder {
+        final BlockStartNode startNode;
+        final String name;
+        final boolean threadBranch;
+        final List<BranchBuilder> branches = new ArrayList<>();
+        IssueLevel issueLevel = IssueLevel.NONE;
+        String errorSummary;
+        String nodeName;
+
+        StageBuilder(BlockStartNode startNode, String name, boolean threadBranch) {
+            this.startNode = startNode;
+            this.name = name;
+            this.threadBranch = threadBranch;
+        }
+
+        void recordIssue(IssueLevel level, String summary) {
+            if (level.priority > this.issueLevel.priority) {
+                this.issueLevel = level;
+                this.errorSummary = summary;
+            } else if (level.priority == this.issueLevel.priority && this.errorSummary == null && summary != null) {
+                this.errorSummary = summary;
+            }
+        }
+    }
+}

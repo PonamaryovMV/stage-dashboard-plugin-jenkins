@@ -1,0 +1,4 @@
+<?jelly escape-by-default='true'?>
+<div>
+    Unified multi-folder Subway SVG stage dashboard for Jenkins Pipelines with downstream build job tracking.
+</div>

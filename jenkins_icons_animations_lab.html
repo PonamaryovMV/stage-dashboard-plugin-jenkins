@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Лаборатория иконок и анимаций — Целевой Subway Graph</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .node-hit {
+      cursor: pointer;
+      transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .node-hit:hover { transform: scale(1.12); }
+
+    /* Animation 1: Marching Dashes + Spin */
+    @keyframes dashFlow { to { stroke-dashoffset: -24; } }
+    .anim-dash { stroke-dasharray: 7 5; animation: dashFlow 0.85s linear infinite; }
+
+    @keyframes spinSlow { to { transform: rotate(360deg); } }
+    .anim-spin { transform-box: fill-box; transform-origin: center; animation: spinSlow 1.5s linear infinite; }
+
+    /* Animation 3: Sonar Radar Ripple */
+    @keyframes radarPing {
+      0% { transform: scale(0.95); opacity: 0.75; }
+      100% { transform: scale(1.85); opacity: 0; }
+    }
+    .anim-ripple {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: radarPing 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+    .anim-ripple-delay {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: radarPing 1.6s cubic-bezier(0, 0, 0.2, 1) 0.7s infinite;
+    }
+
+    /* Animation 4: Chevron Wave */
+    @keyframes chevWave {
+      0%, 100% { opacity: 0.2; }
+      45% { opacity: 1; }
+    }
+    .chev-1 { animation: chevWave 1.2s ease-in-out 0s infinite; }
+    .chev-2 { animation: chevWave 1.2s ease-in-out 0.22s infinite; }
+    .chev-3 { animation: chevWave 1.2s ease-in-out 0.44s infinite; }
+
+    /* Animation 5: Soft Pulse & Progress Sweep */
+    @keyframes softBreath {
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 0.95; }
+    }
+    .anim-breath { animation: softBreath 1.8s ease-in-out infinite; }
+
+    @keyframes errPulse {
+      0%, 100% { opacity: 0.12; }
+      50% { opacity: 0.34; }
+    }
+    .anim-err-halo { animation: errPulse 2s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .anim-dash, .anim-spin, .anim-ripple, .anim-ripple-delay, .chev-1, .chev-2, .chev-3, .anim-breath, .anim-err-halo {
+        animation: none !important;
+      }
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased p-4 sm:p-6">
+
+  <div class="max-w-[1440px] mx-auto space-y-5">
+
+    <!-- Compact Combinator Controls -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold w-28 shrink-0 text-[var(--muted-foreground)]">1. Набор иконок:</span>
+        <div class="flex flex-wrap gap-1.5" id="icon-btns"></div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs font-semibold w-28 shrink-0 text-[var(--muted-foreground)]">2. Анимация:</span>
+        <div class="flex flex-wrap gap-1.5" id="anim-btns"></div>
+      </div>
+      <div id="combo-note" class="text-xs text-[var(--muted-foreground)] pt-2 border-t border-[var(--border)]"></div>
+    </section>
+
+    <!-- Live Target Subway Graph (Applies Selected Icon Pack + Selected Animation Style) -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 sm:p-5 overflow-x-auto">
+      <div class="flex items-start gap-4 min-w-[1340px]">
+        <div class="w-40 shrink-0 pt-5">
+          <div class="flex items-center gap-1.5 text-xs font-semibold">
+            <span class="w-2.5 h-2.5 rounded-full bg-[var(--warning)] inline-block shrink-0"></span>
+            <span class="truncate">payments-api</span>
+            <span class="font-mono text-[var(--muted-foreground)] font-normal">#412</span>
+          </div>
+          <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">ФП-Платежи · v2.4</div>
+          <div class="text-[10px] text-[var(--muted-foreground)] tabular mt-0.5">22:57 · 5м 43с</div>
+        </div>
+
+        <svg id="main-svg" class="flex-1" viewBox="0 0 1380 268" width="1380" height="268"></svg>
+      </div>
+    </section>
+
+    <!-- Side-by-Side Comparison Strip of All 5 Icon Packs (so you see all 5 at once) -->
+    <section class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 space-y-3">
+      <div class="text-xs font-semibold text-[var(--muted-foreground)]">Сравнение всех 5 стилей иконок рядом (кликните по карточке, чтобы применить на граф выше)</div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" id="icon-gallery"></div>
+    </section>
+
+  </div>
+
+  <script>
+    const ICON_PACKS = [
+      { id: 'gitlab', name: 'A. GitLab Classic', desc: 'Тонкие контурные кружки + крупные хабы с иконкой цикла (SCA) и куба (Argo).' },
+      { id: 'solid', name: 'B. Solid Filled', desc: 'Контрастные полностью залитые кружки статуса (белые глифы внутри) + щит на SCA и ракета на Argo.' },
+      { id: 'semantic', name: 'C. Смысловые K8s/CI', desc: 'У каждого типа шага своя векторная иконка: ветка Git, штурвал Helm, щит SCA, контейнер Build, K8s Argo.' },
+      { id: 'minimal', name: 'D. Linear Minimal', desc: 'Сверхчистый стиль Linear/Vercel: концентрические точки, минимум визуального шума при десятках строк.' },
+      { id: 'squircle', name: 'E. Squircle / Hex Хабы', desc: 'Обычные стадии — кружки, а узлы с downstream build job (SCA / Argo) — скруглённые квадраты/гексагоны (различие формой).' }
+    ];
+
+    const ANIM_MODES = [
+      { id: 'dash', name: '1. Бегущий пунктир + вращение', desc: 'Классическая бегущая пунктирная линия по активному рельсу и вращающаяся дуга вокруг активного узла.' },
+      { id: 'packet', name: '2. Световой импульс (Data Packet)', desc: 'Спокойные сплошные рельсы, по которым бежит светящийся пакет-комета прямо в текущий выполняемый шаг.' },
+      { id: 'radar', name: '3. Радарная волна (Sonar Ripple)', desc: 'Расходящиеся концентрические волны от активного узла + мягкое дыхание ореола на упавшем шаге.' },
+      { id: 'chevrons', name: '4. Волна шевронов (» » »)', desc: 'Последовательно зажигающиеся стрелки-шевроны вдоль активной ветки — без навязчивого вращения.' },
+      { id: 'progress', name: '5. Дуга прогресса (66%)', desc: 'Вместо бесконечного спиннера вокруг Wait Pods заполняется реальная дуга прогресса (например, 2/3 подов = 66%).' }
+    ];
+
+    let curIcon = 'gitlab';
+    let curAnim = 'packet';
+
+    // Stage glyph helper for Semantic pack
+    function semanticGlyph(role, x, y, color) {
+      if (role === 'git') {
+        return `<g stroke="${color}" stroke-width="1.6" fill="none" stroke-linecap="round">
+          <circle cx="${x-3}" cy="${y-3}" r="1.6"/><circle cx="${x-3}" cy="${y+3.5}" r="1.6"/><circle cx="${x+3}" cy="${y-1.5}" r="1.6"/>
+          <path d="M${x-3} ${y-1.4}v3.3M${x+3} ${y+0.1}c0 2-1.5 3.4-4.4 3.4"/>
+        </g>`;
+      }
+      if (role === 'helm') {
+        return `<g stroke="${color}" stroke-width="1.5" fill="none">
+          <circle cx="${x}" cy="${y}" r="3.6"/>
+          <path d="M${x} ${y-5.5}v11M${x-5.5} ${y}h11M${x-3.8} ${y-3.8}l7.6 7.6M${x+3.8} ${y-3.8}l-7.6 7.6"/>
+        </g>`;
+      }
+      if (role === 'build') {
+        return `<path d="M${x} ${y-5}l4.5 2.5v5L${x} ${y+5}l-4.5-2.5v-5L${x} ${y-5}z M${x} ${y}v5 M${x} ${y}l4.5-2.5 M${x} ${y}l-4.5-2.5" stroke="${color}" stroke-width="1.4" fill="none" stroke-linejoin="round"/>`;
+      }
+      if (role === 'shield') {
+        return `<path d="M${x} ${y-5.2}l4.5 1.8v3.2c0 2.7-1.9 4.7-4.5 5.6-2.6-.9-4.5-2.9-4.5-5.6v-3.2L${x} ${y-5.2}z" stroke="${color}" stroke-width="1.6" fill="none" stroke-linejoin="round"/>`;
+      }
+      if (role === 'test') {
+        return `<path d="M${x-3.5} ${y+0.5}l2.2 2.3 4.8-5" stroke="${color}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+      return `<path d="M${x-3.5} ${y+0.4}l2.3 2.3 4.6-4.8" stroke="${color}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }
+
+    function drawStageNode(x, y, r, st, name, dur, reasonTag, role = 'default', pack = curIcon, anim = curAnim) {
+      const col = st === 'ok' ? 'var(--success)' : st === 'warn' ? 'var(--warning)' : st === 'fail' ? 'var(--error)' : st === 'run' ? 'var(--primary)' : 'var(--muted-foreground)';
+      const nameCol = (st === 'warn' || st === 'fail' || st === 'run') ? col : 'var(--muted-foreground)';
+      const nameWeight = (st === 'warn' || st === 'fail' || st === 'run') ? '700' : '500';
+
+      let shape = '';
+
+      // Animated halo for running / error
+      if (st === 'run') {
+        if (anim === 'radar') {
+          shape += `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="var(--primary)" stroke-width="2" class="anim-ripple"/>
+                    <circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="var(--primary)" stroke-width="1.5" class="anim-ripple-delay"/>`;
+        } else if (anim === 'progress') {
+          const circ = 2 * Math.PI * (r + 4);
+          shape += `<circle cx="${x}" cy="${y}" r="${r + 4}" fill="none" stroke="var(--primary)" stroke-opacity="0.2" stroke-width="2.5"/>
+                    <circle cx="${x}" cy="${y}" r="${r + 4}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round"
+                      stroke-dasharray="${(circ * 0.66).toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 ${x} ${y})"/>`;
+        } else if (anim === 'dash') {
+          shape += `<circle cx="${x}" cy="${y}" r="${r + 3.5}" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-dasharray="${r*1.8} ${r*4}" class="anim-spin"/>`;
+        } else {
+          shape += `<circle cx="${x}" cy="${y}" r="${r + 4}" fill="var(--primary)" fill-opacity="0.16" class="anim-breath"/>`;
+        }
+      } else if (st === 'fail' || st === 'warn') {
+        shape += `<circle cx="${x}" cy="${y}" r="${r + 4.5}" fill="${col}" fill-opacity="0.18" class="${anim === 'radar' ? 'anim-err-halo' : ''}"/>`;
+      }
+
+      // Main Node Icon by Pack
+      if (pack === 'solid') {
+        shape += `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}" stroke="var(--card)" stroke-width="1.5"/>`;
+        const fg = st === 'warn' ? '#111' : '#fff';
+        if (st === 'ok') shape += `<path d="M${x - r*0.36} ${y+0.4}l${r*0.24} ${r*0.26} ${r*0.5}-${r*0.52}" fill="none" stroke="${fg}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>`;
+        else if (st === 'warn') shape += `<path d="M${x} ${y-r*0.38}v${r*0.44} M${x} ${y+r*0.34}h0.01" fill="none" stroke="${fg}" stroke-width="2.3" stroke-linecap="round"/>`;
+        else if (st === 'fail') shape += `<path d="M${x-r*0.32} ${y-r*0.32}l${r*0.64} ${r*0.64} M${x+r*0.32} ${y-r*0.32}l-${r*0.64} ${r*0.64}" fill="none" stroke="${fg}" stroke-width="2.1" stroke-linecap="round"/>`;
+        else if (st === 'run') shape += `<circle cx="${x}" cy="${y}" r="${r*0.34}" fill="${fg}"/>`;
+      } else if (pack === 'minimal') {
+        shape += `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--card)" stroke="${col}" stroke-width="1.6"/>`;
+        shape += `<circle cx="${x}" cy="${y}" r="${st === 'ok' ? r*0.38 : r*0.46}" fill="${col}"/>`;
+      } else if (pack === 'semantic') {
+        shape += `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--card)" stroke="${col}" stroke-width="2.1"/>`;
+        if (st === 'warn') shape += `<path d="M${x} ${y-r*0.36}v${r*0.42} M${x} ${y+r*0.32}h0.01" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round"/>`;
+        else if (st === 'fail') shape += `<path d="M${x-r*0.3} ${y-r*0.3}l${r*0.6} ${r*0.6} M${x+r*0.3} ${y-r*0.3}l-${r*0.6} ${r*0.6}" fill="none" stroke="${col}" stroke-width="2.1" stroke-linecap="round"/>`;
+        else shape += semanticGlyph(role, x, y, col);
+      } else {
+        // gitlab & squircle (regular stages are clean outline circles)
+        shape += `<circle cx="${x}" cy="${y}" r="${r}" fill="var(--card)" stroke="${col}" stroke-width="2.2"/>`;
+        if (st === 'ok') shape += `<path d="M${x - r*0.36} ${y+0.4}l${r*0.24} ${r*0.26} ${r*0.5}-${r*0.52}" fill="none" stroke="${col}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>`;
+        else if (st === 'warn') shape += `<path d="M${x} ${y-r*0.38}v${r*0.44} M${x} ${y+r*0.34}h0.01" fill="none" stroke="${col}" stroke-width="2.3" stroke-linecap="round"/>`;
+        else if (st === 'fail') shape += `<path d="M${x-r*0.32} ${y-r*0.32}l${r*0.64} ${r*0.64} M${x+r*0.32} ${y-r*0.32}l-${r*0.64} ${r*0.64}" fill="none" stroke="${col}" stroke-width="2.1" stroke-linecap="round"/>`;
+        else if (st === 'run') shape += `<circle cx="${x}" cy="${y}" r="${r*0.34}" fill="${col}"/>`;
+      }
+
+      let tag = '';
+      if (reasonTag) {
+        const w = Math.max(76, reasonTag.length * 6.2 + 16);
+        tag = `
+          <rect x="${x - w/2}" y="${y + r + 18}" width="${w}" height="17" rx="8.5" fill="${col}" fill-opacity="0.16" stroke="${col}" stroke-opacity="0.6" stroke-width="1.2"/>
+          <text x="${x}" y="${y + r + 29.5}" text-anchor="middle" fill="${col}" font-size="9.5" font-weight="600">${reasonTag}</text>
+        `;
+      }
+
+      return `
+        <g class="node-hit">
+          ${name ? `<text x="${x}" y="${y - r - 9}" text-anchor="middle" fill="${nameCol}" font-size="11" font-weight="${nameWeight}">${name}</text>` : ''}
+          ${shape}
+          ${dur ? `<text x="${x}" y="${y + r + 13}" text-anchor="middle" fill="var(--muted-foreground)" font-size="10" font-family="monospace">${dur}</text>` : ''}
+          ${tag}
+        </g>
+      `;
+    }
+
+    function drawHub(x, y, type, st, label, pack = curIcon, anim = curAnim) {
+      const col = st === 'warn' ? 'var(--warning)' : st === 'fail' ? 'var(--error)' : 'var(--primary)';
+      let out = `<text x="${x}" y="${y - 32}" text-anchor="middle" fill="var(--foreground)" font-size="11.5" font-weight="600">${label}</text>`;
+
+      // Active animations on running hub (Argo Deploy)
+      if (st === 'run') {
+        if (anim === 'radar') {
+          out += `<circle cx="${x}" cy="${y}" r="19" fill="none" stroke="var(--primary)" stroke-width="2" class="anim-ripple"/>
+                  <circle cx="${x}" cy="${y}" r="19" fill="none" stroke="var(--primary)" stroke-width="1.6" class="anim-ripple-delay"/>`;
+        } else if (anim === 'dash') {
+          out += `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-dasharray="20 44" class="anim-spin"/>`;
+        } else if (anim === 'progress') {
+          const c = 2 * Math.PI * 22;
+          out += `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="var(--primary)" stroke-opacity="0.2" stroke-width="2.5"/>
+                  <circle cx="${x}" cy="${y}" r="22" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round"
+                    stroke-dasharray="${(c*0.66).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${x} ${y})"/>`;
+        } else {
+          out += `<circle cx="${x}" cy="${y}" r="22" fill="var(--primary)" fill-opacity="0.14" class="anim-breath"/>`;
+        }
+      }
+
+      // Base Hub Geometry
+      if (pack === 'squircle') {
+        out += `<rect x="${x-18}" y="${y-18}" width="36" height="36" rx="10" fill="var(--card)" stroke="${col}" stroke-width="2.4"/>
+                <rect x="${x-15}" y="${y-15}" width="30" height="30" rx="7" fill="${col}" fill-opacity="0.14"/>`;
+      } else if (pack === 'solid') {
+        out += `<circle cx="${x}" cy="${y}" r="18" fill="${type === 'sca' ? 'var(--primary)' : 'var(--primary)'}"/>
+                <circle cx="${x}" cy="${y}" r="21.5" fill="none" stroke="${col}" stroke-width="2.2"/>`;
+      } else if (pack === 'minimal') {
+        out += `<circle cx="${x}" cy="${y}" r="18" fill="var(--card)" stroke="${col}" stroke-width="2"/>
+                <circle cx="${x}" cy="${y}" r="12" fill="${col}" fill-opacity="0.16"/>`;
+      } else {
+        // gitlab & semantic
+        out += `<circle cx="${x}" cy="${y}" r="18" fill="${type === 'sca' ? 'var(--primary)' : 'var(--card)'}" stroke="${type === 'sca' ? 'none' : col}" stroke-width="2.2"/>
+                ${type !== 'sca' ? `<circle cx="${x}" cy="${y}" r="18" fill="${col}" fill-opacity="0.14"/>` : `<circle cx="${x}" cy="${y}" r="21.5" fill="none" stroke="${col}" stroke-width="2.2"/>`}`;
+      }
+
+      // Inner Hub Glyph
+      const fg = (pack === 'solid' || (type === 'sca' && (pack === 'gitlab' || pack === 'semantic'))) ? 'var(--primary-foreground)' : col;
+      if (type === 'sca') {
+        if (pack === 'solid' || pack === 'semantic') {
+          // Security Shield Icon
+          out += `<path d="M${x} ${y-8}l7 2.8v4.8c0 4-2.9 7-7 8.4-4.1-1.4-7-4.4-7-8.4v-4.8L${x} ${y-8}z" fill="none" stroke="${fg}" stroke-width="1.9" stroke-linejoin="round"/>
+                  <path d="M${x-2.8} ${y+0.5}l2 2 4-4.2" fill="none" stroke="${fg}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+        } else if (pack === 'minimal') {
+          out += `<circle cx="${x}" cy="${y}" r="4.5" fill="${col}"/>`;
+        } else {
+          // GitLab Cycle/Sync Icon
+          out += `<path d="M${x-6.5} ${y-2}a6.5 6.5 0 0111-3.5M${x+6.5} ${y+2}a6.5 6.5 0 01-11 3.5" fill="none" stroke="${fg}" stroke-width="2" stroke-linecap="round"/>
+                  <path d="M${x+4.8} ${y-8.5}v3.4h-3.4M${x-4.8} ${y+8.5}v-3.4h3.4" fill="none" stroke="${fg}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+        }
+        // Corner status badge
+        out += `<circle cx="${x+15}" cy="${y+14}" r="7" fill="var(--warning)" stroke="var(--card)" stroke-width="1.8"/>
+                <text x="${x+15}" y="${y+17.5}" text-anchor="middle" fill="#000" font-size="9.5" font-weight="800">!</text>`;
+      } else {
+        // Argo Deploy Icon
+        if (pack === 'solid') {
+          // Rocket / Deploy Arrow
+          out += `<path d="M${x} ${y-7}l5.5 6h-3.5v6h-4v-6h-3.5L${x} ${y-7}z" fill="${fg}"/>`;
+        } else if (pack === 'minimal') {
+          out += `<circle cx="${x}" cy="${y}" r="4.5" fill="${col}"/>`;
+        } else {
+          // Cube / K8s Hexagon
+          out += `<path d="M${x} ${y-7.5}l6.5 3.7v7.4l-6.5 3.7-6.5-3.7v-7.4l6.5-3.7z" fill="none" stroke="${fg}" stroke-width="1.85" stroke-linejoin="round"/>
+                  <path d="M${x} ${y}v7.4M${x} ${y}l6.5-3.7M${x} ${y}l-6.5-3.7" fill="none" stroke="${fg}" stroke-width="1.4" opacity="0.7"/>`;
+        }
+      }
+
+      return `<g class="node-hit">${out}</g>`;
+    }
+
+    function renderMainSvg() {
+      const svg = document.getElementById('main-svg');
+      const argoPath = "M 1012 56 L 1126 56 M 1146 56 A 24 24 0 0 1 1170 80 L 1170 124 A 24 24 0 0 0 1194 148 L 1344 148";
+      const argoFlowPath = "M 1012 56 L 1146 56 A 24 24 0 0 1 1170 80 L 1170 124 A 24 24 0 0 0 1194 148 L 1344 148";
+
+      let activeRailExtras = '';
+      if (curAnim === 'packet') {
+        activeRailExtras = `
+          <defs>
+            <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+              <feGaussianBlur stdDeviation="2.5" result="b"/>
+              <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <path id="packet-track" d="${argoFlowPath}" fill="none" stroke="var(--primary)" stroke-opacity="0.45" stroke-width="4" stroke-linecap="round"/>
+          <circle r="4.5" fill="var(--primary)" filter="url(#glow)">
+            <animateMotion dur="2.1s" repeatCount="indefinite" path="${argoFlowPath}"/>
+          </circle>
+          <circle r="3" fill="var(--primary-foreground)">
+            <animateMotion dur="2.1s" repeatCount="indefinite" path="${argoFlowPath}"/>
+          </circle>
+        `;
+      } else if (curAnim === 'dash') {
+        activeRailExtras = `<path d="${argoPath}" fill="none" stroke="var(--primary)" stroke-width="3.8" class="anim-dash" stroke-linecap="round"/>`;
+      } else if (curAnim === 'chevrons') {
+        activeRailExtras = `
+          <path d="${argoPath}" fill="none" stroke="var(--primary)" stroke-opacity="0.4" stroke-width="3.8" stroke-linecap="round"/>
+          <g stroke="var(--primary)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1066 51.5l4.5 4.5-4.5 4.5" class="chev-1"/>
+            <path d="M1074 51.5l4.5 4.5-4.5 4.5" class="chev-2"/>
+            <path d="M1082 51.5l4.5 4.5-4.5 4.5" class="chev-3"/>
+            <path d="M1165.5 92l4.5 4.5 4.5-4.5" class="chev-1"/>
+            <path d="M1165.5 99l4.5 4.5 4.5-4.5" class="chev-2"/>
+            <path d="M1165.5 106l4.5 4.5 4.5-4.5" class="chev-3"/>
+          </g>
+        `;
+      } else {
+        activeRailExtras = `<path d="${argoPath}" fill="none" stroke="var(--primary)" stroke-opacity="0.6" stroke-width="3.8" stroke-linecap="round"/>`;
+      }
+
+      svg.innerHTML = `
+        <!-- Main Completed Trunk -->
+        <line x1="46" y1="56" x2="424" y2="56" stroke="var(--success)" stroke-opacity="0.45" stroke-width="4" stroke-linecap="round"/>
+        <line x1="444" y1="56" x2="1012" y2="56" stroke="var(--border)" stroke-width="2" stroke-dasharray="5 5" opacity="0.5"/>
+
+        <!-- Static Chevrons on Trunk -->
+        <g stroke="var(--muted-foreground)" stroke-width="1.8" fill="none" opacity="0.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M225 51.5l4.5 4.5-4.5 4.5M231 51.5l4.5 4.5-4.5 4.5"/>
+        </g>
+
+        <!-- SCA Smooth Quarter-Circle Arcs (R=24) -->
+        <path d="M 444 56 A 24 24 0 0 1 468 80 L 468 208 A 24 24 0 0 0 492 232 L 964 232 A 24 24 0 0 0 988 208 L 988 80 A 24 24 0 0 1 1012 56"
+              fill="none" stroke="var(--success)" stroke-opacity="0.45" stroke-width="3.5" stroke-linejoin="round"/>
+        <path d="M 444 56 A 24 24 0 0 1 468 80 L 468 124 A 24 24 0 0 0 492 148 L 964 148 A 24 24 0 0 0 988 124 L 988 80 A 24 24 0 0 1 1012 56"
+              fill="none" stroke="var(--warning)" stroke-opacity="0.7" stroke-width="3.5" stroke-linejoin="round"/>
+
+        <!-- Vertical Rail Chevrons -->
+        <g stroke="var(--warning)" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M463.5 96l4.5 4.5 4.5-4.5M463.5 102l4.5 4.5 4.5-4.5"/>
+          <path d="M983.5 106l4.5-4.5 4.5 4.5M983.5 100l4.5-4.5 4.5 4.5"/>
+        </g>
+
+        <!-- Active Argo Rail (Animation Applied Here) -->
+        ${activeRailExtras}
+
+        <!-- Branch Job Badges -->
+        <rect x="498" y="136" width="88" height="24" rx="6" fill="var(--background)" stroke="var(--warning)" stroke-opacity="0.55" stroke-width="1.5"/>
+        <text x="542" y="151.5" text-anchor="middle" fill="var(--foreground)" font-size="10.5" font-family="monospace" font-weight="600">sca-api #9145</text>
+        <rect x="498" y="220" width="88" height="24" rx="6" fill="var(--background)" stroke="var(--border)" stroke-width="1.5"/>
+        <text x="542" y="235.5" text-anchor="middle" fill="var(--muted-foreground)" font-size="10.5" font-family="monospace" font-weight="600">cons #9146</text>
+
+        <!-- Main Stages -->
+        ${drawStageNode(46, 56, 11.5, 'ok', 'Checkout', '2с', '', 'git')}
+        ${drawStageNode(120, 56, 11.5, 'ok', 'getFpData', '0.8с', '', 'default')}
+        ${drawStageNode(194, 56, 11.5, 'ok', 'HELM', '11с', '', 'helm')}
+        ${drawStageNode(268, 56, 11.5, 'ok', 'Verify', '11с', '', 'shield')}
+        ${drawStageNode(342, 56, 11.5, 'ok', 'Build: api', '1м 05с', '', 'build')}
+        ${drawStageNode(1044, 56, 11.5, 'ok', 'UnitTest', '34с', '', 'test')}
+
+        <!-- SCA Branch 1 Stages -->
+        ${drawStageNode(622, 148, 10, 'ok', 'Checkout', '3с', '', 'git')}
+        ${drawStageNode(700, 148, 10, 'ok', 'DepCheck', '22с', '', 'shield')}
+        ${drawStageNode(778, 148, 10, 'ok', 'SonarQube', '25с', '', 'shield')}
+        ${drawStageNode(858, 148, 11, 'warn', 'Quality Gate', '10с', 'Coverage 76%', 'shield')}
+        ${drawStageNode(936, 148, 10, 'ok', 'Publish', '2с', '', 'default')}
+
+        <!-- SCA Branch 2 Stages -->
+        ${drawStageNode(622, 232, 10, 'ok', '', '3с', '', 'git')}
+        ${drawStageNode(700, 232, 10, 'ok', '', '19с', '', 'shield')}
+        ${drawStageNode(778, 232, 10, 'ok', '', '22с', '', 'shield')}
+        ${drawStageNode(858, 232, 10, 'ok', '', '8с', '', 'shield')}
+        ${drawStageNode(936, 232, 10, 'ok', '', '2с', '', 'default')}
+
+        <!-- Argo Deploy Stages -->
+        ${drawStageNode(1214, 148, 10, 'ok', 'Git Values', '5с', '', 'git')}
+        ${drawStageNode(1280, 148, 10, 'ok', 'Argo Sync', '11с', '', 'helm')}
+        ${drawStageNode(1344, 148, 11, 'run', 'Wait Pods', '24с…', '2/3 Ready', 'build')}
+
+        <!-- Hubs -->
+        ${drawHub(424, 56, 'sca', 'warn', 'SCA (2)')}
+        ${drawHub(1126, 56, 'argo', 'run', 'Argo Deploy')}
+      `;
+    }
+
+    function renderControlsAndGallery() {
+      document.getElementById('icon-btns').innerHTML = ICON_PACKS.map(p => `
+        <button onclick="curIcon='${p.id}'; renderAll();"
+          class="h-7 px-2.5 rounded-md text-xs font-medium border cursor-pointer transition-colors ${curIcon === p.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:border-[var(--primary)]'}">
+          ${p.name}
+        </button>
+      `).join('');
+
+      document.getElementById('anim-btns').innerHTML = ANIM_MODES.map(a => `
+        <button onclick="curAnim='${a.id}'; renderAll();"
+          class="h-7 px-2.5 rounded-md text-xs font-medium border cursor-pointer transition-colors ${curAnim === a.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]' : 'bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:border-[var(--primary)]'}">
+          ${a.name}
+        </button>
+      `).join('');
+
+      const pObj = ICON_PACKS.find(x => x.id === curIcon);
+      const aObj = ANIM_MODES.find(x => x.id === curAnim);
+      document.getElementById('combo-note').innerHTML = `<strong>Иконки:</strong> ${pObj.desc} &nbsp;|&nbsp; <strong>Анимация:</strong> ${aObj.desc}`;
+
+      // Mini Gallery of all 5 Icon Packs
+      document.getElementById('icon-gallery').innerHTML = ICON_PACKS.map(p => `
+        <button onclick="curIcon='${p.id}'; renderAll();"
+          class="text-left p-3 rounded-lg border cursor-pointer transition-colors space-y-2 ${curIcon === p.id ? 'border-[var(--primary)] bg-[var(--primary)]/8' : 'border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)]/60'}">
+          <div class="text-xs font-semibold">${p.name}</div>
+          <svg viewBox="0 0 220 56" width="100%" height="56">
+            ${drawStageNode(22, 28, 10, 'ok', '', '', '', 'helm', p.id, 'none')}
+            ${drawStageNode(60, 28, 10, 'warn', '', '', '', 'shield', p.id, 'none')}
+            ${drawStageNode(98, 28, 10, 'fail', '', '', '', 'shield', p.id, 'none')}
+            ${drawHub(148, 28, 'sca', 'warn', '', p.id, 'none')}
+            ${drawHub(198, 28, 'argo', 'run', '', p.id, 'none')}
+          </svg>
+        </button>
+      `).join('');
+    }
+
+    function renderAll() {
+      renderControlsAndGallery();
+      renderMainSvg();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>
