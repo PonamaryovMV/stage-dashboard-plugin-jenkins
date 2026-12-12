@@ -4,6 +4,7 @@
 
 import { normalizeStatus } from './icon-pack-c.js';
 import { formatDuration, isHubExpanded, renderSubwaySvg } from './subway-renderer.js';
+import { makeSvgIcon } from './fleet-log-helpers.js';
 
 export const STATUS_FILTERS = [
   { id: '', label: 'All' },
@@ -64,9 +65,12 @@ export function computeRunSignature(run, hubOverrides, hubMode = 'auto') {
   return `${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${stagePart}`;
 }
 
-function mkBtn(text, cls, dataset = {}) {
-  const btn = el('button', cls, text);
+function mkBtn(text, cls, dataset = {}, iconName = null, tip = null) {
+  const btn = el('button', cls);
   btn.type = 'button';
+  if (iconName) btn.append(makeSvgIcon(iconName));
+  if (text) btn.append(el('span', 'jfs-btn-label', text));
+  if (tip) btn.dataset.tip = tip;
   for (const [k, v] of Object.entries(dataset)) btn.dataset[k] = v;
   return btn;
 }
@@ -94,21 +98,21 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   const actions = el('div', 'jfs-actions');
   const hubGroup = el('div', 'jfs-btn-group');
   const hubButtons = new Map([
-    ['all', mkBtn('Expand All', 'jfs-btn jfs-btn-sm', { hubMode: 'all' })],
-    ['none', mkBtn('Collapse All', 'jfs-btn jfs-btn-sm', { hubMode: 'none' })],
-    ['failed', mkBtn('Only Failed', 'jfs-btn jfs-btn-sm', { hubMode: 'failed' })]
+    ['all', mkBtn('Expand All', 'jfs-btn jfs-btn-sm', { hubMode: 'all' }, 'expand', 'Развернуть все ветки и downstream')],
+    ['none', mkBtn('Collapse All', 'jfs-btn jfs-btn-sm', { hubMode: 'none' }, 'collapse', 'Свернуть все ветки')],
+    ['failed', mkBtn('Only Failed', 'jfs-btn jfs-btn-sm', { hubMode: 'failed' }, 'warn', 'Раскрыть только упавшие и нестабильные ветки')]
   ]);
   for (const b of hubButtons.values()) hubGroup.append(b);
 
   const zoomGroup = el('div', 'jfs-btn-group');
-  const zoomOutBtn = mkBtn('Zoom -', 'jfs-btn jfs-btn-sm', { zoom: 'out' });
-  const zoomResetBtn = mkBtn('100%', 'jfs-btn jfs-btn-sm is-active', { zoom: 'reset' });
-  const zoomInBtn = mkBtn('Zoom +', 'jfs-btn jfs-btn-sm', { zoom: 'in' });
-  const zoomFitBtn = mkBtn('Fit', 'jfs-btn jfs-btn-sm', { zoom: 'fit' });
+  const zoomOutBtn = mkBtn('Zoom -', 'jfs-btn jfs-btn-sm', { zoom: 'out' }, 'zoomOut', 'Уменьшить масштаб графа');
+  const zoomResetBtn = mkBtn('100%', 'jfs-btn jfs-btn-sm is-active', { zoom: 'reset' }, null, 'Сбросить масштаб до 100%');
+  const zoomInBtn = mkBtn('Zoom +', 'jfs-btn jfs-btn-sm', { zoom: 'in' }, 'zoomIn', 'Увеличить масштаб графа');
+  const zoomFitBtn = mkBtn('Fit', 'jfs-btn jfs-btn-sm', { zoom: 'fit' }, 'fit', 'Вписать граф по ширине контейнера');
   zoomGroup.append(zoomOutBtn, zoomResetBtn, zoomInBtn, zoomFitBtn);
 
-  const pauseBtn = mkBtn('Pause', 'jfs-btn');
-  const refreshBtn = mkBtn('Refresh', 'jfs-btn');
+  const pauseBtn = mkBtn('Pause', 'jfs-btn', {}, 'pause', 'Приостановить или возобновить автообновление');
+  const refreshBtn = mkBtn('Refresh', 'jfs-btn', {}, 'refresh', 'Обновить список запусков сейчас');
   actions.append(hubGroup, zoomGroup, pauseBtn, refreshBtn);
   headerRow.append(titleWrap, actions);
 
@@ -147,24 +151,34 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   const resetBtn = mkBtn('Reset filters', 'jfs-btn jfs-hidden');
   emptyBox.append(emptyText, resetBtn);
 
-  const logPanel = el('section', 'jfs-log-panel jfs-hidden');
-  const logHeader = el('div', 'jfs-log-header');
-  const logTitle = el('span', null, '');
-  const logCloseBtn = mkBtn('Close', 'jfs-btn');
-  logHeader.append(logTitle, logCloseBtn);
-  const logBody = el('pre', 'jfs-log-body');
-  logPanel.append(logHeader, logBody);
-
   const tipEl = el('div', 'jfs-tip jfs-hidden');
   tipEl.setAttribute('role', 'tooltip');
-  root.append(toolbar, errorBanner, emptyBox, runsContainer, logPanel, tipEl);
+  root.append(toolbar, errorBanner, emptyBox, runsContainer, tipEl);
 
   return {
     liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn,
     pauseBtn, refreshBtn, fpSelect, pillsWrap, pillButtons, searchInput,
     errorBanner, errorText, retryBtn, runsContainer, emptyBox, emptyText, resetBtn,
-    logPanel, logTitle, logBody, logCloseBtn, tipEl
+    tipEl
   };
+}
+
+export function syncFolderOptions(fpSelect, nextFolders, prevFolders) {
+  if (!Array.isArray(nextFolders) || nextFolders.join('\u0000') === prevFolders.join('\u0000')) {
+    return null;
+  }
+  const prev = fpSelect.value;
+  fpSelect.textContent = '';
+  const allOpt = el('option', null, 'All ФП');
+  allOpt.value = '';
+  fpSelect.append(allOpt);
+  for (const f of nextFolders) {
+    const opt = el('option', null, f);
+    opt.value = f;
+    fpSelect.append(opt);
+  }
+  fpSelect.value = nextFolders.includes(prev) ? prev : '';
+  return { folders: nextFolders.slice(), fp: fpSelect.value };
 }
 
 export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto') {
@@ -244,8 +258,10 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
     meta.append(actRow);
   }
 
+  const mainRow = el('div', 'jfs-run-main');
   const graphWrap = el('div', 'jfs-graph-wrap');
   graphWrap.innerHTML = renderSubwaySvg(run, hubOverrides, (u) => safeJenkinsUrl(u, rootUrl), hubMode);
-  card.append(meta, graphWrap);
+  mainRow.append(meta, graphWrap);
+  card.append(mainRow);
   return card;
 }

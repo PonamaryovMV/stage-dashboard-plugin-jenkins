@@ -2,11 +2,14 @@
  * Jenkins Fleet Stages Dashboard controller.
  * Manages filter state, smart polling, DOM diffing by run.uid,
  * global hub expand/collapse, SVG zoom/pan, delegated tooltips,
- * lazy stage log inspection, and CSRF-safe Abort/Rebuild actions.
+ * inline per-build stage log drawer with live-tail, and Abort/Rebuild actions.
  */
 
-import { applyZoom, attachPanHandlers, nextZoomStep, postRunAction } from './fleet-actions.js';
-import { buildDashboardShell, buildRunCardElement, computeRunSignature, el } from './fleet-dom.js';
+import { applyZoom, attachPanHandlers, attachTooltipHandlers, nextZoomStep, postRunAction } from './fleet-actions.js';
+import { buildDashboardShell, buildRunCardElement, computeRunSignature, syncFolderOptions } from './fleet-dom.js';
+import { createLogDrawer } from './fleet-log.js';
+import { makeSvgIcon } from './fleet-log-helpers.js';
+import { normalizeStatus } from './icon-pack-c.js';
 
 const POLL_RUNNING_MS = 5000;
 const POLL_IDLE_MS = 30000;
@@ -27,22 +30,22 @@ function createApp() {
   const stageLogEndpoint = new URL(`${apiBaseAttr}stage-log`, window.location.origin + baseDir);
   const abortEndpoint = new URL(`${apiBaseAttr}abort`, window.location.origin + baseDir);
   const rebuildEndpoint = new URL(`${apiBaseAttr}rebuild`, window.location.origin + baseDir);
-
   const fullViewHref = apiRunsAttr === 'fleet-stages/api/runs'
     ? new URL('fleet-stages/', window.location.origin + baseDir).pathname : null;
-  const dom = buildDashboardShell(root, pageTitle, { compact, fullViewHref });
 
+  const dom = buildDashboardShell(root, pageTitle, { compact, fullViewHref });
   const state = {
     fp: '', status: '', q: '', paused: false, hasRunning: false,
-    folders: [], runsByUid: new Map(), hubOverrides: new Map(),
+    folders: [], runsByUid: new Map(), hubOverrides: new Map(), openDrawers: new Map(),
     hubMode: 'auto', zoom: 1,
-    pollTimer: null, searchTimer: null, abortCtrl: null, logAbortCtrl: null, initialLoaded: false
+    pollTimer: null, searchTimer: null, abortCtrl: null, initialLoaded: false
   };
 
   function updateLiveBadge() {
     dom.liveBadge.classList.remove('is-running', 'is-paused');
     dom.pauseBtn.classList.toggle('is-paused', state.paused);
-    dom.pauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
+    dom.pauseBtn.textContent = '';
+    dom.pauseBtn.append(makeSvgIcon(state.paused ? 'play' : 'pause'), Object.assign(document.createElement('span'), { className: 'jfs-btn-label', textContent: state.paused ? 'Resume' : 'Pause' }));
     if (state.paused) { dom.liveBadge.classList.add('is-paused'); dom.liveText.textContent = 'Paused'; }
     else if (document.hidden) { dom.liveBadge.classList.add('is-paused'); dom.liveText.textContent = 'Tab hidden'; }
     else if (state.hasRunning) { dom.liveBadge.classList.add('is-running'); dom.liveText.textContent = 'Live 5s'; }
@@ -50,41 +53,66 @@ function createApp() {
   }
 
   function updateHubButtons() {
-    for (const [mode, btn] of dom.hubButtons.entries()) {
-      btn.classList.toggle('is-active', state.hubMode === mode);
-    }
+    for (const [mode, btn] of dom.hubButtons.entries()) btn.classList.toggle('is-active', state.hubMode === mode);
   }
 
   function updateZoomUi() {
     const isFit = state.zoom === 'fit';
     dom.zoomFitBtn.classList.toggle('is-active', isFit);
     dom.zoomResetBtn.classList.toggle('is-active', !isFit);
-    dom.zoomResetBtn.textContent = isFit ? '100%' : `${Math.round(Number(state.zoom) * 100)}%`;
+    const lbl = dom.zoomResetBtn.querySelector('.jfs-btn-label');
+    if (lbl) lbl.textContent = isFit ? '100%' : `${Math.round(Number(state.zoom) * 100)}%`;
     applyZoom(dom.runsContainer, state.zoom);
   }
 
-  function updateFolderOptions(folders) {
-    if (compact || !Array.isArray(folders)) return;
-    if (folders.join('\u0000') === state.folders.join('\u0000')) return;
-    state.folders = folders.slice();
-    const prev = state.fp;
-    dom.fpSelect.textContent = '';
-    const allOpt = el('option', null, 'All ФП');
-    allOpt.value = '';
-    dom.fpSelect.append(allOpt);
-    for (const f of state.folders) {
-      const opt = el('option', null, f);
-      opt.value = f;
-      dom.fpSelect.append(opt);
+  function closeDrawer(runUid) {
+    const entry = state.openDrawers.get(runUid);
+    if (!entry) return;
+    if (entry.abortCtrl) entry.abortCtrl.abort();
+    entry.drawer.el.remove();
+    state.openDrawers.delete(runUid);
+  }
+
+  async function fetchDrawerLog(runUid, full = false) {
+    const entry = state.openDrawers.get(runUid);
+    if (!entry) return;
+    const { stageInfo } = entry.drawer.state;
+    if (!stageInfo.job || !stageInfo.build || !stageInfo.nodeId) {
+      entry.drawer.setData({ lines: stageInfo.errorSummary ? [stageInfo.errorSummary] : [], segments: [], truncated: false });
+      return;
     }
-    dom.fpSelect.value = state.folders.includes(prev) ? prev : '';
-    state.fp = dom.fpSelect.value;
+
+    if (entry.abortCtrl) entry.abortCtrl.abort();
+    const ctrl = new AbortController();
+    entry.abortCtrl = ctrl;
+    const url = new URL(stageLogEndpoint.href);
+    url.searchParams.set('job', stageInfo.job);
+    url.searchParams.set('build', stageInfo.build);
+    url.searchParams.set('nodeId', stageInfo.nodeId);
+    if (full || entry.drawer.state.fullLoaded) url.searchParams.set('full', 'true');
+
+    try {
+      const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
+      if (!resp.ok) {
+        entry.drawer.setError(stageInfo.errorSummary
+          ? `Summary: ${stageInfo.errorSummary}\n(Stage log unavailable: HTTP ${resp.status})`
+          : `Stage log unavailable (HTTP ${resp.status}).`);
+        return;
+      }
+      const data = await resp.json();
+      entry.drawer.setData(data);
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      entry.drawer.setError(stageInfo.errorSummary || `Unable to load stage log: ${err.message || 'Network error'}`);
+    } finally {
+      if (entry.abortCtrl === ctrl) entry.abortCtrl = null;
+    }
   }
 
   function reconcileRuns(runs) {
     const nextUids = new Set(runs.map((r) => r.uid));
     for (const [uid, entry] of state.runsByUid.entries()) {
-      if (!nextUids.has(uid)) { entry.el.remove(); state.runsByUid.delete(uid); }
+      if (!nextUids.has(uid)) { entry.el.remove(); state.runsByUid.delete(uid); closeDrawer(uid); }
     }
 
     runs.forEach((run, index) => {
@@ -98,6 +126,8 @@ function createApp() {
         cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode);
         if (existing) existing.el.replaceWith(cardEl);
         state.runsByUid.set(run.uid, { sig, el: cardEl, run });
+        const open = state.openDrawers.get(run.uid);
+        if (open) cardEl.append(open.drawer.el);
       }
       const currentAtIdx = dom.runsContainer.children[index];
       if (currentAtIdx !== cardEl) dom.runsContainer.insertBefore(cardEl, currentAtIdx || null);
@@ -114,11 +144,21 @@ function createApp() {
     applyZoom(dom.runsContainer, state.zoom);
   }
 
+  function liveTailOpenDrawers() {
+    for (const [uid, entry] of state.openDrawers.entries()) {
+      const run = state.runsByUid.get(uid)?.run;
+      const st = normalizeStatus(entry.drawer.state.stageInfo.stageStatus);
+      if (st === 'RUNNING' || (run && run.building)) {
+        fetchDrawerLog(uid, entry.drawer.state.fullLoaded);
+      }
+    }
+  }
+
   function scheduleNextPoll() {
     clearTimeout(state.pollTimer);
-    state.pollTimer = null;
-    if (state.paused || document.hidden) return;
-    state.pollTimer = setTimeout(fetchRuns, state.hasRunning ? POLL_RUNNING_MS : POLL_IDLE_MS);
+    state.pollTimer = (state.paused || document.hidden)
+      ? null
+      : setTimeout(fetchRuns, state.hasRunning ? POLL_RUNNING_MS : POLL_IDLE_MS);
   }
 
   async function fetchRuns() {
@@ -139,9 +179,13 @@ function createApp() {
       state.initialLoaded = true;
       state.hasRunning = Boolean(data.hasRunning);
       dom.errorBanner.classList.add('jfs-hidden');
-      updateFolderOptions(data.folders);
+      if (!compact) {
+        const synced = syncFolderOptions(dom.fpSelect, data.folders, state.folders);
+        if (synced) { state.folders = synced.folders; state.fp = synced.fp; }
+      }
       reconcileRuns(Array.isArray(data.runs) ? data.runs : []);
       updateLiveBadge();
+      liveTailOpenDrawers();
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       dom.errorText.textContent = `Failed to load pipeline runs: ${err.message || 'Network error'}`;
@@ -152,35 +196,36 @@ function createApp() {
     }
   }
 
-  async function openStageInspector(nodeEl) {
-    const job = nodeEl.dataset.job || '', build = nodeEl.dataset.build || '', nodeId = nodeEl.dataset.nodeId || '';
-    const stageName = nodeEl.dataset.stageName || 'Stage', stageStatus = nodeEl.dataset.stageStatus || '', errorSummary = nodeEl.dataset.errorSummary || '';
-    dom.logTitle.textContent = `${job ? `${job} #${build} → ` : ''}${stageName} (${stageStatus})`;
-    dom.logBody.textContent = errorSummary ? `Summary: ${errorSummary}\nLoading stage log...` : 'Loading stage log...';
-    dom.logPanel.classList.remove('jfs-hidden');
-    if (!job || !build || !nodeId) { dom.logBody.textContent = errorSummary || `${stageName} — status ${stageStatus}.`; return; }
+  function openStageInspector(nodeEl) {
+    const cardEl = nodeEl.closest('[data-run-uid]');
+    if (!cardEl) return;
+    const runUid = cardEl.dataset.runUid;
+    const stageInfo = {
+      job: nodeEl.dataset.job || '',
+      build: nodeEl.dataset.build || '',
+      nodeId: nodeEl.dataset.nodeId || '',
+      stageName: nodeEl.dataset.stageName || 'Stage',
+      stageStatus: nodeEl.dataset.stageStatus || '',
+      durationText: nodeEl.dataset.stageDuration || '',
+      errorSummary: nodeEl.dataset.errorSummary || ''
+    };
 
-    if (state.logAbortCtrl) state.logAbortCtrl.abort();
-    const ctrl = new AbortController();
-    state.logAbortCtrl = ctrl;
-    const url = new URL(stageLogEndpoint.href);
-    url.searchParams.set('job', job); url.searchParams.set('build', build); url.searchParams.set('nodeId', nodeId);
-
-    try {
-      const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
-      if (!resp.ok) {
-        dom.logBody.textContent = errorSummary ? `Summary: ${errorSummary}\n(Stage log unavailable: HTTP ${resp.status})` : `${stageName} (${stageStatus}) — Stage log unavailable (HTTP ${resp.status}).`;
-        return;
-      }
-      const data = await resp.json();
-      const lines = Array.isArray(data.lines) ? data.lines : [];
-      dom.logBody.textContent = lines.length
-        ? `${data.truncated ? '[Log truncated — showing tail]\n' : ''}${lines.join('\n')}`
-        : (errorSummary || `${stageName} — no console output captured for this stage.`);
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      dom.logBody.textContent = errorSummary || `Unable to load stage log: ${err.message || 'Network error'}`;
+    let entry = state.openDrawers.get(runUid);
+    if (!entry) {
+      const drawer = createLogDrawer({
+        runUid,
+        stageInfo,
+        onClose: closeDrawer,
+        onRequestFull: () => fetchDrawerLog(runUid, true)
+      });
+      entry = { drawer, abortCtrl: null };
+      state.openDrawers.set(runUid, entry);
+      cardEl.append(drawer.el);
+    } else {
+      entry.drawer.setStage(stageInfo);
+      if (entry.drawer.el.parentElement !== cardEl) cardEl.append(entry.drawer.el);
     }
+    fetchDrawerLog(runUid, false);
   }
 
   async function triggerRunAction(btn) {
@@ -199,16 +244,6 @@ function createApp() {
       btn.disabled = false;
       btn.textContent = origText;
     }
-  }
-
-  function showTooltip(target, clientX, clientY) {
-    const text = target.getAttribute('data-tip');
-    if (!text) return;
-    dom.tipEl.textContent = text;
-    dom.tipEl.classList.remove('jfs-hidden');
-    const rect = typeof clientX === 'number' ? null : target.getBoundingClientRect();
-    dom.tipEl.style.left = `${Math.min(window.innerWidth - 350, Math.max(8, typeof clientX === 'number' ? clientX + 12 : rect.left))}px`;
-    dom.tipEl.style.top = `${Math.max(8, typeof clientY === 'number' ? clientY - 36 : rect.top - 34)}px`;
   }
 
   function setStatusFilter(nextStatus) {
@@ -239,19 +274,14 @@ function createApp() {
     const btn = e.target.closest('[data-hub-mode]');
     if (!btn) return;
     state.hubMode = state.hubMode === btn.dataset.hubMode ? 'auto' : btn.dataset.hubMode;
-    state.hubOverrides.clear();
-    updateHubButtons();
+    state.hubOverrides.clear(); updateHubButtons();
     reconcileRuns(Array.from(state.runsByUid.values(), (v) => v.run));
   });
-
   dom.zoomGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-zoom]');
     if (!btn) return;
     const z = btn.dataset.zoom;
-    if (z === 'fit') state.zoom = 'fit';
-    else if (z === 'reset') state.zoom = 1;
-    else if (z === 'in') state.zoom = nextZoomStep(state.zoom, 1);
-    else if (z === 'out') state.zoom = nextZoomStep(state.zoom, -1);
+    state.zoom = z === 'fit' ? 'fit' : z === 'reset' ? 1 : nextZoomStep(state.zoom, z === 'in' ? 1 : -1);
     updateZoomUi();
   });
 
@@ -275,7 +305,6 @@ function createApp() {
     state.fp = ''; state.q = ''; dom.fpSelect.value = ''; dom.searchInput.value = '';
     setStatusFilter(''); fetchRuns();
   });
-  dom.logCloseBtn.addEventListener('click', () => dom.logPanel.classList.add('jfs-hidden'));
 
   dom.runsContainer.addEventListener('click', (e) => handleActivate(e.target));
   dom.runsContainer.addEventListener('keydown', (e) => {
@@ -285,17 +314,7 @@ function createApp() {
     }
   });
   attachPanHandlers(dom.runsContainer);
-
-  root.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-tip]'); if (t) showTooltip(t, e.clientX, e.clientY); });
-  root.addEventListener('mousemove', (e) => {
-    if (!dom.tipEl.classList.contains('jfs-hidden')) {
-      dom.tipEl.style.left = `${Math.min(window.innerWidth - 350, Math.max(8, e.clientX + 12))}px`;
-      dom.tipEl.style.top = `${Math.max(8, e.clientY - 36)}px`;
-    }
-  });
-  root.addEventListener('mouseout', (e) => { if (e.target.closest('[data-tip]')) dom.tipEl.classList.add('jfs-hidden'); });
-  root.addEventListener('focusin', (e) => { const t = e.target.closest('[data-tip]'); if (t) showTooltip(t); });
-  root.addEventListener('focusout', () => dom.tipEl.classList.add('jfs-hidden'));
+  attachTooltipHandlers(root, dom.tipEl);
 
   window.addEventListener('resize', () => { if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom); });
   document.addEventListener('visibilitychange', () => {
@@ -307,8 +326,10 @@ function createApp() {
     if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
       e.preventDefault(); dom.searchInput.focus(); dom.searchInput.select();
     } else if (e.key === 'Escape') {
-      if (!dom.logPanel.classList.contains('jfs-hidden')) dom.logPanel.classList.add('jfs-hidden');
-      else if (document.activeElement === dom.searchInput && dom.searchInput.value) {
+      if (state.openDrawers.size > 0) {
+        const lastUid = Array.from(state.openDrawers.keys()).pop();
+        closeDrawer(lastUid);
+      } else if (document.activeElement === dom.searchInput && dom.searchInput.value) {
         dom.searchInput.value = ''; state.q = ''; fetchRuns();
       }
     }

@@ -165,7 +165,7 @@ export function renderStageNode(opts) {
   const durSvg = durationText
     ? `<text x="${x}" y="${(y + r + 13).toFixed(1)}" text-anchor="middle" fill="var(--jfs-muted)" font-size="10" class="jfs-tabular" font-family="var(--jfs-font-mono)">${escapeXml(durationText)}</text>` : '';
 
-  return `<g class="jfs-node-hit" data-stage-node="1" data-job="${escapeXml(jobFullName || '')}" data-build="${escapeXml(buildNumber ?? '')}" data-node-id="${escapeXml(nodeId || '')}" data-stage-name="${escapeXml(name || '')}" data-stage-status="${st}" data-error-summary="${escapeXml(errorSummary || '')}" data-tip="${escapeXml(tip || '')}" role="button" tabindex="0">
+  return `<g class="jfs-node-hit" data-stage-node="1" data-job="${escapeXml(jobFullName || '')}" data-build="${escapeXml(buildNumber ?? '')}" data-node-id="${escapeXml(nodeId || '')}" data-stage-name="${escapeXml(name || '')}" data-stage-status="${st}" data-stage-duration="${escapeXml(durationText || '')}" data-error-summary="${escapeXml(errorSummary || '')}" data-tip="${escapeXml(tip || '')}" role="button" tabindex="0">
     ${labelSvg}${shape}${durSvg}${renderReasonPill(x, y, r, col, errorSummary)}
   </g>`;
 }

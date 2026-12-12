@@ -2,28 +2,35 @@ package io.jenkins.plugins.fleetstages.service;
 
 import hudson.console.AnnotatedLargeText;
 import io.jenkins.plugins.fleetstages.model.StageLogDto;
+import io.jenkins.plugins.fleetstages.model.StageLogSegmentDto;
+import io.jenkins.plugins.fleetstages.service.StageLogSegmentSupport.TrimResult;
 import java.io.IOException;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import org.jenkinsci.plugins.workflow.actions.ErrorAction;
 import org.jenkinsci.plugins.workflow.actions.LabelAction;
 import org.jenkinsci.plugins.workflow.actions.LogAction;
+import org.jenkinsci.plugins.workflow.actions.WarningAction;
 import org.jenkinsci.plugins.workflow.flow.FlowExecution;
+import org.jenkinsci.plugins.workflow.graph.BlockEndNode;
 import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
 import org.jenkinsci.plugins.workflow.graphanalysis.ForkScanner;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 
 /**
- * Lazily reads the tail of console logs belonging to a specific pipeline {@link FlowNode} stage.
+ * Lazily reads step-segmented and unified trailing console logs belonging to a pipeline {@link FlowNode} stage.
  */
 public final class StageLogService {
 
     public static final int DEFAULT_MAX_BYTES = 32_768;
+    public static final int FULL_MAX_BYTES = 1_048_576;
     private static final Logger LOGGER = Logger.getLogger(StageLogService.class.getName());
 
     private StageLogService() {
@@ -34,11 +41,12 @@ public final class StageLogService {
     }
 
     /**
-     * Reads up to {@code maxBytes} trailing plain-text log lines for {@code nodeId} and its enclosed steps.
+     * Reads up to {@code maxBytes} trailing plain-text log lines and chronological {@link StageLogSegmentDto}
+     * segments for {@code nodeId} and its enclosed steps.
      */
     public static StageLogDto getStageLog(WorkflowRun run, String nodeId, int maxBytes) {
         if (run == null || run.getParent() == null) {
-            return new StageLogDto("", 0, nodeId, null, false, Collections.emptyList());
+            return new StageLogDto("", 0, nodeId, null, false, Collections.emptyList(), Collections.emptyList());
         }
         String jobFullName = run.getParent().getFullName();
         int buildNumber = run.getNumber();
@@ -46,35 +54,68 @@ public final class StageLogService {
 
         FlowExecution execution = run.getExecution();
         if (execution == null || nodeId == null || nodeId.isBlank()) {
-            return new StageLogDto(jobFullName, buildNumber, nodeId, null, false, Collections.emptyList());
+            return new StageLogDto(
+                    jobFullName, buildNumber, nodeId, null, false,
+                    Collections.emptyList(), Collections.emptyList());
         }
 
         FlowNode targetNode = lookupNode(execution, nodeId);
         if (targetNode == null) {
-            return new StageLogDto(jobFullName, buildNumber, nodeId, null, false, Collections.emptyList());
+            return new StageLogDto(
+                    jobFullName, buildNumber, nodeId, null, false,
+                    Collections.emptyList(), Collections.emptyList());
         }
 
         LabelAction label = targetNode.getAction(LabelAction.class);
         String stageName = label != null ? label.getDisplayName() : targetNode.getDisplayName();
 
-        List<FlowNode> matchingNodes = collectStageLogNodes(execution, nodeId);
-        List<String> allLines = new ArrayList<>();
-        boolean truncated = false;
+        List<FlowNode> allNodes = scanTopologically(execution);
+        Map<String, BlockEndNode> endNodesByStartId = indexEndNodes(allNodes);
 
-        for (FlowNode node : matchingNodes) {
-            LogAction logAction = node.getAction(LogAction.class);
-            if (logAction == null) {
+        List<StageLogSegmentDto> rawSegments = new ArrayList<>();
+        boolean truncated = false;
+        long now = System.currentTimeMillis();
+        boolean runBuilding = run.isBuilding();
+
+        for (int i = 0; i < allNodes.size(); i++) {
+            FlowNode node = allNodes.get(i);
+            if (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId)) {
                 continue;
             }
-            NodeReadResult result = readNodeLog(logAction.getLogText(), effectiveMaxBytes);
-            if (result.truncated) {
-                truncated = true;
+            LogAction logAction = node.getAction(LogAction.class);
+            ErrorAction errAction = node.getAction(ErrorAction.class);
+            WarningAction warnAction = node.getAction(WarningAction.class);
+            if (logAction == null && (node instanceof BlockEndNode || (errAction == null && warnAction == null))) {
+                continue;
             }
-            allLines.addAll(result.lines);
+
+            List<String> stepLines;
+            if (logAction != null) {
+                NodeReadResult result = readNodeLog(logAction.getLogText(), effectiveMaxBytes);
+                if (result.truncated) {
+                    truncated = true;
+                }
+                stepLines = result.lines;
+            } else {
+                stepLines = syntheticMessageLines(errAction, warnAction);
+            }
+
+            boolean isTailRunning = runBuilding && i == allNodes.size() - 1;
+            String command = StageLogSegmentSupport.extractCommand(node);
+            String detail = StageLogSegmentSupport.extractDetail(node);
+            String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isTailRunning);
+            long duration = StageLogSegmentSupport.computeStepDuration(
+                    node, i, allNodes, endNodesByStartId, runBuilding, now);
+
+            rawSegments.add(new StageLogSegmentDto(
+                    node.getId(), command, detail, status, duration, stepLines));
         }
 
-        TailResult tail = keepTailBytes(allLines, effectiveMaxBytes, truncated);
-        return new StageLogDto(jobFullName, buildNumber, nodeId, stageName, tail.truncated, tail.lines);
+        TrimResult trimmed = StageLogSegmentSupport.trimSegmentsToBudget(
+                rawSegments, effectiveMaxBytes, truncated);
+        return new StageLogDto(
+                jobFullName, buildNumber, nodeId, stageName,
+                trimmed.truncated, trimmed.lines, trimmed.segments);
     }
 
     private static FlowNode lookupNode(FlowExecution execution, String nodeId) {
@@ -86,26 +127,32 @@ public final class StageLogService {
         }
     }
 
-    private static List<FlowNode> collectStageLogNodes(FlowExecution execution, String stageNodeId) {
+    private static List<FlowNode> scanTopologically(FlowExecution execution) {
         List<FlowNode> heads = execution.getCurrentHeads();
         if (heads == null || heads.isEmpty()) {
             return Collections.emptyList();
         }
         ForkScanner scanner = new ForkScanner();
         scanner.setup(heads);
-        List<FlowNode> allNodes = new ArrayList<>();
+        List<FlowNode> nodes = new ArrayList<>();
         while (scanner.hasNext()) {
-            allNodes.add(scanner.next());
+            nodes.add(scanner.next());
         }
-        Collections.reverse(allNodes);
+        Collections.reverse(nodes);
+        return nodes;
+    }
 
-        List<FlowNode> matched = new ArrayList<>();
+    private static Map<String, BlockEndNode> indexEndNodes(List<FlowNode> allNodes) {
+        Map<String, BlockEndNode> map = new HashMap<>();
         for (FlowNode node : allNodes) {
-            if (stageNodeId.equals(node.getId()) || isEnclosedBy(node, stageNodeId)) {
-                matched.add(node);
+            if (node instanceof BlockEndNode) {
+                BlockEndNode end = (BlockEndNode) node;
+                if (end.getStartNode() != null) {
+                    map.put(end.getStartNode().getId(), end);
+                }
             }
         }
-        return matched;
+        return map;
     }
 
     private static boolean isEnclosedBy(FlowNode node, String stageNodeId) {
@@ -115,6 +162,19 @@ public final class StageLogService {
             }
         }
         return false;
+    }
+
+    private static List<String> syntheticMessageLines(ErrorAction err, WarningAction warn) {
+        if (err != null && err.getError() != null && err.getError().getMessage() != null) {
+            String msg = err.getError().getMessage().trim();
+            if (!msg.isEmpty()) {
+                return List.of("ERROR: " + msg);
+            }
+        }
+        if (warn != null && warn.getMessage() != null && !warn.getMessage().isBlank()) {
+            return List.of("WARN: " + warn.getMessage().trim());
+        }
+        return Collections.emptyList();
     }
 
     private static NodeReadResult readNodeLog(AnnotatedLargeText<? extends FlowNode> logText, int maxBytes) {
@@ -160,57 +220,11 @@ public final class StageLogService {
         return lines;
     }
 
-    private static TailResult keepTailBytes(List<String> allLines, int maxBytes, boolean alreadyTruncated) {
-        if (allLines.isEmpty()) {
-            return new TailResult(Collections.emptyList(), alreadyTruncated);
-        }
-        List<String> reversedTail = new ArrayList<>();
-        int usedBytes = 0;
-        boolean truncated = alreadyTruncated;
-
-        for (int i = allLines.size() - 1; i >= 0; i--) {
-            String line = allLines.get(i);
-            byte[] lineBytes = line.getBytes(StandardCharsets.UTF_8);
-            int separatorCost = reversedTail.isEmpty() ? 0 : 1;
-
-            if (usedBytes + separatorCost + lineBytes.length <= maxBytes) {
-                reversedTail.add(line);
-                usedBytes += separatorCost + lineBytes.length;
-            } else {
-                if (reversedTail.isEmpty()) {
-                    reversedTail.add(tailUtf8(lineBytes, maxBytes));
-                }
-                truncated = true;
-                break;
-            }
-        }
-        Collections.reverse(reversedTail);
-        return new TailResult(reversedTail, truncated);
-    }
-
-    private static String tailUtf8(byte[] bytes, int maxBytes) {
-        int start = Math.max(0, bytes.length - maxBytes);
-        while (start < bytes.length && (bytes[start] & 0xC0) == 0x80) {
-            start++;
-        }
-        return new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
-    }
-
     private static final class NodeReadResult {
         private final List<String> lines;
         private final boolean truncated;
 
         private NodeReadResult(List<String> lines, boolean truncated) {
-            this.lines = lines;
-            this.truncated = truncated;
-        }
-    }
-
-    private static final class TailResult {
-        private final List<String> lines;
-        private final boolean truncated;
-
-        private TailResult(List<String> lines, boolean truncated) {
             this.lines = lines;
             this.truncated = truncated;
         }

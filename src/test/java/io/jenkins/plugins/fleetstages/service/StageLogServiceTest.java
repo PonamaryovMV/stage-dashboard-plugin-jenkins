@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import com.cloudbees.hudson.plugins.folder.Folder;
 import hudson.model.Item;
 import io.jenkins.plugins.fleetstages.model.StageLogDto;
+import io.jenkins.plugins.fleetstages.model.StageLogSegmentDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -47,7 +48,7 @@ public class StageLogServiceTest {
                         + "  echo 'line-gamma'\n"
                         + "}\n"
                         + "stage('Deploy') {\n"
-                        + "  echo((1..20).collect { \"deploy-line-${it}-payload-0123456789abcdef\" }.join('\\n'))\n"
+                        + "  echo((1..900).collect { \"deploy-line-${it}-payload-0123456789abcdef0123456789abcdef\" }.join('\\n'))\n"
                         + "}\n",
                 true));
 
@@ -69,6 +70,15 @@ public class StageLogServiceTest {
         assertTrue(joinedBuildLines.contains("line-gamma"));
         assertFalse(joinedBuildLines.contains("deploy-line-"));
 
+        List<StageLogSegmentDto> buildSegments = buildLog.getSegments();
+        assertTrue("Expected >= 3 step segments for Build stage", buildSegments.size() >= 3);
+        StageLogSegmentDto firstSeg = buildSegments.get(0);
+        assertFalse(firstSeg.getStepId().isBlank());
+        assertEquals("echo", firstSeg.getCommand());
+        assertEquals("SUCCESS", firstSeg.getStatus());
+        assertTrue(firstSeg.getDurationMillis() >= 0L);
+        assertTrue(String.join("\n", firstSeg.getLines()).contains("line-alpha"));
+
         // 2. maxBytes truncates to trailing lines within byte budget
         int budget = 120;
         StageLogDto truncatedLog = StageLogService.getStageLog(run, deployNodeId, budget);
@@ -76,7 +86,7 @@ public class StageLogServiceTest {
         assertFalse(truncatedLog.getLines().isEmpty());
         String joinedDeploy = String.join("\n", truncatedLog.getLines());
         assertTrue(joinedDeploy.getBytes(StandardCharsets.UTF_8).length <= budget);
-        assertTrue(joinedDeploy.contains("deploy-line-20-payload"));
+        assertTrue(joinedDeploy.contains("deploy-line-900-payload"));
 
         // 3. REST endpoint GET api/stage-log + RBAC
         j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
@@ -111,6 +121,38 @@ public class StageLogServiceTest {
             }
         }
         assertTrue(foundBeta);
+
+        JSONArray segments = json.getJSONArray("segments");
+        assertTrue(segments.size() >= 3);
+        JSONObject firstSegJson = segments.getJSONObject(0);
+        assertEquals("echo", firstSegJson.getString("command"));
+        assertEquals("SUCCESS", firstSegJson.getString("status"));
+        assertTrue(firstSegJson.getLong("durationMillis") >= 0L);
+        assertTrue(firstSegJson.getJSONArray("lines").getString(0).contains("line-alpha"));
+
+        // Default 32KB cap truncates >45KB deploy log; full=true returns full log beyond 32KB
+        Page defaultDeployPage = aliceWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log?job=AC/FP-1/log-app&build=1&nodeId=" + deployNodeId));
+        assertEquals(200, defaultDeployPage.getWebResponse().getStatusCode());
+        JSONObject defaultDeployJson = JSONObject.fromObject(defaultDeployPage.getWebResponse().getContentAsString());
+        assertTrue(defaultDeployJson.getBoolean("truncated"));
+        String defaultDeployBody = defaultDeployPage.getWebResponse().getContentAsString();
+        assertTrue(defaultDeployBody.contains("deploy-line-900-payload"));
+        assertFalse(defaultDeployBody.contains("deploy-line-1-payload"));
+
+        Page fullDeployPage = aliceWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log?job=AC/FP-1/log-app&build=1&nodeId="
+                        + deployNodeId + "&full=true"));
+        assertEquals(200, fullDeployPage.getWebResponse().getStatusCode());
+        JSONObject fullDeployJson = JSONObject.fromObject(fullDeployPage.getWebResponse().getContentAsString());
+        assertFalse(fullDeployJson.getBoolean("truncated"));
+        String fullDeployBody = fullDeployPage.getWebResponse().getContentAsString();
+        assertTrue(fullDeployBody.contains("deploy-line-1-payload"));
+        assertTrue(fullDeployBody.contains("deploy-line-900-payload"));
+        assertTrue(fullDeployJson.getJSONArray("lines").size() >= 900);
+        assertTrue(fullDeployBody.getBytes(StandardCharsets.UTF_8).length > StageLogService.DEFAULT_MAX_BYTES);
 
         // Invalid parameters return HTTP 400
         aliceWc.getOptions().setThrowExceptionOnFailingStatusCode(false);

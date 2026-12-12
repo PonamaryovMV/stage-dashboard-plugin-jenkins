@@ -18,10 +18,10 @@
     "semantic_hash": "d852e80af0c3c85992e7f361e325e2e4"
   },
   "CONTEXT.md": {
-    "mtime": 1797076843.4384177,
-    "seen": 1797076881.722317,
-    "ast_hash": "a785c9709c97c9f42df0dbed497c0c37",
-    "semantic_hash": "a785c9709c97c9f42df0dbed497c0c37"
+    "mtime": 1797086388.086479,
+    "seen": 1797086472.886865,
+    "ast_hash": "0818be2f408d55f0dbb2278563d3e6f6",
+    "semantic_hash": "0818be2f408d55f0dbb2278563d3e6f6"
   },
   "README.md": {
     "mtime": 1797077280.2305198,
@@ -30,10 +30,10 @@
     "semantic_hash": "5b7d9ecc27320c0751a7414b6b13d9d6"
   },
   "TZ_ARCHITECTURE_JENKINS_FLEET_STAGES.md": {
-    "mtime": 1797041514.6105175,
-    "seen": 1797076881.722317,
-    "ast_hash": "7a59e09c544e785cc04fd7df80180c1c",
-    "semantic_hash": "7a59e09c544e785cc04fd7df80180c1c"
+    "mtime": 1797086388.0166838,
+    "seen": 1797086472.886865,
+    "ast_hash": "fa2cffe07a032021f195d44a38c87456",
+    "semantic_hash": "fa2cffe07a032021f195d44a38c87456"
   },
   "jenkins_icons_animations_lab.html": {
     "mtime": 1797025877.260934,
@@ -66,10 +66,10 @@
     "semantic_hash": "3aa898bf84149b2b27579b0707c6d27d"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/api/FleetStagesRestApi.java": {
-    "mtime": 1797075291.7791498,
-    "seen": 1797076881.722317,
-    "ast_hash": "036d4b9a5c18a8dde658bbeb0044823b",
-    "semantic_hash": "036d4b9a5c18a8dde658bbeb0044823b"
+    "mtime": 1797083193.454923,
+    "seen": 1797083310.8169959,
+    "ast_hash": "c95d52a202326688027ec5e861336c48",
+    "semantic_hash": "c95d52a202326688027ec5e861336c48"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/index/FleetRunIndex.java": {
     "mtime": 1797040321.6627047,
@@ -144,22 +144,22 @@
     "semantic_hash": "04411f3e4e07a03b87d33b23b12bb519"
   },
   "src/main/webapp/js/fleet-app.js": {
-    "mtime": 1797040280.754909,
-    "seen": 1797040473.6855214,
-    "ast_hash": "ebc9ff3bef943f5df2439e4a962ad05b",
-    "semantic_hash": "ebc9ff3bef943f5df2439e4a962ad05b"
+    "mtime": 1797086433.2643602,
+    "seen": 1797086472.886865,
+    "ast_hash": "77dee3e695b368c673816d09a50f6cf5",
+    "semantic_hash": "77dee3e695b368c673816d09a50f6cf5"
   },
   "src/main/webapp/js/fleet-dom.js": {
-    "mtime": 1797041273.3896608,
-    "seen": 1797076881.722317,
-    "ast_hash": "c17eb37d25dc73debde787d43734690b",
-    "semantic_hash": "c17eb37d25dc73debde787d43734690b"
+    "mtime": 1797086413.3405323,
+    "seen": 1797086472.886865,
+    "ast_hash": "98f70d42d70bcf5b7d5a1b85fa809ed4",
+    "semantic_hash": "98f70d42d70bcf5b7d5a1b85fa809ed4"
   },
   "src/main/webapp/js/icon-pack-c.js": {
-    "mtime": 1797040230.3434207,
-    "seen": 1797040473.6855214,
-    "ast_hash": "4a058ae420e203cdbc923490913fb5ac",
-    "semantic_hash": "4a058ae420e203cdbc923490913fb5ac"
+    "mtime": 1797085647.8088768,
+    "seen": 1797085703.9785075,
+    "ast_hash": "dd37040316ef14c0ff8302475c151d85",
+    "semantic_hash": "dd37040316ef14c0ff8302475c151d85"
   },
   "src/main/webapp/js/subway-renderer.js": {
     "mtime": 1797041273.4629905,
@@ -204,10 +204,10 @@
     "semantic_hash": "381cbbdb52225ca99d22522dc6ab2f19"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/model/StageLogDto.java": {
-    "mtime": 1797033399.4441233,
-    "seen": 1797033639.6848235,
-    "ast_hash": "37c13be0e9365562109dda2932ad50b5",
-    "semantic_hash": "37c13be0e9365562109dda2932ad50b5"
+    "mtime": 1797083169.6940577,
+    "seen": 1797083310.8169959,
+    "ast_hash": "c783b41673c32aa61a8ad771359df443",
+    "semantic_hash": "c783b41673c32aa61a8ad771359df443"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/service/DownstreamStageAssembler.java": {
     "mtime": 1797040270.0099573,
@@ -222,10 +222,10 @@
     "semantic_hash": "7d292b8cd480fcd8c0365d5b75c7397d"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/service/StageLogService.java": {
-    "mtime": 1797033457.3759913,
-    "seen": 1797033639.6848235,
-    "ast_hash": "a9b9ba7ea500c39ab2bb35216184901b",
-    "semantic_hash": "a9b9ba7ea500c39ab2bb35216184901b"
+    "mtime": 1797083193.4287076,
+    "seen": 1797083310.8169959,
+    "ast_hash": "2d1a709e09f9890a696a3c83f0ab786e",
+    "semantic_hash": "2d1a709e09f9890a696a3c83f0ab786e"
   },
   "src/test/java/io/jenkins/plugins/fleetstages/service/DownstreamStageAssemblerTest.java": {
     "mtime": 1797033547.2372696,
@@ -234,10 +234,10 @@
     "semantic_hash": "5490e39a16ee3c02aef03ed45bc12575"
   },
   "src/test/java/io/jenkins/plugins/fleetstages/service/StageLogServiceTest.java": {
-    "mtime": 1797033554.3409023,
-    "seen": 1797033639.6848235,
-    "ast_hash": "917d112356707f9330eb9fece97a394f",
-    "semantic_hash": "917d112356707f9330eb9fece97a394f"
+    "mtime": 1797083235.3627436,
+    "seen": 1797083310.8169959,
+    "ast_hash": "0404253de64a54389ba2892a48aab46c",
+    "semantic_hash": "0404253de64a54389ba2892a48aab46c"
   },
   "src/main/webapp/js/subway-geometry.js": {
     "mtime": 1797041273.4252677,
@@ -270,10 +270,10 @@
     "semantic_hash": "fb5973046ab5c4eadf81f844e149089e"
   },
   "src/main/webapp/js/fleet-actions.js": {
-    "mtime": 1797040245.9094636,
-    "seen": 1797040473.6855214,
-    "ast_hash": "e976bb9288894c7036b53f74fdb3b059",
-    "semantic_hash": "e976bb9288894c7036b53f74fdb3b059"
+    "mtime": 1797083219.3907535,
+    "seen": 1797083310.8169959,
+    "ast_hash": "7796dde0b004619422550504bc9a98e0",
+    "semantic_hash": "7796dde0b004619422550504bc9a98e0"
   },
   "src/test/java/io/jenkins/plugins/fleetstages/action/FleetStagesJobAndActionsTest.java": {
     "mtime": 1797042004.2654946,
@@ -300,9 +300,33 @@
     "semantic_hash": "013a514b2aea45b58312fca7e5043e70"
   },
   "FEATURES.md": {
-    "mtime": 1797077280.2587483,
-    "seen": 1797077312.8524046,
-    "ast_hash": "0bdc519ccaea7c20b1b1be1e062a5496",
-    "semantic_hash": "0bdc519ccaea7c20b1b1be1e062a5496"
+    "mtime": 1797086388.050697,
+    "seen": 1797086472.886865,
+    "ast_hash": "e7b8e3411160671df9a5fd4a2e0c0d23",
+    "semantic_hash": "e7b8e3411160671df9a5fd4a2e0c0d23"
+  },
+  "src/main/java/io/jenkins/plugins/fleetstages/model/StageLogSegmentDto.java": {
+    "mtime": 1797083169.6672335,
+    "seen": 1797083310.8169959,
+    "ast_hash": "4820a5c283477ec77966da521974aec3",
+    "semantic_hash": "4820a5c283477ec77966da521974aec3"
+  },
+  "src/main/java/io/jenkins/plugins/fleetstages/service/StageLogSegmentSupport.java": {
+    "mtime": 1797083193.3920574,
+    "seen": 1797083310.8169959,
+    "ast_hash": "94921bbd405bb58da229c2b137e393fd",
+    "semantic_hash": "94921bbd405bb58da229c2b137e393fd"
+  },
+  "src/main/webapp/js/fleet-log.js": {
+    "mtime": 1797086433.3609183,
+    "seen": 1797086472.886865,
+    "ast_hash": "a3f6317e10a3bd184e57d0efb6d6c11c",
+    "semantic_hash": "a3f6317e10a3bd184e57d0efb6d6c11c"
+  },
+  "src/main/webapp/js/fleet-log-helpers.js": {
+    "mtime": 1797086388.9603512,
+    "seen": 1797086472.886865,
+    "ast_hash": "4a7bbbc9cd2b847f97732b9539dce073",
+    "semantic_hash": "4a7bbbc9cd2b847f97732b9539dce073"
   }
 }

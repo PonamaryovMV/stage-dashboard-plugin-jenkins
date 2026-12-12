@@ -1,0 +1,229 @@
+/**
+ * Pure DOM helpers for FR-22 log drawer & toolbar icons:
+ * DD.MM.YYYY HH:mm:ss timestamp parsing, ANSI + URL + <mark> rendering,
+ * ±3 error context slicing, repetitive noise collapsing, clipboard fallback,
+ * and inline vector SVG icons (zero innerHTML).
+ */
+
+import { normalizeStatus } from './icon-pack-c.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SGR_REGEX = /\x1b\[([0-9;]*)m/g;
+const CTRL_REGEX = /\x1b\[[0-9;?]*[A-Za-z]/g;
+const URL_REGEX = /https?:\/\/[^\s<>"'`\]]+/g;
+const ISO_TS_RE = /^\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\]?\s+/;
+const TIME_TS_RE = /^\[?(\d{2}:\d{2}:\d{2}(?:\.\d+)?)\]?\s+/;
+export const ERR_LINE_RE = /\b(ERROR|FATAL|EXCEPTION|FAILED)\b|^\s*Caused by:/i;
+export const WARN_LINE_RE = /\b(WARN|WARNING)\b/i;
+const NOISE_RE = /^\s*(?:\[[^\]]+\]\s*)?(?:Downloading from|Downloaded from|Progress \(|Pulling fs layer|Waiting\b|Verifying Checksum|npm http)\b/i;
+
+const ICON_PATHS = {
+  pause: ['M5 3v8M9 3v8'],
+  play: ['M4 3l7 4-7 4z'],
+  refresh: ['M11.5 5A4.5 4.5 0 1 0 12 8', 'M12 2.5V5H9.5'],
+  expand: ['M3 5l4 4 4-4', 'M3 8.5l4 4 4-4'],
+  collapse: ['M3 9l4-4 4 4', 'M3 5.5l4-4 4 4'],
+  warn: ['M7 2L1.5 11.5h11L7 2z', 'M7 5.5v3M7 10h.01'],
+  zoomIn: ['M6 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z', 'M8.7 8.7L12 12', 'M6 4.5v3M4.5 6h3'],
+  zoomOut: ['M6 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z', 'M8.7 8.7L12 12', 'M4.5 6h3'],
+  fit: ['M2 5V2h3M9 2h3v3M12 9v3H9M5 12H2V9'],
+  clock: ['M7 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z', 'M7 4.2V7l2 1.2'],
+  error: ['M7 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z', 'M7 4.5v3M7 9.4h.01'],
+  jumpErr: ['M7 2v8M4 7.5L7 10.5l3-3', 'M3 12h8'],
+  full: ['M2 3h10M2 6.5h10M2 10h6'],
+  copy: ['M5 5h6.5v7H5z', 'M3 9V3h6'],
+  close: ['M3.5 3.5l7 7M10.5 3.5l-7 7'],
+  up: ['M3.5 8.5L7 5l3.5 3.5'],
+  down: ['M3.5 5.5L7 9l3.5-3.5']
+};
+
+export function el(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+}
+
+export function makeSvgIcon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 14 14');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'jfs-btn-ico');
+  for (const d of (ICON_PATHS[name] || [])) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('fill', 'none');
+    p.setAttribute('stroke', 'currentColor');
+    p.setAttribute('stroke-width', '1.5');
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
+    svg.append(p);
+  }
+  return svg;
+}
+
+export function stripAnsi(text) {
+  return String(text || '').replace(SGR_REGEX, '').replace(CTRL_REGEX, '');
+}
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+export function formatTimestampLocal(rawIso) {
+  const norm = rawIso.includes(' ') && !rawIso.includes('T') ? rawIso.replace(' ', 'T') : rawIso;
+  const d = new Date(norm);
+  if (Number.isNaN(d.getTime())) return rawIso;
+  return `${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+export function splitLineTimestamp(rawLine, lineIndex) {
+  const str = String(rawLine || '');
+  const iso = ISO_TS_RE.exec(str);
+  if (iso) return { ts: formatTimestampLocal(iso[1]), rest: str.slice(iso[0].length) };
+  const tm = TIME_TS_RE.exec(str);
+  if (tm) return { ts: tm[1], rest: str.slice(tm[0].length) };
+  return { ts: `#${String(lineIndex).padStart(3, '0')}`, rest: str };
+}
+
+export function isErrorOrWarnLine(plain, segStatus) {
+  const st = normalizeStatus(segStatus);
+  return st === 'FAILED' || st === 'ABORTED' || st === 'UNSTABLE'
+    || ERR_LINE_RE.test(plain) || WARN_LINE_RE.test(plain);
+}
+
+function appendMarkedText(parent, text, queryLower, onMark) {
+  if (!queryLower) { parent.append(document.createTextNode(text)); return; }
+  const lower = text.toLowerCase();
+  let pos = 0;
+  let idx = lower.indexOf(queryLower, pos);
+  while (idx !== -1) {
+    if (idx > pos) parent.append(document.createTextNode(text.slice(pos, idx)));
+    const mark = el('mark', 'jfs-log-mark', text.slice(idx, idx + queryLower.length));
+    parent.append(mark);
+    if (onMark) onMark(mark);
+    pos = idx + queryLower.length;
+    idx = lower.indexOf(queryLower, pos);
+  }
+  if (pos < text.length) parent.append(document.createTextNode(text.slice(pos)));
+}
+
+function appendLinkedAndMarked(parent, text, cls, queryLower, onMark) {
+  const wrap = cls ? el('span', cls) : parent;
+  URL_REGEX.lastIndex = 0;
+  let pos = 0;
+  let m;
+  while ((m = URL_REGEX.exec(text)) !== null) {
+    if (m.index > pos) appendMarkedText(wrap, text.slice(pos, m.index), queryLower, onMark);
+    let url = m[0];
+    let trailing = '';
+    while (url.length > 8 && /[.,;:!?)]$/.test(url)) {
+      trailing = url.slice(-1) + trailing;
+      url = url.slice(0, -1);
+    }
+    const a = document.createElement('a');
+    a.className = 'jfs-log-link';
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    appendMarkedText(a, url, queryLower, onMark);
+    wrap.append(a);
+    if (trailing) appendMarkedText(wrap, trailing, queryLower, onMark);
+    pos = m.index + m[0].length;
+  }
+  if (pos < text.length) appendMarkedText(wrap, text.slice(pos), queryLower, onMark);
+  if (cls) parent.append(wrap);
+}
+
+export function appendRichText(parent, rawLine, queryLower, onMark) {
+  const str = String(rawLine || '');
+  let lastIdx = 0, bold = false, fgClass = '';
+  SGR_REGEX.lastIndex = 0;
+  const emit = (chunk) => {
+    const clean = chunk.replace(CTRL_REGEX, '');
+    if (!clean) return;
+    const cls = [bold ? 'jfs-ansi-bold' : '', fgClass].filter(Boolean).join(' ');
+    appendLinkedAndMarked(parent, clean, cls, queryLower, onMark);
+  };
+  let m;
+  while ((m = SGR_REGEX.exec(str)) !== null) {
+    if (m.index > lastIdx) emit(str.slice(lastIdx, m.index));
+    for (const code of (m[1] || '0').split(';').map((c) => Number(c || 0))) {
+      if (code === 0) { bold = false; fgClass = ''; }
+      else if (code === 1) bold = true;
+      else if (code === 22) bold = false;
+      else if (code === 39) fgClass = '';
+      else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) fgClass = `jfs-ansi-${code}`;
+    }
+    lastIdx = SGR_REGEX.lastIndex;
+  }
+  if (lastIdx < str.length) emit(str.slice(lastIdx));
+}
+
+export function buildDisplayItems(lines, segStatus, opts) {
+  const { onlyErrors, queryLower, stepKey, expandedNoise } = opts;
+  const keep = new Array(lines.length).fill(!onlyErrors);
+  if (onlyErrors) {
+    for (let i = 0; i < lines.length; i += 1) {
+      if (isErrorOrWarnLine(stripAnsi(lines[i]), segStatus)) {
+        for (let k = Math.max(0, i - 3); k <= Math.min(lines.length - 1, i + 3); k += 1) keep[k] = true;
+      }
+    }
+  }
+
+  const filtered = [];
+  let prevIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!keep[i]) continue;
+    const plain = stripAnsi(lines[i]);
+    if (queryLower && !plain.toLowerCase().includes(queryLower)) continue;
+    if (onlyErrors && prevIdx !== -1 && i > prevIdx + 1) filtered.push({ type: 'gap' });
+    filtered.push({ type: 'line', index: i, raw: lines[i], plain });
+    prevIdx = i;
+  }
+
+  if (queryLower) return filtered;
+
+  const out = [];
+  let i = 0;
+  while (i < filtered.length) {
+    const item = filtered[i];
+    if (item.type !== 'line' || !NOISE_RE.test(item.plain) || isErrorOrWarnLine(item.plain, '')) {
+      out.push(item);
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < filtered.length && filtered[j].type === 'line'
+      && NOISE_RE.test(filtered[j].plain) && !isErrorOrWarnLine(filtered[j].plain, '')) {
+      j += 1;
+    }
+    const runLen = j - i;
+    const noiseKey = `${stepKey}:${item.index}`;
+    if (runLen >= 5 && !expandedNoise.has(noiseKey)) {
+      out.push({ type: 'noise', key: noiseKey, count: runLen });
+    } else {
+      for (let k = i; k < j; k += 1) out.push(filtered[k]);
+    }
+    i = j;
+  }
+  return out;
+}
+
+export async function copyTextWithFallback(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+  document.body.append(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+  ta.remove();
+  return ok;
+}

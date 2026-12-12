@@ -18,6 +18,7 @@ public class StageLogDto {
     private String stageName;
     private boolean truncated;
     private List<String> lines = new ArrayList<>();
+    private List<StageLogSegmentDto> segments = new ArrayList<>();
 
     public StageLogDto() {
     }
@@ -29,60 +30,49 @@ public class StageLogDto {
             String stageName,
             boolean truncated,
             List<String> lines) {
+        this(jobFullName, buildNumber, nodeId, stageName, truncated, lines, null);
+    }
+
+    public StageLogDto(
+            String jobFullName,
+            int buildNumber,
+            String nodeId,
+            String stageName,
+            boolean truncated,
+            List<String> lines,
+            List<StageLogSegmentDto> segments) {
         this.jobFullName = jobFullName;
         this.buildNumber = buildNumber;
         this.nodeId = nodeId;
         this.stageName = stageName;
         this.truncated = truncated;
         setLines(lines);
+        setSegments(segments);
     }
 
-    public String getJobFullName() {
-        return jobFullName;
-    }
+    public String getJobFullName() { return jobFullName; }
+    public void setJobFullName(String jobFullName) { this.jobFullName = jobFullName; }
 
-    public void setJobFullName(String jobFullName) {
-        this.jobFullName = jobFullName;
-    }
+    public int getBuildNumber() { return buildNumber; }
+    public void setBuildNumber(int buildNumber) { this.buildNumber = buildNumber; }
 
-    public int getBuildNumber() {
-        return buildNumber;
-    }
+    public String getNodeId() { return nodeId; }
+    public void setNodeId(String nodeId) { this.nodeId = nodeId; }
 
-    public void setBuildNumber(int buildNumber) {
-        this.buildNumber = buildNumber;
-    }
+    public String getStageName() { return stageName; }
+    public void setStageName(String stageName) { this.stageName = stageName; }
 
-    public String getNodeId() {
-        return nodeId;
-    }
+    public boolean isTruncated() { return truncated; }
+    public void setTruncated(boolean truncated) { this.truncated = truncated; }
 
-    public void setNodeId(String nodeId) {
-        this.nodeId = nodeId;
-    }
-
-    public String getStageName() {
-        return stageName;
-    }
-
-    public void setStageName(String stageName) {
-        this.stageName = stageName;
-    }
-
-    public boolean isTruncated() {
-        return truncated;
-    }
-
-    public void setTruncated(boolean truncated) {
-        this.truncated = truncated;
-    }
-
-    public List<String> getLines() {
-        return Collections.unmodifiableList(lines);
-    }
-
+    public List<String> getLines() { return Collections.unmodifiableList(lines); }
     public void setLines(List<String> lines) {
         this.lines = lines != null ? new ArrayList<>(lines) : new ArrayList<>();
+    }
+
+    public List<StageLogSegmentDto> getSegments() { return Collections.unmodifiableList(segments); }
+    public void setSegments(List<StageLogSegmentDto> segments) {
+        this.segments = segments != null ? new ArrayList<>(segments) : new ArrayList<>();
     }
 
     public JSONObject toJson() {
@@ -95,6 +85,11 @@ public class StageLogDto {
         JSONArray linesArray = new JSONArray();
         linesArray.addAll(lines);
         obj.put("lines", linesArray);
+        JSONArray segmentsArray = new JSONArray();
+        for (StageLogSegmentDto seg : segments) {
+            segmentsArray.add(seg.toJson());
+        }
+        obj.put("segments", segmentsArray);
         return obj;
     }
 }

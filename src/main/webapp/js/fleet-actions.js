@@ -103,3 +103,28 @@ export async function postRunAction(endpointUrl, params, rootUrl) {
   }
   return resp.json().catch(() => ({ ok: true }));
 }
+
+export function attachTooltipHandlers(root, tipEl) {
+  function show(target, clientX, clientY) {
+    const text = target.getAttribute('data-tip');
+    if (!text) return;
+    tipEl.textContent = text;
+    tipEl.classList.remove('jfs-hidden');
+    const rect = typeof clientX === 'number' ? null : target.getBoundingClientRect();
+    const x = typeof clientX === 'number' ? clientX + 12 : rect.left;
+    const y = typeof clientY === 'number' ? clientY - 36 : rect.top - 34;
+    tipEl.style.left = `${Math.min(window.innerWidth - 350, Math.max(8, x))}px`;
+    tipEl.style.top = `${Math.max(8, y)}px`;
+  }
+
+  root.addEventListener('mouseover', (e) => { const t = e.target.closest('[data-tip]'); if (t) show(t, e.clientX, e.clientY); });
+  root.addEventListener('mousemove', (e) => {
+    if (!tipEl.classList.contains('jfs-hidden')) {
+      tipEl.style.left = `${Math.min(window.innerWidth - 350, Math.max(8, e.clientX + 12))}px`;
+      tipEl.style.top = `${Math.max(8, e.clientY - 36)}px`;
+    }
+  });
+  root.addEventListener('mouseout', (e) => { if (e.target.closest('[data-tip]')) tipEl.classList.add('jfs-hidden'); });
+  root.addEventListener('focusin', (e) => { const t = e.target.closest('[data-tip]'); if (t) show(t); });
+  root.addEventListener('focusout', () => tipEl.classList.add('jfs-hidden'));
+}

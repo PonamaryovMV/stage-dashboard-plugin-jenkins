@@ -45,7 +45,7 @@ import org.kohsuke.stapler.verb.POST;
 public class FleetStagesRestApi {
 
     private static final Logger LOGGER = Logger.getLogger(FleetStagesRestApi.class.getName());
-    private static final int MAX_STAGE_LOG_BYTES = 262_144;
+    private static final int MAX_STAGE_LOG_BYTES = StageLogService.FULL_MAX_BYTES;
     private final AbstractFolder<?> folder;
     private final WorkflowJob jobScope;
 
@@ -127,7 +127,8 @@ public class FleetStagesRestApi {
             @QueryParameter String job,
             @QueryParameter int build,
             @QueryParameter String nodeId,
-            @QueryParameter(fixEmpty = true) Integer maxBytes) {
+            @QueryParameter(fixEmpty = true) Integer maxBytes,
+            @QueryParameter(fixEmpty = true) Boolean full) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
         if (job == null || job.isBlank() || nodeId == null || nodeId.isBlank() || build <= 0) {
@@ -142,8 +143,11 @@ public class FleetStagesRestApi {
         if (run == null) {
             return jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
         }
+        int defaultBudget = Boolean.TRUE.equals(full)
+                ? StageLogService.FULL_MAX_BYTES
+                : StageLogService.DEFAULT_MAX_BYTES;
         int effectiveMaxBytes = clamp(
-                (maxBytes != null && maxBytes > 0) ? maxBytes : StageLogService.DEFAULT_MAX_BYTES,
+                (maxBytes != null && maxBytes > 0) ? maxBytes : defaultBudget,
                 1, MAX_STAGE_LOG_BYTES);
         StageLogDto dto = StageLogService.getStageLog(run, nodeId, effectiveMaxBytes);
         return jsonResponse(HttpServletResponse.SC_OK, dto.toJson().toString());
