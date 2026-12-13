@@ -14,7 +14,7 @@ import net.sf.json.JSONObject;
  */
 final class ArgoJsonParser {
 
-    private static final int MAX_RESOURCE_NODES = 40;
+    static final int MAX_RESOURCE_NODES = 120;
     private static final Set<String> PRIORITY_KINDS = Set.of(
             "Application", "Service", "Ingress", "Deployment", "StatefulSet",
             "DaemonSet", "Job", "CronJob", "ReplicaSet", "Pod");
@@ -28,6 +28,14 @@ final class ArgoJsonParser {
             String serverUrl,
             String appJsonBody,
             String treeJsonBody) {
+        AppStatus status = parseApplicationStatus(appJsonBody);
+        List<ArgoResourceNodeDto> resources = parseResourceTree(treeJsonBody);
+        return new ArgoStatusDto(
+                appName, clusterName, serverUrl,
+                status.syncStatus, status.healthStatus, status.revision, null, resources);
+    }
+
+    static AppStatus parseApplicationStatus(String appJsonBody) {
         String syncStatus = null;
         String healthStatus = null;
         String revision = null;
@@ -47,10 +55,19 @@ final class ArgoJsonParser {
                 }
             }
         }
+        return new AppStatus(syncStatus, healthStatus, revision);
+    }
 
-        List<ArgoResourceNodeDto> resources = parseResourceTree(treeJsonBody);
-        return new ArgoStatusDto(
-                appName, clusterName, serverUrl, syncStatus, healthStatus, revision, null, resources);
+    static final class AppStatus {
+        final String syncStatus;
+        final String healthStatus;
+        final String revision;
+
+        AppStatus(String syncStatus, String healthStatus, String revision) {
+            this.syncStatus = syncStatus;
+            this.healthStatus = healthStatus;
+            this.revision = revision;
+        }
     }
 
     static List<ArgoResourceNodeDto> parseResourceTree(String treeJsonBody) {

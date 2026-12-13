@@ -26,6 +26,12 @@
         </license>
     </licenses>
 
+    <scm>
+        <connection>scm:git:https://github.com/PonamaryovMV/stage-dashboard-plugin-jenkins.git</connection>
+        <developerConnection>scm:git:https://github.com/PonamaryovMV/stage-dashboard-plugin-jenkins.git</developerConnection>
+        <url>https://github.com/PonamaryovMV/stage-dashboard-plugin-jenkins</url>
+    </scm>
+
     <properties>
         <jenkins.version>2.462.3</jenkins.version>
         <java.level>17</java.level>

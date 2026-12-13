@@ -175,6 +175,93 @@ public class ArgoCdServiceTest {
         }
     }
 
+    @Test
+    public void expandsAppOfAppsAndCommaSeparatedApps() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        // App of Apps (depth 1): fp-root -> child Application qa-at-api -> Deployment + Pod
+        server.createContext("/api/v1/applications/fp-root/resource-tree", exchange -> respondJson(exchange, 200,
+                "{\"nodes\":["
+                        + "{\"uid\":\"root-app-uid\",\"kind\":\"Application\",\"name\":\"fp-root\","
+                        + "\"health\":{\"status\":\"Healthy\"},\"parentRefs\":[]},"
+                        + "{\"uid\":\"child-app-uid\",\"kind\":\"Application\",\"name\":\"qa-at-api\","
+                        + "\"health\":{\"status\":\"Degraded\"},\"parentRefs\":[{\"uid\":\"root-app-uid\"}]}"
+                        + "]}"));
+        server.createContext("/api/v1/applications/fp-root", exchange -> respondJson(exchange, 200,
+                "{\"status\":{\"sync\":{\"status\":\"Synced\",\"revision\":\"rev-root\"},"
+                        + "\"health\":{\"status\":\"Degraded\"}}}"));
+        server.createContext("/api/v1/applications/qa-at-api/resource-tree", exchange -> respondJson(exchange, 200,
+                "{\"nodes\":["
+                        + "{\"uid\":\"dep-qa\",\"kind\":\"Deployment\",\"name\":\"qa-at-api\","
+                        + "\"health\":{\"status\":\"Degraded\",\"message\":\"ProgressDeadlineExceeded\"},\"parentRefs\":[]},"
+                        + "{\"uid\":\"pod-qa\",\"kind\":\"Pod\",\"name\":\"qa-at-api-pod\","
+                        + "\"health\":{\"status\":\"Degraded\",\"message\":\"CrashLoopBackOff\"},"
+                        + "\"parentRefs\":[{\"uid\":\"dep-qa\"}]}"
+                        + "]}"));
+
+        // Comma-separated root apps: app-a, app-b
+        server.createContext("/api/v1/applications/app-a/resource-tree", exchange -> respondJson(exchange, 200,
+                "{\"nodes\":[{\"uid\":\"dep-a\",\"kind\":\"Deployment\",\"name\":\"dep-a\","
+                        + "\"health\":{\"status\":\"Healthy\"},\"parentRefs\":[]}]}"));
+        server.createContext("/api/v1/applications/app-a", exchange -> respondJson(exchange, 200,
+                "{\"status\":{\"sync\":{\"status\":\"Synced\",\"revision\":\"rev-a\"},"
+                        + "\"health\":{\"status\":\"Healthy\"}}}"));
+        server.createContext("/api/v1/applications/app-b/resource-tree", exchange -> respondJson(exchange, 200,
+                "{\"nodes\":[{\"uid\":\"dep-b\",\"kind\":\"Deployment\",\"name\":\"dep-b\","
+                        + "\"health\":{\"status\":\"Degraded\"},\"parentRefs\":[]}]}"));
+        server.createContext("/api/v1/applications/app-b", exchange -> respondJson(exchange, 200,
+                "{\"status\":{\"sync\":{\"status\":\"OutOfSync\",\"revision\":\"rev-b\"},"
+                        + "\"health\":{\"status\":\"Degraded\"}}}"));
+        server.start();
+
+        try {
+            String serverUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+            assertNotNull(cfg);
+            cfg.setArgoClusters(List.of(new ArgoClusterConfig("prod", serverUrl, "", false)));
+            ArgoCdService.clearCache();
+
+            // 1. Verify App of Apps depth-1 expansion and parentUid linking
+            ArgoStatusDto appOfApps = ArgoCdService.fetchStatus("prod", "fp-root", null);
+            assertNotNull(appOfApps);
+            assertNull(appOfApps.getError());
+            assertEquals("fp-root", appOfApps.getAppName());
+            assertEquals("Synced", appOfApps.getSyncStatus());
+            assertEquals("Degraded", appOfApps.getHealthStatus());
+
+            List<ArgoResourceNodeDto> aooNodes = appOfApps.getResources();
+            assertEquals(4, aooNodes.size());
+            ArgoResourceNodeDto childApp = findByUid(aooNodes, "child-app-uid");
+            assertEquals("qa-at-api", childApp.getName());
+            assertEquals(List.of("root-app-uid"), childApp.getParentUids());
+
+            ArgoResourceNodeDto depQa = findByUid(aooNodes, "dep-qa");
+            assertEquals(List.of("child-app-uid"), depQa.getParentUids());
+            ArgoResourceNodeDto podQa = findByUid(aooNodes, "pod-qa");
+            assertEquals(List.of("dep-qa"), podQa.getParentUids());
+            assertEquals("CrashLoopBackOff", podQa.getMessage());
+
+            // 2. Verify comma-separated FLEET_ARGOCD_APP merges trees and combines worst statuses
+            ArgoStatusDto multi = ArgoCdService.fetchStatus("prod", " app-a , app-b ", null);
+            assertNotNull(multi);
+            assertNull(multi.getError());
+            assertEquals("app-a,app-b", multi.getAppName());
+            assertEquals("OutOfSync", multi.getSyncStatus());
+            assertEquals("Degraded", multi.getHealthStatus());
+
+            List<ArgoResourceNodeDto> multiNodes = multi.getResources();
+            assertEquals(4, multiNodes.size());
+            assertEquals(List.of("app:app-a"), findByUid(multiNodes, "dep-a").getParentUids());
+            assertEquals(List.of("app:app-b"), findByUid(multiNodes, "dep-b").getParentUids());
+        } finally {
+            ArgoCdService.clearCache();
+            server.stop(0);
+        }
+    }
+
+    private static ArgoResourceNodeDto findByUid(List<ArgoResourceNodeDto> nodes, String uid) {
+        return nodes.stream().filter(n -> uid.equals(n.getUid())).findFirst().orElseThrow();
+    }
+
     private static void respondJson(HttpExchange exchange, int status, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "application/json;charset=UTF-8");

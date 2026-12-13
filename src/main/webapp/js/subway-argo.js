@@ -39,16 +39,30 @@ function compactBadgeLabel(res) {
 function safeArgoLink(serverUrl, appName) {
   if (!serverUrl || !appName) return null;
   const s = String(serverUrl).trim();
-  if (!/^https?:\/\/[^\s"'<>]+$/i.test(s)) return null;
-  return `${s.replace(/\/+$/, '')}/applications/${encodeURIComponent(String(appName))}`;
+  const firstApp = String(appName).split(',').map((x) => x.trim()).find(Boolean);
+  if (!firstApp || !/^https?:\/\/[^\s"'<>]+$/i.test(s)) return null;
+  return `${s.replace(/\/+$/, '')}/applications/${encodeURIComponent(firstApp)}`;
 }
 
 function groupIntoColumns(argoCd) {
   const raw = Array.isArray(argoCd.resources) ? argoCd.resources : [];
-  const tiers = [[], [], [], []];
+  const rootNames = new Set(String(argoCd.appName || '').split(',').map((s) => s.trim()).filter(Boolean));
+  const appNodes = raw.filter((r) => String(r.kind || '').toLowerCase() === 'application');
+  const hasAppParent = appNodes.some((a) => Array.isArray(a.parentUids) && a.parentUids.length > 0);
+  const hasChildApp = appNodes.some((a) => !rootNames.has(String(a.name || '').trim()));
+  const isAppOfApps = appNodes.length > 1 && (hasAppParent || (rootNames.size > 0 && hasChildApp));
+
+  const tiers = isAppOfApps ? [[], [], [], [], []] : [[], [], [], []];
   for (const r of raw) {
     const k = String(r.kind || '').toLowerCase();
-    tiers[k in KIND_TIER ? KIND_TIER[k] : 1].push(r);
+    if (k === 'application') {
+      const hasParent = Array.isArray(r.parentUids) && r.parentUids.length > 0;
+      const isRoot = !isAppOfApps || (!hasParent && (rootNames.size === 0 || rootNames.has(String(r.name || '').trim())));
+      tiers[isRoot ? 0 : 1].push(r);
+    } else {
+      const base = k in KIND_TIER ? KIND_TIER[k] : 1;
+      tiers[isAppOfApps ? base + 1 : base].push(r);
+    }
   }
   if (tiers[0].length === 0 && argoCd.appName) {
     tiers[0].push({
