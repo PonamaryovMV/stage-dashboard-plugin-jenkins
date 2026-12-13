@@ -38,6 +38,7 @@ public class RunGraphDto {
     private boolean canRebuild;
     private String argoClusterName;
     private String argoAppName;
+    private String argoStageName;
     private ArgoStatusDto argoCd;
     private Map<String, String> tags = new LinkedHashMap<>();
     private List<StageNodeDto> stages = new ArrayList<>();
@@ -138,6 +139,9 @@ public class RunGraphDto {
     public String getArgoAppName() { return argoAppName; }
     public void setArgoAppName(String argoAppName) { this.argoAppName = argoAppName; }
 
+    public String getArgoStageName() { return argoStageName; }
+    public void setArgoStageName(String argoStageName) { this.argoStageName = argoStageName; }
+
     public ArgoStatusDto getArgoCd() { return argoCd; }
     public void setArgoCd(ArgoStatusDto argoCd) { this.argoCd = argoCd; }
 
@@ -171,6 +175,7 @@ public class RunGraphDto {
         copy.setCanRebuild(rebuildAllowed);
         copy.setArgoClusterName(argoClusterName);
         copy.setArgoAppName(argoAppName);
+        copy.setArgoStageName(argoStageName);
         copy.setArgoCd(argoCd);
         copy.setTags(tags);
         return copy;
@@ -200,6 +205,7 @@ public class RunGraphDto {
         obj.put("queueWhy", orNull(queueWhy));
         obj.put("canAbort", canAbort);
         obj.put("canRebuild", canRebuild);
+        obj.put("argoStageName", orNull(argoStageName));
         obj.put("argoCd", argoCd != null ? argoCd.toJson() : JSONNull.getInstance());
         JSONObject tagsObj = new JSONObject();
         for (Map.Entry<String, String> entry : tags.entrySet()) {

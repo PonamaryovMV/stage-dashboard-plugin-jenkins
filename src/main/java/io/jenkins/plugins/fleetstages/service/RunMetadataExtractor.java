@@ -16,12 +16,12 @@ import org.jenkinsci.plugins.workflow.support.actions.EnvironmentAction;
 
 /**
  * Package-private helper extracting cause summary, Git metadata, Argo CD tags,
- * and {@code TAG_FLEET_SORT_*} tags without adding hard plugin dependencies.
+ * and {@code FLEET_TAG_*} tags without adding hard plugin dependencies.
  */
 final class RunMetadataExtractor {
 
     private static final String BUILD_DATA_CLASS = "hudson.plugins.git.util.BuildData";
-    private static final String TAG_PREFIX = "TAG_FLEET_SORT_";
+    private static final String TAG_PREFIX = "FLEET_TAG_";
 
     private RunMetadataExtractor() {
     }
@@ -35,7 +35,7 @@ final class RunMetadataExtractor {
 
     static RunEnvInfo extractEnvInfo(WorkflowRun run) {
         if (run == null) {
-            return new RunEnvInfo(null, null, null, null, Map.of());
+            return new RunEnvInfo(null, null, null, null, null, Map.of());
         }
         String branch = null;
         String commitShort = null;
@@ -51,12 +51,14 @@ final class RunMetadataExtractor {
 
         String clusterName = null;
         String argoAppName = null;
+        String argoStageName = null;
         Map<String, String> tags = new TreeMap<>();
 
         ParametersAction params = run.getAction(ParametersAction.class);
         if (params != null) {
-            clusterName = readParamString(params, "CLUSTER_NAME_ARGOCD");
-            argoAppName = readParamString(params, "APPLICATION_NAME_ARGOCD");
+            clusterName = readParamString(params, "FLEET_ARGOCD_CLUSTER");
+            argoAppName = readParamString(params, "FLEET_ARGOCD_APP");
+            argoStageName = readParamString(params, "FLEET_ARGOCD_STAGE");
             for (ParameterValue pv : params.getParameters()) {
                 if (pv != null && pv.getName() != null && pv.getValue() != null) {
                     putTagIfPrefixed(tags, pv.getName(), String.valueOf(pv.getValue()));
@@ -69,8 +71,9 @@ final class RunMetadataExtractor {
             if (env != null) {
                 if (branch == null) branch = cleanBranch(firstNonBlank(env.get("GIT_BRANCH"), env.get("BRANCH_NAME")));
                 if (commitShort == null) commitShort = shortenSha(env.get("GIT_COMMIT"));
-                if (clusterName == null) clusterName = cleanText(env.get("CLUSTER_NAME_ARGOCD"));
-                if (argoAppName == null) argoAppName = cleanText(env.get("APPLICATION_NAME_ARGOCD"));
+                if (clusterName == null) clusterName = cleanText(env.get("FLEET_ARGOCD_CLUSTER"));
+                if (argoAppName == null) argoAppName = cleanText(env.get("FLEET_ARGOCD_APP"));
+                if (argoStageName == null) argoStageName = cleanText(env.get("FLEET_ARGOCD_STAGE"));
                 collectTagsFromMap(tags, env);
             }
         } catch (IOException | InterruptedException | RuntimeException ignored) {
@@ -82,10 +85,12 @@ final class RunMetadataExtractor {
             try {
                 EnvVars actionEnv = envAction.getEnvironment();
                 if (actionEnv != null) {
-                    String aCluster = cleanText(actionEnv.get("CLUSTER_NAME_ARGOCD"));
-                    String aApp = cleanText(actionEnv.get("APPLICATION_NAME_ARGOCD"));
+                    String aCluster = cleanText(actionEnv.get("FLEET_ARGOCD_CLUSTER"));
+                    String aApp = cleanText(actionEnv.get("FLEET_ARGOCD_APP"));
+                    String aStage = cleanText(actionEnv.get("FLEET_ARGOCD_STAGE"));
                     if (aCluster != null) clusterName = aCluster;
                     if (aApp != null) argoAppName = aApp;
+                    if (aStage != null) argoStageName = aStage;
                     if (branch == null) branch = cleanBranch(firstNonBlank(actionEnv.get("GIT_BRANCH"), actionEnv.get("BRANCH_NAME")));
                     if (commitShort == null) commitShort = shortenSha(actionEnv.get("GIT_COMMIT"));
                     collectTagsFromMap(tags, actionEnv);
@@ -95,7 +100,7 @@ final class RunMetadataExtractor {
             }
         }
 
-        return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, tags);
+        return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, argoStageName, tags);
     }
 
     private static void collectTagsFromMap(Map<String, String> tags, Map<String, String> source) {
@@ -121,7 +126,7 @@ final class RunMetadataExtractor {
     private static RunEnvInfo readGitBuildDataViaReflection(Action action) {
         try {
             Object rev = action.getClass().getMethod("getLastBuiltRevision").invoke(action);
-            if (rev == null) return new RunEnvInfo(null, null, null, null, Map.of());
+            if (rev == null) return new RunEnvInfo(null, null, null, null, null, Map.of());
             Object shaObj = rev.getClass().getMethod("getSha1String").invoke(rev);
             String commitShort = shaObj instanceof String ? shortenSha((String) shaObj) : null;
             String branch = null;
@@ -137,9 +142,9 @@ final class RunMetadataExtractor {
                     }
                 }
             }
-            return new RunEnvInfo(branch, commitShort, null, null, Map.of());
+            return new RunEnvInfo(branch, commitShort, null, null, null, Map.of());
         } catch (ReflectiveOperationException | RuntimeException ex) {
-            return new RunEnvInfo(null, null, null, null, Map.of());
+            return new RunEnvInfo(null, null, null, null, null, Map.of());
         }
     }
 
@@ -174,14 +179,21 @@ final class RunMetadataExtractor {
         final String commitShort;
         final String clusterName;
         final String argoAppName;
+        final String argoStageName;
         final Map<String, String> tags;
 
         private RunEnvInfo(
-                String branch, String commitShort, String clusterName, String argoAppName, Map<String, String> tags) {
+                String branch,
+                String commitShort,
+                String clusterName,
+                String argoAppName,
+                String argoStageName,
+                Map<String, String> tags) {
             this.branch = branch;
             this.commitShort = commitShort;
             this.clusterName = clusterName;
             this.argoAppName = argoAppName;
+            this.argoStageName = argoStageName;
             this.tags = tags;
         }
     }

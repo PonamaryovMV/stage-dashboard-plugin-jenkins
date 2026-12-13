@@ -103,15 +103,18 @@ public class ArgoCdServiceTest {
             Folder fp1 = ac.createProject(Folder.class, "FP-1");
             WorkflowJob job = fp1.createProject(WorkflowJob.class, "backend-api");
             job.setDefinition(new CpsFlowDefinition(
-                    "env.CLUSTER_NAME_ARGOCD = 'prod'\n"
-                            + "env.APPLICATION_NAME_ARGOCD = 'backend-api-prod'\n"
-                            + "stage('Argo Deploy') { echo 'deployed' }\n",
+                    "env.FLEET_ARGOCD_CLUSTER = 'prod'\n"
+                            + "env.FLEET_ARGOCD_APP = 'backend-api-prod'\n"
+                            + "env.FLEET_ARGOCD_STAGE = 'Deploy Prod'\n"
+                            + "stage('Deploy Prod') { echo 'deployed' }\n"
+                            + "stage('DAST') { echo 'dast ok' }\n",
                     true));
             WorkflowRun run = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
 
             RunGraphDto dto = StageTreeExtractor.extractRunGraph(run, "AC");
             assertEquals("prod", dto.getArgoClusterName());
             assertEquals("backend-api-prod", dto.getArgoAppName());
+            assertEquals("Deploy Prod", dto.getArgoStageName());
 
             ArgoCdService.enrichRun(run, dto);
             ArgoStatusDto argo = dto.getArgoCd();
@@ -158,6 +161,7 @@ public class ArgoCdServiceTest {
             assertEquals(200, apiPage.getWebResponse().getStatusCode());
             JSONObject root = JSONObject.fromObject(apiPage.getWebResponse().getContentAsString());
             JSONObject runJson = root.getJSONArray("runs").getJSONObject(0);
+            assertEquals("Deploy Prod", runJson.getString("argoStageName"));
             assertTrue(runJson.has("argoCd"));
             JSONObject argoJson = runJson.getJSONObject("argoCd");
             assertEquals("prod", argoJson.getString("clusterName"));

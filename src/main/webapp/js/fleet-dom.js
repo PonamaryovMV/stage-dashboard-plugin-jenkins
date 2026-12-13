@@ -53,7 +53,7 @@ export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMod
     return `${stageSig(st)}:${st.overflowCount || 0}:${exp}(${pbSig})(${dsSig})`;
   }).join('|');
   const argo = run.argoCd
-    ? `${isArgoExpanded(run.uid, hubOverrides, hubMode) ? '1' : '0'}:${run.argoCd.appName || ''}:${run.argoCd.syncStatus || ''}:${run.argoCd.healthStatus || ''}:${run.argoCd.error || ''}:${(run.argoCd.resources || []).map((r) => `${r.kind}:${r.name}:${r.healthStatus}:${r.message || ''}`).join(',')}` : '';
+    ? `${isArgoExpanded(run.uid, hubOverrides, hubMode) ? '1' : '0'}:${run.argoStageName || ''}:${run.argoCd.appName || ''}:${run.argoCd.syncStatus || ''}:${run.argoCd.healthStatus || ''}:${run.argoCd.error || ''}:${(run.argoCd.resources || []).map((r) => `${r.kind}:${r.name}:${r.healthStatus}:${r.message || ''}`).join(',')}` : '';
   const tags = run.tags ? Object.entries(run.tags).sort().map(([k, v]) => `${k}=${v}`).join(',') : '';
   const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}`;
   return `${viewMode}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${tags}|${argo}|${stagePart}`;
@@ -320,7 +320,7 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
     const tagsRow = el('div', 'jfs-run-tags');
     for (const [k, v] of Object.entries(run.tags)) {
       const chip = el('span', 'jfs-tag-chip', `${k}: ${v}`);
-      chip.dataset.tip = `TAG_FLEET_SORT_${k}=${v}`;
+      chip.dataset.tip = `FLEET_TAG_${k}=${v}`;
       tagsRow.append(chip);
     }
     meta.append(tagsRow);

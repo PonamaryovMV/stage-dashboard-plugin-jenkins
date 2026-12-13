@@ -71,6 +71,7 @@ public final class StageTreeExtractor {
         dto.setGitCommitShort(envInfo.commitShort);
         dto.setArgoClusterName(envInfo.clusterName);
         dto.setArgoAppName(envInfo.argoAppName);
+        dto.setArgoStageName(envInfo.argoStageName);
         dto.setTags(envInfo.tags);
         dto.setQueued(false);
         dto.setCanAbort(job != null && building && job.hasPermission(Item.CANCEL));

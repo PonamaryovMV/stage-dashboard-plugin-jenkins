@@ -19,7 +19,7 @@ import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
 
 /**
- * Argo CD cluster connection settings keyed by exact {@code env.CLUSTER_NAME_ARGOCD}.
+ * Argo CD cluster connection settings keyed by exact {@code env.FLEET_ARGOCD_CLUSTER}.
  */
 public class ArgoClusterConfig extends AbstractDescribableImpl<ArgoClusterConfig> {
 

@@ -217,6 +217,15 @@ function renderHubBranches(hubX, yMain, ySep, stage, tracks, hasNext, safeUrlRes
   };
 }
 
+function resolveArgoAnchorIndex(stages, argoStageName) {
+  const needle = String(argoStageName || '').trim().toLowerCase();
+  if (needle) {
+    for (let i = stages.length - 1; i >= 0; i -= 1) if (String(stages[i].name || '').trim().toLowerCase() === needle) return i;
+  }
+  for (let i = stages.length - 1; i >= 0; i -= 1) if (/argo/i.test(stages[i].name || '')) return i;
+  return stages.length - 1;
+}
+
 export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto') {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   if (stages.length === 0) {
@@ -257,14 +266,16 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
   const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58, argoHalfH + 20);
   const ySep = yMain + Math.max(66, maxParallelBelow + 48);
   let curX = Math.max(56, Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
-  let maxX = curX, maxBunkerRight = 0;
-  let bunkersSvg = '', trunkSvg = '', branchesSvg = '', nodesSvg = '';
+  let maxX = curX, maxBunkerRight = 0, argoRightX = 0, argoBottomY = 0;
+  let bunkersSvg = '', trunkSvg = '', branchesSvg = '', nodesSvg = '', argoSvg = '';
+  const argoAnchorIndex = (run && run.argoCd) ? resolveArgoAnchorIndex(stages, run.argoStageName) : -1;
 
   for (let i = 0; i < stages.length; i += 1) {
     const stage = stages[i];
     const { isHub, expanded } = stageMeta[i];
     const hasNext = i < stages.length - 1;
     const durText = normalizeStatus(stage.status) === 'RUNNING' ? `${formatDuration(stage.durationMillis)}…` : formatDuration(stage.durationMillis);
+    let stageRightEdge = curX + R_REGULAR + 2;
 
     if (isHub) {
       if (curX > maxX) maxX = curX;
@@ -282,22 +293,11 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
 
       if (expanded) {
         const br = renderHubBranches(curX, yMain, ySep, stage, tracks, hasNext, safeUrlResolver);
-        bunkersSvg += br.bunkersSvg;
-        branchesSvg += br.branchesSvg;
+        bunkersSvg += br.bunkersSvg; branchesSvg += br.branchesSvg;
         if (br.endX > maxX) maxX = br.endX;
         if (br.bunkerRight > maxBunkerRight) maxBunkerRight = br.bunkerRight;
-        if (hasNext) {
-          const nextIsHub = stageMeta[i + 1].isHub;
-          const nextX = br.endX + Math.max(34, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note) / 2) + 8);
-          trunkSvg += renderTrunkSegment(br.endX, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
-          curX = nextX;
-        }
-      } else if (hasNext) {
-        const nextIsHub = stageMeta[i + 1].isHub;
-        const nextX = curX + stepBetweenNames(stage.name, stages[i + 1].name, 8, stage.note, stages[i + 1].note);
-        trunkSvg += renderTrunkSegment(curX + R_HUB + 2, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
-        curX = nextX;
-      }
+        stageRightEdge = br.endX;
+      } else stageRightEdge = curX + R_HUB + 2;
     } else {
       const stageExtra = [stage.nodeName ? `node: ${stage.nodeName}` : '', stage.errorSummary || ''].filter(Boolean).join(' · ');
       nodesSvg += renderStageNode({
@@ -307,30 +307,39 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
         jobFullName: run.jobFullName || '', buildNumber: run.buildNumber ?? '', nodeId: stage.nodeId || ''
       }) + renderStageNoteCallout(curX, yMain, R_REGULAR, stage.note);
       if (curX > maxX) maxX = curX;
+    }
+
+    if (i === argoAnchorIndex) {
+      const minBoxX = Math.max(stageRightEdge + 14, maxX + 18, maxBunkerRight + 24);
+      const argoTail = renderArgoInlineTail(run.argoCd, stageRightEdge, yMain, minBoxX, { expanded: argoExpanded, hubId: `${run.uid}::argo` });
+      argoSvg = argoTail.svg;
+      argoRightX = argoTail.rightX;
+      argoBottomY = argoTail.bottomY;
+      if (argoTail.rightX > maxX) maxX = argoTail.rightX;
       if (hasNext) {
         const nextIsHub = stageMeta[i + 1].isHub;
-        const nextX = curX + stepBetweenNames(stage.name, stages[i + 1].name, nextIsHub ? 4 : 0, stage.note, stages[i + 1].note);
-        trunkSvg += renderTrunkSegment(curX + R_REGULAR + 2, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
+        const nextX = argoTail.rightX + Math.max(46, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note) / 2) + 14);
+        trunkSvg += renderTrunkSegment(argoTail.rightX, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
         curX = nextX;
       }
+    } else if (hasNext) {
+      const nextIsHub = stageMeta[i + 1].isHub;
+      const nextX = (isHub && expanded)
+        ? stageRightEdge + Math.max(34, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note) / 2) + 8)
+        : curX + stepBetweenNames(stage.name, stages[i + 1].name, isHub ? 8 : (nextIsHub ? 4 : 0), stage.note, stages[i + 1].note);
+      trunkSvg += renderTrunkSegment(stageRightEdge, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
+      curX = nextX;
     }
   }
 
   const baseRight = Math.max(maxX + 96, maxBunkerRight + 24);
-  const lastStageEdge = stageMeta[stages.length - 1].isHub
-    ? (stageMeta[stages.length - 1].expanded ? maxX : curX + R_HUB + 2)
-    : curX + R_REGULAR + 2;
-  const argoTail = run && run.argoCd
-    ? renderArgoInlineTail(run.argoCd, lastStageEdge, yMain, Math.max(maxX + 42, maxBunkerRight + 28), { expanded: argoExpanded, hubId: `${run.uid}::argo` })
-    : { svg: '', rightX: 0, bottomY: 0 };
-
-  const svgWidth = Math.max(480, Math.ceil(Math.max(baseRight, argoTail.rightX + 24)));
+  const svgWidth = Math.max(480, Math.ceil(Math.max(baseRight, argoRightX + 24)));
   const baseHeight = hasExpandedDownstream
     ? (ySep - 6) + 46 + (maxDownstreamRows - 1) * DELTA_DOWNSTREAM + 50 + (hasOverflow ? 22 : 0) + 18
     : yMain + Math.max(66, maxParallelBelow + 58);
-  const svgHeight = Math.max(baseHeight, argoTail.bottomY + 18);
+  const svgHeight = Math.max(baseHeight, argoBottomY + 18);
 
   return `<svg viewBox="0 0 ${svgWidth} ${svgHeight}" width="${svgWidth}" height="${svgHeight}" role="img" aria-label="Pipeline stages">
-    ${bunkersSvg}${trunkSvg}${branchesSvg}${nodesSvg}${argoTail.svg}
+    ${bunkersSvg}${trunkSvg}${branchesSvg}${nodesSvg}${argoSvg}
   </svg>`;
 }

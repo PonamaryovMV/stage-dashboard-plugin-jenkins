@@ -119,7 +119,7 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     }
 
     /**
-     * Resolves an Argo CD cluster config by exact {@code env.CLUSTER_NAME_ARGOCD} (trimmed, case-insensitive).
+     * Resolves an Argo CD cluster config by exact {@code env.FLEET_ARGOCD_CLUSTER} (trimmed, case-insensitive).
      */
     public ArgoClusterConfig findClusterByName(String clusterName) {
         if (clusterName == null || clusterName.isBlank() || argoClusters == null) {

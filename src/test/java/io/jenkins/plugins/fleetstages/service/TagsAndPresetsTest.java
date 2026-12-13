@@ -23,7 +23,7 @@ import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
 
 /**
- * Integration tests for FR-23 ({@code TAG_FLEET_SORT_*} tags, {@code tag=} filter, {@code regex:} search)
+ * Integration tests for FR-23 ({@code FLEET_TAG_*} tags, {@code tag=} filter, {@code regex:} search)
  * and FR-12 ({@code GET api/presets}, {@code POST api/save-preset}, {@code POST api/delete-preset}).
  */
 public class TagsAndPresetsTest {
@@ -42,14 +42,14 @@ public class TagsAndPresetsTest {
 
         WorkflowJob paymentsJob = fp1.createProject(WorkflowJob.class, "payments-api");
         paymentsJob.setDefinition(new CpsFlowDefinition(
-                "env.TAG_FLEET_SORT_TEAM = 'payments'\n"
-                        + "env.TAG_FLEET_SORT_TIER = 'critical'\n"
+                "env.FLEET_TAG_TEAM = 'payments'\n"
+                        + "env.FLEET_TAG_TIER = 'critical'\n"
                         + "stage('Build') { echo 'ok' }\n",
                 true));
 
         WorkflowJob creditsJob = fp1.createProject(WorkflowJob.class, "credits-api");
         creditsJob.setDefinition(new CpsFlowDefinition(
-                "env.TAG_FLEET_SORT_TEAM = 'credits'\n"
+                "env.FLEET_TAG_TEAM = 'credits'\n"
                         + "stage('Build') { echo 'ok' }\n",
                 true));
 

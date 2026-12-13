@@ -6,34 +6,34 @@
     "semantic_hash": "96adb4bbb7e16e7d6b78530c271435c7"
   },
   "pom.xml": {
-    "mtime": 1797091467.8258002,
-    "seen": 1797091743.4314723,
-    "ast_hash": "05db75c4d09e9ac9bcf2c76b7aeeef26",
-    "semantic_hash": "05db75c4d09e9ac9bcf2c76b7aeeef26"
+    "mtime": 1797153359.9176936,
+    "seen": 1797153499.734549,
+    "ast_hash": "262dd3611f502d907a573c3221086d22",
+    "semantic_hash": "262dd3611f502d907a573c3221086d22"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/config/FleetStagesConfiguration.java": {
-    "mtime": 1797110634.6673198,
-    "seen": 1797112555.1321604,
-    "ast_hash": "baf1967523d10f567dd85c622f40c4f8",
-    "semantic_hash": "baf1967523d10f567dd85c622f40c4f8"
+    "mtime": 1797153359.909174,
+    "seen": 1797153499.734549,
+    "ast_hash": "b367d01bce588f03e2138e0acf52bed6",
+    "semantic_hash": "b367d01bce588f03e2138e0acf52bed6"
   },
   "CONTEXT.md": {
-    "mtime": 1797109976.5349963,
-    "seen": 1797110000.0904617,
-    "ast_hash": "35558e4cd8384be95047e0aa96adc167",
-    "semantic_hash": "35558e4cd8384be95047e0aa96adc167"
+    "mtime": 1797153376.4534287,
+    "seen": 1797153499.734549,
+    "ast_hash": "bd1795f866e1ed68617648c35c145b6b",
+    "semantic_hash": "bd1795f866e1ed68617648c35c145b6b"
   },
   "README.md": {
-    "mtime": 1797077280.2305198,
-    "seen": 1797077312.8524046,
-    "ast_hash": "5b7d9ecc27320c0751a7414b6b13d9d6",
-    "semantic_hash": "5b7d9ecc27320c0751a7414b6b13d9d6"
+    "mtime": 1797153376.4312186,
+    "seen": 1797153499.734549,
+    "ast_hash": "1202d485a571f7db7ba725bb92b666f4",
+    "semantic_hash": "1202d485a571f7db7ba725bb92b666f4"
   },
   "TZ_ARCHITECTURE_JENKINS_FLEET_STAGES.md": {
-    "mtime": 1797106245.2278383,
-    "seen": 1797106337.0434222,
-    "ast_hash": "59c0f0af8659c6ec97812d558f040a8c",
-    "semantic_hash": "59c0f0af8659c6ec97812d558f040a8c"
+    "mtime": 1797153376.4649403,
+    "seen": 1797153499.734549,
+    "ast_hash": "8727bf635327aa12b9c4ed14ca040bd8",
+    "semantic_hash": "8727bf635327aa12b9c4ed14ca040bd8"
   },
   "jenkins_icons_animations_lab.html": {
     "mtime": 1797025877.260934,
@@ -114,10 +114,10 @@
     "semantic_hash": "9bdc8a4a1cb8cc4f18eda741800a5d09"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/model/RunGraphDto.java": {
-    "mtime": 1797106237.2292097,
-    "seen": 1797106337.0434222,
-    "ast_hash": "9535f8f0b2b71fbfd456e869b71d2975",
-    "semantic_hash": "9535f8f0b2b71fbfd456e869b71d2975"
+    "mtime": 1797153359.8545656,
+    "seen": 1797153499.734549,
+    "ast_hash": "bed3a825fcf15935623519cc2c2f649c",
+    "semantic_hash": "bed3a825fcf15935623519cc2c2f649c"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/model/StageNodeDto.java": {
     "mtime": 1797041224.8547156,
@@ -138,10 +138,10 @@
     "semantic_hash": "861fb5cd764835b81ddb658d10d1d20a"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/service/StageTreeExtractor.java": {
-    "mtime": 1797106237.2455502,
-    "seen": 1797106337.0434222,
-    "ast_hash": "ac1a5f0831ea186cf995a20f67e8e363",
-    "semantic_hash": "ac1a5f0831ea186cf995a20f67e8e363"
+    "mtime": 1797153359.8685377,
+    "seen": 1797153499.734549,
+    "ast_hash": "fa90464e4cbeca1651e4c8fe7f10c848",
+    "semantic_hash": "fa90464e4cbeca1651e4c8fe7f10c848"
   },
   "src/main/webapp/js/fleet-app.js": {
     "mtime": 1797110651.138552,
@@ -150,10 +150,10 @@
     "semantic_hash": "54028499cedfb783f74fa1cb705ce739"
   },
   "src/main/webapp/js/fleet-dom.js": {
-    "mtime": 1797110651.1137924,
-    "seen": 1797112555.1321604,
-    "ast_hash": "fe58ea0b687b7ab9601fac0e8f54671e",
-    "semantic_hash": "fe58ea0b687b7ab9601fac0e8f54671e"
+    "mtime": 1797153368.6092007,
+    "seen": 1797153499.734549,
+    "ast_hash": "f6a0393e0f5be206e7ee58afa02d15c7",
+    "semantic_hash": "f6a0393e0f5be206e7ee58afa02d15c7"
   },
   "src/main/webapp/js/icon-pack-c.js": {
     "mtime": 1797085647.8088768,
@@ -162,10 +162,10 @@
     "semantic_hash": "dd37040316ef14c0ff8302475c151d85"
   },
   "src/main/webapp/js/subway-renderer.js": {
-    "mtime": 1797109947.2494261,
-    "seen": 1797110000.0904617,
-    "ast_hash": "7bcf4ddadf722e641ca710f421358d98",
-    "semantic_hash": "7bcf4ddadf722e641ca710f421358d98"
+    "mtime": 1797153380.5196235,
+    "seen": 1797153499.734549,
+    "ast_hash": "365d48090cf80eb911f942e4d6ed9db1",
+    "semantic_hash": "365d48090cf80eb911f942e4d6ed9db1"
   },
   "src/test/java/io/jenkins/plugins/fleetstages/api/FleetStagesRestApiTest.java": {
     "mtime": 1797110659.6119666,
@@ -264,10 +264,10 @@
     "semantic_hash": "73a2d43189709bff10f7c70ae0cb8199"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/service/RunMetadataExtractor.java": {
-    "mtime": 1797106237.2382762,
-    "seen": 1797106337.0434222,
-    "ast_hash": "1fb2d67198e1388e2a0d84551ac100db",
-    "semantic_hash": "1fb2d67198e1388e2a0d84551ac100db"
+    "mtime": 1797153359.8428862,
+    "seen": 1797153499.734549,
+    "ast_hash": "e9eacbba57271d067140762030e18055",
+    "semantic_hash": "e9eacbba57271d067140762030e18055"
   },
   "src/main/webapp/js/fleet-actions.js": {
     "mtime": 1797110651.1250026,
@@ -300,10 +300,10 @@
     "semantic_hash": "013a514b2aea45b58312fca7e5043e70"
   },
   "FEATURES.md": {
-    "mtime": 1797109976.5161965,
-    "seen": 1797110000.0904617,
-    "ast_hash": "4b3ac6c35379b317a60276772c06468b",
-    "semantic_hash": "4b3ac6c35379b317a60276772c06468b"
+    "mtime": 1797153376.4417796,
+    "seen": 1797153499.734549,
+    "ast_hash": "368aaa767cb53dca654799abc0f1bf72",
+    "semantic_hash": "368aaa767cb53dca654799abc0f1bf72"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/model/StageLogSegmentDto.java": {
     "mtime": 1797083169.6672335,
@@ -348,10 +348,10 @@
     "semantic_hash": "fe5628fe29cfbb1c76f3fce8d3d24d20"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/config/ArgoClusterConfig.java": {
-    "mtime": 1797106225.3054616,
-    "seen": 1797106337.0434222,
-    "ast_hash": "f1439c311d9e9d5427e2c0b324d28e43",
-    "semantic_hash": "f1439c311d9e9d5427e2c0b324d28e43"
+    "mtime": 1797153359.8851244,
+    "seen": 1797153499.734549,
+    "ast_hash": "ae8dd9c25dc29a2e814d3e59477149ea",
+    "semantic_hash": "ae8dd9c25dc29a2e814d3e59477149ea"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/model/ArgoResourceNodeDto.java": {
     "mtime": 1797091482.3792129,
@@ -384,10 +384,10 @@
     "semantic_hash": "7e604d1932476760e0cb87a6afc25f85"
   },
   "src/test/java/io/jenkins/plugins/fleetstages/service/ArgoCdServiceTest.java": {
-    "mtime": 1797106270.1537259,
-    "seen": 1797106337.0434222,
-    "ast_hash": "fadff35ec5e95e8537723230196a2091",
-    "semantic_hash": "fadff35ec5e95e8537723230196a2091"
+    "mtime": 1797153399.0584497,
+    "seen": 1797153499.734549,
+    "ast_hash": "132774c8ff0c0372fb3812bf7e67b126",
+    "semantic_hash": "132774c8ff0c0372fb3812bf7e67b126"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/api/FleetPresetSupport.java": {
     "mtime": 1797092687.3029494,
@@ -420,10 +420,10 @@
     "semantic_hash": "e5123d62fc842c2d114229d324d3654b"
   },
   "src/test/java/io/jenkins/plugins/fleetstages/service/TagsAndPresetsTest.java": {
-    "mtime": 1797092303.4079206,
-    "seen": 1797092404.314101,
-    "ast_hash": "49efdb4cb2308ecbb33c36885c394ae3",
-    "semantic_hash": "49efdb4cb2308ecbb33c36885c394ae3"
+    "mtime": 1797153399.082592,
+    "seen": 1797153499.734549,
+    "ast_hash": "28cb38fed8cf0163a83d0c9e435f0ca5",
+    "semantic_hash": "28cb38fed8cf0163a83d0c9e435f0ca5"
   },
   "src/main/java/io/jenkins/plugins/fleetstages/index/FleetEventBus.java": {
     "mtime": 1797092671.0111296,
@@ -454,5 +454,35 @@
     "seen": 1797092807.4907908,
     "ast_hash": "95c0c6ff8c4f46045109de87cea6b86c",
     "semantic_hash": "95c0c6ff8c4f46045109de87cea6b86c"
+  },
+  "docs/images/argo-tail.png": {
+    "mtime": 1797115228.710494,
+    "seen": 1797153499.734549,
+    "ast_hash": "8afe1da506747c1df5effa31b4d329df",
+    "semantic_hash": "8afe1da506747c1df5effa31b4d329df"
+  },
+  "docs/images/dashboard.png": {
+    "mtime": 1797115228.7088852,
+    "seen": 1797153499.734549,
+    "ast_hash": "9d9cca30194727625fb49812d9018cf2",
+    "semantic_hash": "9d9cca30194727625fb49812d9018cf2"
+  },
+  "docs/images/job-page.png": {
+    "mtime": 1797115279.600108,
+    "seen": 1797153499.734549,
+    "ast_hash": "477540ea9740020649c1c04615ccd669",
+    "semantic_hash": "477540ea9740020649c1c04615ccd669"
+  },
+  "docs/images/stage-log.png": {
+    "mtime": 1797115259.9237523,
+    "seen": 1797153499.734549,
+    "ast_hash": "517197353ace4c755c500ef1a1d3784c",
+    "semantic_hash": "517197353ace4c755c500ef1a1d3784c"
+  },
+  "docs/images/timeline-gantt.png": {
+    "mtime": 1797115248.1673205,
+    "seen": 1797153499.734549,
+    "ast_hash": "057439ccb3c224e58e6e303f45319bce",
+    "semantic_hash": "057439ccb3c224e58e6e303f45319bce"
   }
 }
