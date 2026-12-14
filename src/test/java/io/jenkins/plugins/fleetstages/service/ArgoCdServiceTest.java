@@ -1,6 +1,7 @@
 package io.jenkins.plugins.fleetstages.service;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -17,6 +18,7 @@ import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.model.ArgoResourceNodeDto;
 import io.jenkins.plugins.fleetstages.model.ArgoStatusDto;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
+import io.jenkins.plugins.fleetstages.model.StageNodeDto;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URL;
@@ -138,6 +140,7 @@ public class ArgoCdServiceTest {
             assertEquals("Degraded", dep.getHealthStatus());
             ArgoResourceNodeDto pod = resources.stream()
                     .filter(r -> "Pod".equals(r.getKind())).findFirst().orElseThrow();
+            assertEquals("Synced", pod.getSyncStatus());
             assertEquals("Degraded", pod.getHealthStatus());
             assertEquals("CrashLoopBackOff", pod.getMessage());
             assertEquals(List.of("rs-1"), pod.getParentUids());
@@ -191,9 +194,9 @@ public class ArgoCdServiceTest {
                         + "\"health\":{\"status\":\"Degraded\"}}}"));
         server.createContext("/api/v1/applications/qa-at-api/resource-tree", exchange -> respondJson(exchange, 200,
                 "{\"nodes\":["
-                        + "{\"uid\":\"dep-qa\",\"kind\":\"Deployment\",\"name\":\"qa-at-api\","
+                        + "{\"uid\":\"dep-qa\",\"group\":\"apps\",\"kind\":\"Deployment\",\"namespace\":\"qa-ns\",\"name\":\"qa-at-api\","
                         + "\"health\":{\"status\":\"Degraded\",\"message\":\"ProgressDeadlineExceeded\"},\"parentRefs\":[]},"
-                        + "{\"uid\":\"pod-qa\",\"kind\":\"Pod\",\"name\":\"qa-at-api-pod\","
+                        + "{\"uid\":\"pod-qa\",\"group\":\"\",\"kind\":\"Pod\",\"namespace\":\"qa-ns\",\"name\":\"qa-at-api-pod\","
                         + "\"health\":{\"status\":\"Degraded\",\"message\":\"CrashLoopBackOff\"},"
                         + "\"parentRefs\":[{\"uid\":\"dep-qa\"}]}"
                         + "]}"));
@@ -236,8 +239,14 @@ public class ArgoCdServiceTest {
 
             ArgoResourceNodeDto depQa = findByUid(aooNodes, "dep-qa");
             assertEquals(List.of("child-app-uid"), depQa.getParentUids());
+            assertEquals("apps", depQa.getGroup());
+            assertEquals("qa-ns", depQa.getNamespace());
+            assertEquals("qa-at-api", depQa.getAppName());
             ArgoResourceNodeDto podQa = findByUid(aooNodes, "pod-qa");
             assertEquals(List.of("dep-qa"), podQa.getParentUids());
+            assertEquals("", podQa.getGroup());
+            assertEquals("qa-ns", podQa.getNamespace());
+            assertEquals("qa-at-api", podQa.getAppName());
             assertEquals("CrashLoopBackOff", podQa.getMessage());
 
             // 2. Verify comma-separated FLEET_ARGOCD_APP merges trees and combines worst statuses
@@ -256,6 +265,164 @@ public class ArgoCdServiceTest {
             ArgoCdService.clearCache();
             server.stop(0);
         }
+    }
+
+    @Test
+    public void filtersChildAppsOverlaysSyncStatusAndEnforcesResourceLimit() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/applications/stand-root/resource-tree", exchange -> respondJson(exchange, 200,
+                "{\"nodes\":["
+                        + "{\"uid\":\"root-uid\",\"kind\":\"Application\",\"name\":\"stand-root\","
+                        + "\"health\":{\"status\":\"Degraded\"},\"parentRefs\":[]},"
+                        + "{\"uid\":\"api-uid\",\"kind\":\"Application\",\"name\":\"api-dev\","
+                        + "\"health\":{\"status\":\"Healthy\"},\"parentRefs\":[{\"uid\":\"root-uid\"}]},"
+                        + "{\"uid\":\"bill-uid\",\"kind\":\"Application\",\"name\":\"billing-dev\","
+                        + "\"health\":{\"status\":\"Degraded\"},\"parentRefs\":[{\"uid\":\"root-uid\"}]}"
+                        + "]}"));
+        server.createContext("/api/v1/applications/stand-root", exchange -> respondJson(exchange, 200,
+                "{\"status\":{\"sync\":{\"status\":\"OutOfSync\",\"revision\":\"rev-root\"},"
+                        + "\"health\":{\"status\":\"Degraded\"},"
+                        + "\"resources\":["
+                        + "{\"group\":\"argoproj.io\",\"kind\":\"Application\",\"namespace\":\"argocd\",\"name\":\"api-dev\",\"status\":\"Synced\"},"
+                        + "{\"group\":\"argoproj.io\",\"kind\":\"Application\",\"namespace\":\"argocd\",\"name\":\"billing-dev\",\"status\":\"OutOfSync\"}"
+                        + "]}}"));
+        server.createContext("/api/v1/applications/api-dev/resource-tree", exchange -> respondJson(exchange, 200,
+                "{\"nodes\":["
+                        + "{\"uid\":\"cm-1\",\"group\":\"\",\"kind\":\"ConfigMap\",\"namespace\":\"dev\",\"name\":\"api-config\",\"parentRefs\":[]},"
+                        + "{\"uid\":\"dep-1\",\"group\":\"apps\",\"kind\":\"Deployment\",\"namespace\":\"dev\",\"name\":\"api-dev\","
+                        + "\"health\":{\"status\":\"Healthy\"},\"parentRefs\":[]}"
+                        + "]}"));
+        server.createContext("/api/v1/applications/api-dev", exchange -> respondJson(exchange, 200,
+                "{\"status\":{\"sync\":{\"status\":\"Synced\",\"revision\":\"rev-api\"},"
+                        + "\"health\":{\"status\":\"Healthy\"},"
+                        + "\"resources\":["
+                        + "{\"group\":\"\",\"kind\":\"ConfigMap\",\"namespace\":\"dev\",\"name\":\"api-config\",\"status\":\"Synced\"},"
+                        + "{\"group\":\"apps\",\"kind\":\"Deployment\",\"namespace\":\"dev\",\"name\":\"api-dev\",\"status\":\"Synced\"}"
+                        + "]}}"));
+        server.start();
+
+        try {
+            String serverUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+            assertNotNull(cfg);
+            cfg.setArgoClusters(List.of(new ArgoClusterConfig("prod", serverUrl, "", false)));
+            cfg.setHideArgoChildResourcesOverLimit(true);
+            cfg.setMaxArgoChildResources(50);
+            ArgoCdService.clearCache();
+
+            // 1. FLEET_ARGOCD_CHILD_APPS filters out billing-dev, ignores missing-app, overlays Synced on ConfigMap,
+            //    and computes summary status from selected child app (Synced / Healthy) rather than Degraded root.
+            ArgoStatusDto filtered = ArgoCdService.fetchStatus("prod", "stand-root", "api-dev, missing-app", null);
+            assertNotNull(filtered);
+            assertEquals("Synced", filtered.getSyncStatus());
+            assertEquals("Healthy", filtered.getHealthStatus());
+            assertEquals("rev-api", filtered.getRevision());
+            assertFalse(filtered.isResourcesHidden());
+
+            List<ArgoResourceNodeDto> nodes = filtered.getResources();
+            assertEquals(4, nodes.size());
+            assertTrue(nodes.stream().noneMatch(n -> "billing-dev".equals(n.getName())));
+            ArgoResourceNodeDto cm = findByUid(nodes, "cm-1");
+            assertEquals("Synced", cm.getSyncStatus());
+            assertNull(cm.getHealthStatus());
+            ArgoResourceNodeDto dep = findByUid(nodes, "dep-1");
+            assertEquals("Synced", dep.getSyncStatus());
+            assertEquals("Healthy", dep.getHealthStatus());
+
+            // 2. When child K8s resources exceed maxArgoChildResources, hide them and keep only Application cards.
+            cfg.setMaxArgoChildResources(1);
+            ArgoStatusDto limited = ArgoCdService.fetchStatus("prod", "stand-root", "api-dev", null);
+            assertNotNull(limited);
+            assertTrue(limited.isResourcesHidden());
+            assertEquals(2, limited.getHiddenResourceCount());
+            assertEquals(1, limited.getResourceLimit());
+            assertEquals(2, limited.getResources().size());
+            assertTrue(limited.getResources().stream().allMatch(n -> "Application".equals(n.getKind())));
+
+            JSONObject json = limited.toJson();
+            assertTrue(json.getBoolean("resourcesHidden"));
+            assertEquals(2, json.getInt("hiddenResourceCount"));
+            assertEquals(1, json.getInt("resourceLimit"));
+
+            // 3. End-to-end WorkflowJob pipeline with env.FLEET_ARGOCD_CHILD_APPS via GET api/runs
+            cfg.setMaxArgoChildResources(50);
+            ArgoCdService.clearCache();
+            Folder ac = j.createProject(Folder.class, "AC-CHILD");
+            WorkflowJob childJob = ac.createProject(WorkflowJob.class, "child-filter-job");
+            childJob.setDefinition(new CpsFlowDefinition(
+                    "env.FLEET_ARGOCD_CLUSTER = 'prod'\n"
+                            + "env.FLEET_ARGOCD_APP = 'stand-root'\n"
+                            + "env.FLEET_ARGOCD_CHILD_APPS = 'api-dev'\n"
+                            + "stage('Build') { echo 'ok' }\n"
+                            + "stage('Argo Deploy') { echo 'deployed' }\n",
+                    true));
+            WorkflowRun childRun = j.assertBuildStatusSuccess(childJob.scheduleBuild2(0));
+            RunGraphDto extracted = StageTreeExtractor.extractRunGraph(childRun, "AC-CHILD");
+            assertEquals("api-dev", extracted.getArgoChildApps());
+
+            JenkinsRule.WebClient wc = j.createWebClient();
+            wc.getOptions().setJavaScriptEnabled(false);
+            wc.getOptions().setCssEnabled(false);
+            Page apiPage = wc.getPage(new URL(j.getURL(), "job/AC-CHILD/fleet-stages/api/runs"));
+            assertEquals(200, apiPage.getWebResponse().getStatusCode());
+            JSONObject apiRoot = JSONObject.fromObject(apiPage.getWebResponse().getContentAsString());
+            JSONObject argoJson = apiRoot.getJSONArray("runs").getJSONObject(0).getJSONObject("argoCd");
+            assertEquals("Synced", argoJson.getString("syncStatus"));
+            assertEquals("Healthy", argoJson.getString("healthStatus"));
+            String argoStr = argoJson.toString();
+            assertTrue(argoStr.contains("api-config"));
+            assertTrue(argoStr.contains("\"syncStatus\":\"Synced\""));
+            assertFalse(argoStr.contains("billing-dev"));
+        } finally {
+            FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+            if (cfg != null) {
+                cfg.setMaxArgoChildResources(50);
+                cfg.setHideArgoChildResourcesOverLimit(true);
+            }
+            ArgoCdService.clearCache();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void defersArgoEnrichmentUntilAnchorStageFinishes() {
+        StageNodeDto buildOk = new StageNodeDto("1", "Build", "SUCCESS", 100L, "build", null, null, null, 0);
+        StageNodeDto argoRunning = new StageNodeDto("2", "Argo Deploy", "RUNNING", 50L, "argo", null, null, null, 0);
+        StageNodeDto argoFailed = new StageNodeDto("2", "Argo Deploy", "FAILED", 50L, "argo", null, null, null, 0);
+        StageNodeDto argoSuccess = new StageNodeDto("2", "Argo Deploy", "SUCCESS", 50L, "argo", null, null, null, 0);
+
+        RunGraphDto runningArgo = new RunGraphDto();
+        runningArgo.setBuilding(true);
+        runningArgo.setStages(List.of(buildOk, argoRunning));
+        assertFalse(ArgoCdService.shouldEnrichRun(null, runningArgo));
+
+        RunGraphDto failedArgo = new RunGraphDto();
+        failedArgo.setBuilding(true);
+        failedArgo.setStages(List.of(buildOk, argoFailed));
+        assertTrue(ArgoCdService.shouldEnrichRun(null, failedArgo));
+
+        RunGraphDto finishedArgo = new RunGraphDto();
+        finishedArgo.setBuilding(true);
+        finishedArgo.setStages(List.of(buildOk, argoSuccess));
+        assertTrue(ArgoCdService.shouldEnrichRun(null, finishedArgo));
+
+        // Explicit FLEET_ARGOCD_STAGE not reached yet while run is building -> defer
+        RunGraphDto waitingExplicit = new RunGraphDto();
+        waitingExplicit.setBuilding(true);
+        waitingExplicit.setArgoStageName("Deploy Prod");
+        waitingExplicit.setStages(List.of(buildOk));
+        assertFalse(ArgoCdService.shouldEnrichRun(null, waitingExplicit));
+
+        // No Argo stage at all -> defer while building, enrich once run finishes
+        RunGraphDto noArgoBuilding = new RunGraphDto();
+        noArgoBuilding.setBuilding(true);
+        noArgoBuilding.setStages(List.of(buildOk));
+        assertFalse(ArgoCdService.shouldEnrichRun(null, noArgoBuilding));
+
+        RunGraphDto noArgoFinished = new RunGraphDto();
+        noArgoFinished.setBuilding(false);
+        noArgoFinished.setStages(List.of(buildOk));
+        assertTrue(ArgoCdService.shouldEnrichRun(null, noArgoFinished));
     }
 
     private static ArgoResourceNodeDto findByUid(List<ArgoResourceNodeDto> nodes, String uid) {

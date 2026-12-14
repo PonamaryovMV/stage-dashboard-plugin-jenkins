@@ -1,0 +1,10 @@
+<div>
+  <p>
+    Protects the Subway SVG graph from visual overload when an Argo CD application or App of Apps
+    contains a large number of Kubernetes resources.
+  </p>
+  <ul>
+    <li><strong>Enabled (default):</strong> If the total number of child Kubernetes resources exceeds <strong>Max Argo CD Child Resources Before Hiding</strong>, child resource nodes are omitted from the graph.</li>
+    <li><strong>Application Cards Preserved:</strong> Root and child <code>Application</code> summary cards remain visible with a badge showing the hidden resource count (e.g. <code>64 res (&gt;50)</code>) and remain clickable to open Argo CD.</li>
+  </ul>
+</div>

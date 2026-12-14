@@ -1,0 +1,12 @@
+<div>
+  <p>
+    Maximum number of recent pipeline runs (<code>WorkflowRun</code>) cached in the in-memory
+    <code>FleetRunIndex</code> ring buffer per root folder.
+  </p>
+  <p><strong>Behavior &amp; Limits:</strong></p>
+  <ul>
+    <li><strong>Default:</strong> <code>300</code> runs per root folder (allowed range: <code>50</code>–<code>1000</code>).</li>
+    <li><strong>Performance:</strong> The index is updated in <code>O(1)</code> via <code>FleetRunListener</code> and warmed up asynchronously on startup, avoiding expensive <code>Jenkins.getAllItems()</code> scans on HTTP requests.</li>
+    <li><strong>Memory vs. History:</strong> Increase this value if teams need deeper historical visibility on busy folders; decrease it on controllers with hundreds of root folders to reduce heap usage.</li>
+  </ul>
+</div>

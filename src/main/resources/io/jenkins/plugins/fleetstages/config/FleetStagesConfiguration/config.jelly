@@ -16,6 +16,9 @@
         <f:entry title="Enable Job Page Fleet Stages View" field="enableJobPageView">
             <f:checkbox default="true"/>
         </f:entry>
+        <f:entry title="Enable Build Status Page Fleet Stages Graph" field="enableRunPageView">
+            <f:checkbox default="true"/>
+        </f:entry>
         <f:entry title="Custom Stage Icon Mappings (regex=iconKey per line)" field="customIconMappings">
             <f:textarea/>
         </f:entry>
@@ -25,7 +28,13 @@
         <f:entry title="Allowed Groups / Users (comma-separated, when restricted)" field="allowedGroups">
             <f:textbox/>
         </f:entry>
-        <f:entry title="Argo CD Clusters">
+        <f:entry title="Hide Argo CD Child Resources When Count Exceeds Limit" field="hideArgoChildResourcesOverLimit">
+            <f:checkbox default="true"/>
+        </f:entry>
+        <f:entry title="Max Argo CD Child Resources Before Hiding" field="maxArgoChildResources">
+            <f:number default="50"/>
+        </f:entry>
+        <f:entry title="Argo CD Clusters" field="argoClusters">
             <f:repeatableProperty field="argoClusters" add="Add Argo CD Cluster"/>
         </f:entry>
     </f:section>

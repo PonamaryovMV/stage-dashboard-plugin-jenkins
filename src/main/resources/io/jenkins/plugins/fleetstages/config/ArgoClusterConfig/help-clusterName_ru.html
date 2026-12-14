@@ -1,0 +1,10 @@
+<div>
+  <p>
+    Логическое имя кластера, которое сопоставляется с переменной окружения <code>env.FLEET_ARGOCD_CLUSTER</code>
+    в пайплайнах Jenkins (без учёта регистра и пробелов по краям).
+  </p>
+  <ul>
+    <li><strong>Примеры:</strong> <code>prod-eu</code>, <code>stage-k8s</code>, <code>dev-cluster</code>.</li>
+    <li><strong>Использование:</strong> Укажите в <code>Jenkinsfile</code> <code>FLEET_ARGOCD_CLUSTER = 'prod-eu'</code>, чтобы запросы к Argo CD направлялись в этот кластер.</li>
+  </ul>
+</div>

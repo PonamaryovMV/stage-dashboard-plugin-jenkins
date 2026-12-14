@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Comma-separated list of Jenkins group/authority names or usernames allowed to access Fleet Stages
+    when <strong>Allow All Authenticated Users</strong> is unchecked.
+  </p>
+  <ul>
+    <li><strong>Matching:</strong> Case-insensitive and whitespace-trimmed against <code>auth.getName()</code> and <code>auth.getAuthorities()</code> (works without external RBAC/Matrix plugins).</li>
+    <li><strong>Administrators:</strong> Users with <code>Jenkins.ADMINISTER</code> always retain access even if not listed here.</li>
+    <li><strong>Example:</strong> <code>devops, platform-leads, alice</code></li>
+  </ul>
+</div>

@@ -1,0 +1,17 @@
+<div>
+  <p>
+    Список кластеров (инстансов) Argo CD для встраивания живого дерева Kubernetes-ресурсов (Variant A Inline Insert)
+    непосредственно в Subway-граф пайплайна.
+  </p>
+  <p><strong>Переменные окружения в пайплайне:</strong></p>
+  <ul>
+    <li><code>env.FLEET_ARGOCD_CLUSTER</code> — точное имя кластера, совпадающее с <strong>Cluster Name</strong> (обязательно).</li>
+    <li><code>env.FLEET_ARGOCD_APP</code> — имя одного приложения Argo CD или список через запятую (до <code>5</code> root-приложений, обязательно).</li>
+    <li><code>env.FLEET_ARGOCD_CHILD_APPS</code> — опциональный CSV-фильтр дочерних <code>Application</code> (глубина 1 в <em>App of Apps</em>): скрывает невыбранные приложения и считает итоговый статус по выбранным.</li>
+    <li><code>env.FLEET_ARGOCD_STAGE</code> — опциональное имя стадии, после которой встраивается блок Argo CD (по умолчанию — последняя стадия с <code>argo</code> в названии или последняя стадия графа).</li>
+  </ul>
+  <p>
+    <strong>Отложенная загрузка и кэш:</strong> Запросы к API Argo CD (<code>/api/v1/applications/{app}</code> и
+    <code>/resource-tree</code>) выполняются только после завершения целевой стадии и кэшируются на <code>15</code> секунд.
+  </p>
+</div>

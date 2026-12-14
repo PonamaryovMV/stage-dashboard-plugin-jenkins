@@ -1,0 +1,17 @@
+<div>
+  <p>
+    List of Argo CD instances available for live Kubernetes resource tree enrichment (Variant A Inline Insert)
+    directly inside the pipeline Subway graph.
+  </p>
+  <p><strong>Pipeline Environment Variables:</strong></p>
+  <ul>
+    <li><code>env.FLEET_ARGOCD_CLUSTER</code> — exact cluster name matching <strong>Cluster Name</strong> below (required).</li>
+    <li><code>env.FLEET_ARGOCD_APP</code> — single Argo CD application name or comma-separated list (up to <code>5</code> root apps, required).</li>
+    <li><code>env.FLEET_ARGOCD_CHILD_APPS</code> — optional CSV filter of depth-1 child <code>Application</code> names for <em>App of Apps</em>; hides unselected children and computes summary status from the selected ones.</li>
+    <li><code>env.FLEET_ARGOCD_STAGE</code> — optional stage name after which the Argo CD tree is inserted (defaults to the last stage containing <code>argo</code>, or the last stage of the run).</li>
+  </ul>
+  <p>
+    <strong>Deferred Enrichment &amp; Caching:</strong> Argo CD API calls (<code>/api/v1/applications/{app}</code> and
+    <code>/resource-tree</code>) are executed only after the target stage finishes and are cached for <code>15s</code>.
+  </p>
+</div>

@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Максимальная глубина рекурсивного раскрытия дочерних джоб, запущенных через <code>build job: '...'</code>,
+    в выделенный блок <strong>DOWNSTREAM · &lt;Stage&gt;</strong> (Sub-Deck).
+  </p>
+  <ul>
+    <li><strong>По умолчанию:</strong> <code>2</code> уровня (допустимый диапазон: <code>1</code>–<code>3</code>).</li>
+    <li><strong>Лимит на стадию:</strong> На одну стадию отображается до <code>10</code> дочерних сборок, остальные сворачиваются в индикатор <code>+N</code>.</li>
+    <li><strong>Права доступа (RBAC):</strong> Дочерние джобы без права <code>Item.READ</code> у текущего пользователя скрываются заглушкой <code>restricted: true</code> без раскрытия имени джобы и стадий.</li>
+  </ul>
+</div>

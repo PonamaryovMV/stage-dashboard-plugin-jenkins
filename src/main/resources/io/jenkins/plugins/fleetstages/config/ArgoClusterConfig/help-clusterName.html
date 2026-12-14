@@ -1,0 +1,10 @@
+<div>
+  <p>
+    Logical cluster identifier matched against <code>env.FLEET_ARGOCD_CLUSTER</code> in Jenkins pipelines
+    (trimmed, case-insensitive).
+  </p>
+  <ul>
+    <li><strong>Example:</strong> <code>prod-eu</code>, <code>stage-k8s</code>, <code>dev-cluster</code>.</li>
+    <li><strong>Usage:</strong> In your <code>Jenkinsfile</code>, set <code>FLEET_ARGOCD_CLUSTER = 'prod-eu'</code> to route Argo CD API queries to this cluster.</li>
+  </ul>
+</div>

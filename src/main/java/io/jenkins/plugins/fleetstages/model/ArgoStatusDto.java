@@ -19,6 +19,9 @@ public class ArgoStatusDto {
     private String healthStatus;
     private String revision;
     private String error;
+    private boolean resourcesHidden;
+    private int hiddenResourceCount;
+    private int resourceLimit;
     private List<ArgoResourceNodeDto> resources = new ArrayList<>();
 
     public ArgoStatusDto() {
@@ -33,6 +36,21 @@ public class ArgoStatusDto {
             String revision,
             String error,
             List<ArgoResourceNodeDto> resources) {
+        this(appName, clusterName, serverUrl, syncStatus, healthStatus, revision, error, resources, false, 0, 0);
+    }
+
+    public ArgoStatusDto(
+            String appName,
+            String clusterName,
+            String serverUrl,
+            String syncStatus,
+            String healthStatus,
+            String revision,
+            String error,
+            List<ArgoResourceNodeDto> resources,
+            boolean resourcesHidden,
+            int hiddenResourceCount,
+            int resourceLimit) {
         this.appName = appName;
         this.clusterName = clusterName;
         this.serverUrl = serverUrl;
@@ -40,6 +58,9 @@ public class ArgoStatusDto {
         this.healthStatus = healthStatus;
         this.revision = revision;
         this.error = error;
+        this.resourcesHidden = resourcesHidden;
+        this.hiddenResourceCount = hiddenResourceCount;
+        this.resourceLimit = resourceLimit;
         setResources(resources);
     }
 
@@ -64,6 +85,15 @@ public class ArgoStatusDto {
     public String getError() { return error; }
     public void setError(String error) { this.error = error; }
 
+    public boolean isResourcesHidden() { return resourcesHidden; }
+    public void setResourcesHidden(boolean resourcesHidden) { this.resourcesHidden = resourcesHidden; }
+
+    public int getHiddenResourceCount() { return hiddenResourceCount; }
+    public void setHiddenResourceCount(int hiddenResourceCount) { this.hiddenResourceCount = hiddenResourceCount; }
+
+    public int getResourceLimit() { return resourceLimit; }
+    public void setResourceLimit(int resourceLimit) { this.resourceLimit = resourceLimit; }
+
     public List<ArgoResourceNodeDto> getResources() { return Collections.unmodifiableList(resources); }
     public void setResources(List<ArgoResourceNodeDto> resources) {
         this.resources = resources != null ? new ArrayList<>(resources) : new ArrayList<>();
@@ -78,6 +108,11 @@ public class ArgoStatusDto {
         obj.put("healthStatus", orNull(healthStatus));
         obj.put("revision", orNull(revision));
         obj.put("error", orNull(error));
+        if (resourcesHidden) {
+            obj.put("resourcesHidden", true);
+            obj.put("hiddenResourceCount", hiddenResourceCount);
+            obj.put("resourceLimit", resourceLimit);
+        }
         JSONArray arr = new JSONArray();
         for (ArgoResourceNodeDto res : resources) {
             arr.add(res.toJson());

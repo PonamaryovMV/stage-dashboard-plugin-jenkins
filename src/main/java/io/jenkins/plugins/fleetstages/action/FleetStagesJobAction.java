@@ -24,7 +24,9 @@ public class FleetStagesJobAction implements Action {
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
         boolean globalEnabled = cfg == null || (cfg.isEnableJobPageView() && cfg.hasDashboardAccess());
         boolean userEnabled = FleetStagesUserProperty.isEnabledForCurrentUser();
-        return (globalEnabled && userEnabled && job.hasPermission(Item.READ)) ? "graph.png" : null;
+        return (globalEnabled && userEnabled && job.hasPermission(Item.READ))
+                ? FleetStagesRootAction.ICON_NAME
+                : null;
     }
 
     @Override

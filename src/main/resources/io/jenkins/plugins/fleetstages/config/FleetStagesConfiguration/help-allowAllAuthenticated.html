@@ -1,0 +1,10 @@
+<div>
+  <p>
+    Controls global access to Fleet Stages dashboards (<code>/fleet-stages/</code>, folder &amp; job views)
+    and REST/SSE APIs (<code>api/runs</code>, <code>api/stage-log</code>, <code>api/events</code>).
+  </p>
+  <ul>
+    <li><strong>Enabled (default):</strong> Any authenticated user with Jenkins <code>Item.READ</code> permission on a folder or job can view its Fleet Stages graph.</li>
+    <li><strong>Disabled:</strong> Access is restricted strictly to Jenkins administrators (<code>Jenkins.ADMINISTER</code>) and the users or groups listed in <strong>Allowed Groups / Users</strong>. Unauthorized users receive HTTP <code>403</code> and do not see Fleet Stages sidebar links.</li>
+  </ul>
+</div>

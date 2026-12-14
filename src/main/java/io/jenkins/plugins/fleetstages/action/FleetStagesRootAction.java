@@ -13,10 +13,12 @@ import jenkins.model.Jenkins;
 @Extension
 public class FleetStagesRootAction implements RootAction {
 
+    public static final String ICON_NAME = "symbol-fleet-stages plugin-fleet-stages";
+
     @Override
     public String getIconFileName() {
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
-        return (cfg == null || cfg.hasDashboardAccess()) ? "graph.png" : null;
+        return (cfg == null || cfg.hasDashboardAccess()) ? ICON_NAME : null;
     }
 
     @Override

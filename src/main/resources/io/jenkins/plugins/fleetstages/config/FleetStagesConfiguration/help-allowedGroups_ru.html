@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Список имён групп (authorities) или логинов пользователей Jenkins через запятую, которым разрешён доступ к Fleet Stages,
+    если снят флаг <strong>Allow All Authenticated Users</strong>.
+  </p>
+  <ul>
+    <li><strong>Сопоставление:</strong> Без учёта регистра и лишних пробелов по <code>auth.getName()</code> и <code>auth.getAuthorities()</code> (работает без сторонних плагинов авторизации).</li>
+    <li><strong>Администраторы:</strong> Пользователи с правом <code>Jenkins.ADMINISTER</code> сохраняют доступ всегда.</li>
+    <li><strong>Пример:</strong> <code>devops, platform-leads, alice</code></li>
+  </ul>
+</div>

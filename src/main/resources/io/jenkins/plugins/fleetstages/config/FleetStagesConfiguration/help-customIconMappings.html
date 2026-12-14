@@ -1,0 +1,15 @@
+<div>
+  <p>
+    Custom rules mapping stage names to Icon Pack C icons, evaluated <strong>before</strong> built-in rules.
+    Specify one rule per line in the format <code>regex=iconKey</code> (lines starting with <code>#</code> are ignored).
+  </p>
+  <p><strong>Examples:</strong></p>
+  <pre>(?i).*flyway.*=db
+(?i).*trivy.*=shield
+(?i).*argocd.*=argo</pre>
+  <p><strong>Available <code>iconKey</code> values:</strong></p>
+  <ul>
+    <li><code>git</code>, <code>helm</code>, <code>argo</code>, <code>docker</code>, <code>build</code>, <code>db</code>, <code>artifact</code>, <code>vault</code></li>
+    <li><code>terraform</code>, <code>shield</code>, <code>test</code>, <code>notify</code>, <code>approve</code>, <code>perf</code>, <code>cleanup</code>, <code>sca</code>, <code>default</code></li>
+  </ul>
+</div>

@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Java regular expression matched against pipeline stage names to identify hub stages that commonly trigger
+    downstream <code>build job</code> pipelines (e.g. SCA scanners or deployment pipelines).
+  </p>
+  <ul>
+    <li><strong>Default:</strong> <code>(?i).*(sca|argo\s*deploy|deploy|security).*</code></li>
+    <li><strong>Behavior:</strong> Matching stages are highlighted as hub nodes (<code>sca</code> or <code>argo</code> icon) when downstream builds are attached.</li>
+    <li><strong>Fallback:</strong> If left blank or if an invalid regex is entered, the plugin safely falls back to the built-in default pattern.</li>
+  </ul>
+</div>

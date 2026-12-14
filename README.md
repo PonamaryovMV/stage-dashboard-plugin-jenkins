@@ -24,10 +24,11 @@
 
 ## Основные возможности
 
-- **Три точки входа в UI Jenkins:**
+- **Четыре точки входа в UI Jenkins:**
   - **На уровне папки (`AbstractFolder`):** пункт **Fleet Stages** в левом меню (`/job/<Folder>/fleet-stages/`) со сбором прогонов из всех вложенных папок и пайплайнов.
   - **Глобальный обзор (`RootAction`):** страница **Fleet Stages** (`/fleet-stages/`) в корневом меню Jenkins.
   - **На уровне пайплайна (`WorkflowJob`, FR-15):** вкладка **Fleet Stages** и компактный виджет прямо на странице джобы (`jobMain.jelly`), управляемые настройкой `enableJobPageView`.
+  - **На уровне статуса запуска (`WorkflowRun`, #44):** компактный граф стадий прямо на странице Status конкретного билда (`summary.jelly`), управляемый настройкой `enableRunPageView`.
 - **Subway SVG-граф (Набор иконок C + Анимация №1):**
   - 16 встроенных векторных иконок (`git`, `helm`, `argo`, `docker`, `build`, `db`, `artifact`, `vault`, `terraform`, `shield`, `test`, `notify`, `approve`, `perf`, `cleanup`, `default`) и хабы `sca` / `argo`, плюс пользовательские правила `regex=iconKey` (FR-11).
   - Плавная бегущая пунктирная линия и вращающееся кольцо на активных шагах (с поддержкой `prefers-reduced-motion`).
@@ -42,7 +43,7 @@
 - **Диагностика, фильтры и темы оформления:**
   - Ленивая подгрузка хвоста лога стадии (`GET api/stage-log`, до 32 КБ) по клику на любой узел графа + краткие капсулы `errorSummary` под упавшими/нестабильными шагами.
   - Фильтрация по тегам (`env.FLEET_TAG_*`), статусу (`All`, `Running`, `Failed`, `Unstable`, `Success`), сохранённым regex-пресетам и быстрому поиску `/`, массовое управление ветками (`Expand All`, `Collapse All`, `Only Failed`), масштабирование и перетаскивание (`Zoom -`, `100%`, `Zoom +`, `Fit`), SSE live-обновления и smart polling (`5s` / `30s` / `Pause`).
-  - **Argo CD Inline Insert (Variant A, v0.2.0):** при задании `env.FLEET_ARGOCD_CLUSTER`, `env.FLEET_ARGOCD_APP` (одно приложение или список через запятую, до 5 root-приложений) и необязательного `env.FLEET_ARGOCD_STAGE` (по умолчанию последняя стадия, содержащая `argo`, либо последняя стадия графа) дерево K8s-ресурсов (включая **App of Apps depth-1** с раскрытием дочерних `Application`, до 120 узлов) встраивается в магистраль сразу после целевой стадии с продолжением к последующим шагам (`DAST`, `CMDB` и др.).
+  - **Argo CD Inline Insert (Variant A, v0.2.0):** при задании `env.FLEET_ARGOCD_CLUSTER`, `env.FLEET_ARGOCD_APP` (одно приложение или список через запятую, до 5 root-приложений), опционального `env.FLEET_ARGOCD_CHILD_APPS` (CSV-фильтр дочерних приложений в **App of Apps depth-1**) и `env.FLEET_ARGOCD_STAGE` (по умолчанию последняя стадия, содержащая `argo`, либо последняя стадия графа) дерево K8s-ресурсов запрашивается и встраивается в магистраль **после завершения целевой стадии** с продолжением к последующим шагам (`DAST`, `CMDB` и др.). На всех рабочих ресурсах отображаются оба статуса (`Synced`/`OutOfSync` + `Healthy`/`Degraded`), на `ConfigMap`/`Secret`/`Namespace` — `Synced`/`OutOfSync`, а глобальный лимит дочерних ресурсов (`Hide Argo CD Child Resources When Count Exceeds Limit`, по умолчанию `50`) защищает граф от перегрузки на крупных приложениях.
   - Нативная поддержка светлой и тёмной тем Jenkins Design Library (проверено на Jenkins `2.580.2`).
 - **Производительность и безопасность (ADR-001):**
   - Без `Jenkins.getAllItems()` на HTTP-запросах: `FleetRunIndex` (`RingBuffer` на 300 запусков на корневую папку, `O(1)`-обновление через `FleetRunListener`, асинхронный прогрев) и двухуровневый `GraphCache` (LRU на 500 записей / 6 часов для завершённых сборок + 3-секундный микро-кэш для активных).
@@ -114,14 +115,22 @@ pipeline {
 
 ## Настройка (`Manage Jenkins → System → Fleet Stages Plugin`)
 
+Для каждого поля в интерфейсе Jenkins доступна встроенная кнопка справки **`(?)`** с подробным описанием (EN/RU), примерами и ограничениями.
+
 | Параметр | По умолчанию | Описание |
 | :--- | :--- | :--- |
 | `maxRunsPerFolder` | `300` (`50..1000`) | Максимальное число запусков в кольцевом буфере `FleetRunIndex` на одну корневую папку. |
-| `defaultRunLimit` | `25` (`5..100`) | Количество прогонов на страницу по умолчанию в `GET api/runs`. |
+| `defaultRunLimit` | `5` (`1..100`) | Количество прогонов на страницу по умолчанию в `GET api/runs`. |
 | `maxDownstreamDepth` | `2` (`1..3`) | Максимальная глубина рекурсивного раскрытия дочерних `build job`. |
 | `downstreamStagePatterns` | `(?i).*(sca\|argo\s*deploy\|deploy\|security).*` | Regex для выделения хаб-стадий с дочерними пайплайнами. |
 | `enableJobPageView` | `true` | Включает вкладку **Fleet Stages** и встроенную панель `jobMain.jelly` на страницах `WorkflowJob`. |
+| `enableRunPageView` | `true` | Включает отображение компактного графа стадий (`summary.jelly`) на страницах статуса конкретного запуска `WorkflowRun`. |
 | `customIconMappings` | `""` | Пользовательские правила иконок в формате `regex=iconKey` построчно (например, `(?i).*flyway.*=db`). |
+| `allowAllAuthenticated` | `true` | Разрешает доступ всем аутентифицированным пользователям с `Item.READ` (при отключении — только администраторам и `allowedGroups`). |
+| `allowedGroups` | `""` | Список разрешённых групп/пользователей через запятую при отключённом `allowAllAuthenticated`. |
+| `hideArgoChildResourcesOverLimit` | `true` | Скрывает дочерние K8s-ресурсы Argo CD при превышении порога `maxArgoChildResources`, оставляя карточки `Application`. |
+| `maxArgoChildResources` | `50` (`1..2000`) | Порог числа дочерних K8s-ресурсов Argo CD перед скрытием. |
+| `argoClusters` | `[]` | Список кластеров Argo CD (`clusterName`, `serverUrl`, `credentialsId` типа `Secret text`, `ignoreTls`). |
 
 ---
 

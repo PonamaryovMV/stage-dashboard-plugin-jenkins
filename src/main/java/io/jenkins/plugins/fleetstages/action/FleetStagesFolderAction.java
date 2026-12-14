@@ -22,7 +22,7 @@ public class FleetStagesFolderAction implements Action {
     public String getIconFileName() {
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
         boolean allowed = cfg == null || cfg.hasDashboardAccess();
-        return (allowed && folder.hasPermission(Item.READ)) ? "graph.png" : null;
+        return (allowed && folder.hasPermission(Item.READ)) ? FleetStagesRootAction.ICON_NAME : null;
     }
 
     @Override

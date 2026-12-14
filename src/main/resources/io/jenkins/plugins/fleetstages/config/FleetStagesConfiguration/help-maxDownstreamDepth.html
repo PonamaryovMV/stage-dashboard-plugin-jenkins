@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Maximum recursion depth for expanding downstream jobs triggered via <code>build job: '...'</code>
+    into the <strong>DOWNSTREAM · &lt;Stage&gt;</strong> Sub-Deck bunker.
+  </p>
+  <ul>
+    <li><strong>Default:</strong> <code>2</code> levels (allowed range: <code>1</code>–<code>3</code>).</li>
+    <li><strong>Per-Stage Cap:</strong> Up to <code>10</code> downstream builds are displayed per stage; any excess is summarized with a <code>+N</code> overflow badge.</li>
+    <li><strong>RBAC:</strong> Downstream jobs that the current user cannot read (<code>Item.READ</code>) are masked as <code>restricted: true</code> without leaking job names or stages.</li>
+  </ul>
+</div>

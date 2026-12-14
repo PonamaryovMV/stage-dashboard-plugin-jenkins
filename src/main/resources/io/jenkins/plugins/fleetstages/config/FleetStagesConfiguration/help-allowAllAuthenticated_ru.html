@@ -1,0 +1,10 @@
+<div>
+  <p>
+    Управляет глобальным доступом к дашбордам Fleet Stages (<code>/fleet-stages/</code>, разделы папок и джоб)
+    и REST/SSE API (<code>api/runs</code>, <code>api/stage-log</code>, <code>api/events</code>).
+  </p>
+  <ul>
+    <li><strong>Включено (по умолчанию):</strong> Любой аутентифицированный пользователь с правом <code>Item.READ</code> на папку или джобу может просматривать её граф Fleet Stages.</li>
+    <li><strong>Отключено:</strong> Доступ разрешён только администраторам Jenkins (<code>Jenkins.ADMINISTER</code>) и пользователям/группам из поля <strong>Allowed Groups / Users</strong>. Остальным возвращается HTTP <code>403</code>, а пункты меню скрываются.</li>
+  </ul>
+</div>

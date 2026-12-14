@@ -29,6 +29,7 @@ function createApp() {
   const rootUrl = root.dataset.rootUrl || '';
   const pageTitle = root.dataset.title || 'Fleet Stages';
   const compact = root.dataset.compact === 'true';
+  const runPage = root.dataset.runPage === 'true';
   const jobFullName = root.dataset.jobFullName || '';
   const defaultLimit = clampRunLimit(root.dataset.limit) || 5;
   const initFilters = compact ? { tag: '', status: '', q: '', limit: null } : readUrlFilters();
@@ -43,15 +44,15 @@ function createApp() {
   const savePresetEndpoint = new URL(`${apiBaseAttr}save-preset`, window.location.origin + baseDir);
   const delPresetEndpoint = new URL(`${apiBaseAttr}delete-preset`, window.location.origin + baseDir);
   const eventsEndpoint = new URL(`${apiBaseAttr}events`, window.location.origin + baseDir);
-  const fullViewHref = apiRunsAttr === 'fleet-stages/api/runs'
+  const fullViewHref = (!runPage && apiRunsAttr === 'fleet-stages/api/runs')
     ? new URL('fleet-stages/', window.location.origin + baseDir).pathname : null;
 
-  const dom = buildDashboardShell(root, pageTitle, { compact, fullViewHref });
+  const dom = buildDashboardShell(root, pageTitle, { compact, fullViewHref, runPage });
   const runsByUid = new Map();
   const drawers = createDrawerManager(stageLogEndpoint, runsByUid);
   const state = {
     tag: initFilters.tag, status: initFilters.status, q: initFilters.q, limit: initialLimit,
-    paused: false, hasRunning: false, jobHidden: compact && readJobHiddenPref(jobFullName),
+    paused: false, hasRunning: false, jobHidden: compact && !runPage && readJobHiddenPref(jobFullName),
     densityCompact: false, tvMode: false, i18n: {},
     tags: [], presets: [], runsByUid, hubOverrides: new Map(), viewModes: new Map(),
     hubMode: 'auto', zoom: 1, pollTimer: null, searchTimer: null, abortCtrl: null, initialLoaded: false
@@ -110,7 +111,7 @@ function createApp() {
       if (existing && existing.sig === sig) {
         cardEl = existing.el; existing.run = run;
       } else {
-        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n);
+        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n, { runPage });
         if (existing) existing.el.replaceWith(cardEl);
         state.runsByUid.set(run.uid, { sig, el: cardEl, run });
         const open = drawers.openDrawers.get(run.uid);

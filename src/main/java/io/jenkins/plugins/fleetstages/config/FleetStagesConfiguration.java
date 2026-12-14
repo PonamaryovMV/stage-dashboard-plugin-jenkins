@@ -24,10 +24,13 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     private int maxDownstreamDepth = 2;
     private String downstreamStagePatterns = "(?i).*(sca|argo\\s*deploy|deploy|security).*";
     private boolean enableJobPageView = true;
+    private boolean enableRunPageView = true;
     private String customIconMappings = "";
     private boolean allowAllAuthenticated = true;
     private String allowedGroups = "";
     private List<ArgoClusterConfig> argoClusters = new ArrayList<>();
+    private boolean hideArgoChildResourcesOverLimit = true;
+    private int maxArgoChildResources = 50;
 
     public FleetStagesConfiguration() {
         load();
@@ -82,6 +85,15 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
         save();
     }
 
+    public boolean isEnableRunPageView() {
+        return enableRunPageView;
+    }
+
+    public void setEnableRunPageView(boolean enableRunPageView) {
+        this.enableRunPageView = enableRunPageView;
+        save();
+    }
+
     public String getCustomIconMappings() {
         return customIconMappings;
     }
@@ -115,6 +127,24 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
 
     public void setArgoClusters(List<ArgoClusterConfig> argoClusters) {
         this.argoClusters = argoClusters != null ? new ArrayList<>(argoClusters) : new ArrayList<>();
+        save();
+    }
+
+    public boolean isHideArgoChildResourcesOverLimit() {
+        return hideArgoChildResourcesOverLimit;
+    }
+
+    public void setHideArgoChildResourcesOverLimit(boolean hideArgoChildResourcesOverLimit) {
+        this.hideArgoChildResourcesOverLimit = hideArgoChildResourcesOverLimit;
+        save();
+    }
+
+    public int getMaxArgoChildResources() {
+        return maxArgoChildResources;
+    }
+
+    public void setMaxArgoChildResources(int maxArgoChildResources) {
+        this.maxArgoChildResources = Math.max(1, Math.min(2000, maxArgoChildResources));
         save();
     }
 

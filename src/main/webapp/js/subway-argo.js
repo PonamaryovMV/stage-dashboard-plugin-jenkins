@@ -5,13 +5,13 @@
 
 import { escapeXml } from './icon-pack-c.js';
 
-const NODE_W = 186;
-const NODE_H = 40;
+const NODE_W = 194;
+const NODE_H = 42;
 const COL_GAP = 36;
-const ROW_STEP = 48;
+const ROW_STEP = 50;
 
 const KIND_TIER = {
-  application: 0, service: 1, ingress: 1, deployment: 1,
+  application: 0, service: 1, ingress: 1, deployment: 1, rollout: 1,
   statefulset: 1, daemonset: 1, replicaset: 2, pod: 3
 };
 
@@ -21,7 +21,10 @@ function argoStatusColor(status, message) {
   if (s === 'degraded' || s === 'missing' || m.includes('crashloop') || m.includes('oomkilled') || m.includes('err')) {
     return 'var(--jfs-err)';
   }
-  if (s === 'progressing' || s === 'suspended' || s === 'outofsync' || s === 'running') {
+  if (s === 'outofsync') {
+    return 'var(--jfs-warn)';
+  }
+  if (s === 'progressing' || s === 'suspended' || s === 'running') {
     return 'var(--jfs-primary)';
   }
   if (s === 'healthy' || s === 'synced') return 'var(--jfs-ok)';
@@ -29,11 +32,17 @@ function argoStatusColor(status, message) {
   return 'var(--jfs-muted)';
 }
 
+function effectiveNodeStatus(res) {
+  const health = String((res && res.healthStatus) || '').trim();
+  const sync = String((res && res.syncStatus) || '').trim();
+  return health || sync || 'Unknown';
+}
+
 function compactBadgeLabel(res) {
   const msg = String(res.message || '');
   if (/crashloopbackoff/i.test(msg)) return 'CrashLoop';
   if (/oomkilled/i.test(msg)) return 'OOMKilled';
-  return String(res.healthStatus || 'Unknown').slice(0, 12);
+  return effectiveNodeStatus(res).slice(0, 12);
 }
 
 function safeArgoLink(serverUrl, appName) {
@@ -42,6 +51,29 @@ function safeArgoLink(serverUrl, appName) {
   const firstApp = String(appName).split(',').map((x) => x.trim()).find(Boolean);
   if (!firstApp || !/^https?:\/\/[^\s"'<>]+$/i.test(s)) return null;
   return `${s.replace(/\/+$/, '')}/applications/${encodeURIComponent(firstApp)}`;
+}
+
+function safeArgoResourceLink(serverUrl, fallbackAppName, res) {
+  if (!serverUrl || !res) return null;
+  const s = String(serverUrl).trim();
+  if (!/^https?:\/\/[^\s"'<>]+$/i.test(s)) return null;
+  const base = s.replace(/\/+$/, '');
+  const kind = String(res.kind || '').trim();
+  const name = String(res.name || '').trim();
+  const owningApp = String(res.appName || '').trim()
+    || String(fallbackAppName || '').split(',').map((x) => x.trim()).find(Boolean);
+  if (kind.toLowerCase() === 'application') {
+    const targetApp = name || owningApp;
+    return targetApp ? `${base}/applications/${encodeURIComponent(targetApp)}` : null;
+  }
+  if (!owningApp) return null;
+  const appUrl = `${base}/applications/${encodeURIComponent(owningApp)}`;
+  const ns = String(res.namespace || '').trim();
+  if (kind && name && ns) {
+    const group = String(res.group || '').trim();
+    return `${appUrl}?node=${encodeURIComponent(`${group}/${kind}/${ns}/${name}`)}`;
+  }
+  return appUrl;
 }
 
 function groupIntoColumns(argoCd) {
@@ -105,7 +137,9 @@ function renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip,
 
   const syncW = Math.max(44, Math.round(syncText.length * 5.7 + 12));
   const healthW = Math.max(48, Math.round(healthText.length * 5.7 + 12));
-  const tailText = argoCd.error && resCount === 0 ? 'error' : `${resCount} res`;
+  const tailText = argoCd.resourcesHidden
+    ? `${argoCd.hiddenResourceCount} res (>${argoCd.resourceLimit})`
+    : (argoCd.error && resCount === 0 ? 'error' : `${resCount} res`);
   const row2W = syncW + 5 + healthW + 8 + tailText.length * 5.8;
   const boxW = Math.max(204, Math.round(Math.max(row1.length * 6.5 + 38, row2W + 24)));
   const boxH = 52;
@@ -136,13 +170,16 @@ export function renderArgoInlineTail(argoCd, anchorX, yMain, minBoxX, opts = {})
   const healthText = argoCd.healthStatus || 'Unknown';
   const headerColor = argoStatusColor(healthText, argoCd.error);
   const cluster = argoCd.clusterName || argoCd.envName || '';
-  const headerTip = [argoCd.appName, cluster ? `cluster: ${cluster}` : '', `${syncText} / ${healthText}`, argoCd.revision ? `rev: ${argoCd.revision}` : '', argoCd.error || ''].filter(Boolean).join(' · ');
+  const hiddenNote = argoCd.resourcesHidden
+    ? `${argoCd.hiddenResourceCount} res hidden (limit ${argoCd.resourceLimit})`
+    : '';
+  const headerTip = [argoCd.appName, cluster ? `cluster: ${cluster}` : '', `${syncText} / ${healthText}`, argoCd.revision ? `rev: ${argoCd.revision}` : '', hiddenNote, argoCd.error || ''].filter(Boolean).join(' · ');
 
   if (!expanded) {
     return renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip, headerColor);
   }
 
-  const headerText = `LIVE CLUSTER · ${argoCd.appName || 'argo-app'} · ${syncText}/${healthText}`;
+  const headerText = `LIVE CLUSTER · ${argoCd.appName || 'argo-app'} · ${syncText}/${healthText}${argoCd.resourcesHidden ? ` · ${argoCd.hiddenResourceCount} res (>${argoCd.resourceLimit})` : ''}`;
   const pillW = Math.max(196, Math.round(headerText.length * 6.2 + 24));
   const colsW = cols.length > 0 ? cols.length * NODE_W + (cols.length - 1) * COL_GAP : 240;
   const boxW = Math.max(pillW + 48, colsW + 32);
@@ -185,7 +222,7 @@ export function renderArgoInlineTail(argoCd, anchorX, yMain, minBoxX, opts = {})
         : [];
       const fallback = leftNodes.find((ln) => /deployment|statefulset|daemonset|application/i.test(ln.res.kind || ''))
         || leftNodes[Math.min(leftNodes.length - 1, Math.floor(leftNodes.length / 2))];
-      const edgeCol = argoStatusColor(rn.res.healthStatus, rn.res.message);
+      const edgeCol = argoStatusColor(effectiveNodeStatus(rn.res), rn.res.message);
       for (const ln of (parents.length ? parents : [fallback])) {
         const x1 = ln.x + NODE_W, y1 = ln.y + NODE_H / 2, x2 = rn.x, y2 = rn.y + NODE_H / 2, mx = (x1 + x2) / 2;
         edgesSvg += `<path d="M${x1} ${y1} C${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${edgeCol}" stroke-opacity="0.55" stroke-width="1.6"/>`;
@@ -196,25 +233,45 @@ export function renderArgoInlineTail(argoCd, anchorX, yMain, minBoxX, opts = {})
   let nodesSvg = '';
   for (const col of placed) {
     for (const { res, x, y } of col) {
-      const colCss = argoStatusColor(res.healthStatus, res.message);
+      const healthTextRaw = String(res.healthStatus || '').trim();
+      const syncTextRaw = String(res.syncStatus || '').trim();
+      const primaryStatus = effectiveNodeStatus(res);
+      const colCss = argoStatusColor(primaryStatus, res.message);
       const isErr = colCss === 'var(--jfs-err)';
-      const badge = compactBadgeLabel(res);
-      const pillBadgeW = Math.max(52, Math.min(82, Math.round(badge.length * 5.6 + 14)));
-      const badgeX = x + NODE_W - pillBadgeW - 7;
+      const hasBothStatuses = Boolean(healthTextRaw && syncTextRaw);
+      const healthBadge = compactBadgeLabel(res);
+      const syncBadge = syncTextRaw.slice(0, 12);
+      const badgeW = hasBothStatuses
+        ? Math.max(54, Math.min(80, Math.round(Math.max(healthBadge.length, syncBadge.length) * 5.2 + 12)))
+        : Math.max(52, Math.min(82, Math.round(healthBadge.length * 5.6 + 14)));
+      const badgeX = x + NODE_W - badgeW - 7;
       const textX = x + 29;
-      const maxNameChars = Math.max(8, Math.floor((badgeX - textX - 6) / 5.7));
+      const maxNameChars = Math.max(7, Math.floor((badgeX - textX - 6) / 5.7));
       const rawName = String(res.name || '');
       const nameTrim = rawName.length > maxNameChars ? `${rawName.slice(0, maxNameChars - 1)}…` : rawName;
-      const tip = `${res.kind || 'Resource'} ${rawName} · ${res.healthStatus || 'Unknown'}${res.message ? ` — ${res.message}` : ''}`;
+      const nodeHref = safeArgoResourceLink(argoCd.serverUrl, argoCd.appName, res);
+      const statusSummary = [syncTextRaw, healthTextRaw].filter(Boolean).join(' / ') || 'Unknown';
+      const baseTip = `${res.kind || 'Resource'} ${rawName} · ${statusSummary}${res.message ? ` — ${res.message}` : ''}`;
+      const tip = nodeHref ? `${baseTip} · Открыть в Argo CD` : baseTip;
+      const syncColCss = argoStatusColor(syncTextRaw, '');
+      const badgesSvg = hasBothStatuses
+        ? `<rect x="${badgeX}" y="${y + 4}" width="${badgeW}" height="15" rx="7.5" fill="${syncColCss}" fill-opacity="0.18"/>
+           <text x="${badgeX + badgeW / 2}" y="${y + 14.3}" text-anchor="middle" fill="${syncColCss}" font-size="8.2" font-weight="700">${escapeXml(syncBadge)}</text>
+           <rect x="${badgeX}" y="${y + 22}" width="${badgeW}" height="15" rx="7.5" fill="${colCss}" fill-opacity="0.18"/>
+           <text x="${badgeX + badgeW / 2}" y="${y + 32.3}" text-anchor="middle" fill="${colCss}" font-size="8.2" font-weight="700">${escapeXml(healthBadge)}</text>`
+        : `<rect x="${badgeX}" y="${y + 12}" width="${badgeW}" height="18" rx="9" fill="${colCss}" fill-opacity="0.18"/>
+           <text x="${badgeX + badgeW / 2}" y="${y + 24.2}" text-anchor="middle" fill="${colCss}" font-size="8.8" font-weight="700">${escapeXml(healthBadge)}</text>`;
 
-      nodesSvg += `<g data-tip="${escapeXml(tip)}">
+      const nodeGroup = `<g data-tip="${escapeXml(tip)}">
         <rect x="${x}" y="${y}" width="${NODE_W}" height="${NODE_H}" rx="8" fill="${isErr ? colCss : 'var(--jfs-card)'}" fill-opacity="${isErr ? '0.09' : '1'}" stroke="${colCss}" stroke-opacity="${isErr ? '0.75' : '0.6'}" stroke-width="1.35"/>
-        <polygon points="${hexPoints(x + 15, y + 20, 7.5)}" fill="var(--jfs-primary)" fill-opacity="0.18" stroke="var(--jfs-primary)" stroke-width="1.35" stroke-linejoin="round"/>
-        <text x="${textX}" y="${y + 16}" fill="var(--jfs-fg)" font-size="10.5" font-weight="700">${escapeXml(res.kind || 'Resource')}</text>
-        <text x="${textX}" y="${y + 30}" fill="var(--jfs-muted)" font-size="9.5" font-family="var(--jfs-font-mono)">${escapeXml(nameTrim)}</text>
-        <rect x="${badgeX}" y="${y + 11}" width="${pillBadgeW}" height="18" rx="9" fill="${colCss}" fill-opacity="0.18"/>
-        <text x="${badgeX + pillBadgeW / 2}" y="${y + 23.2}" text-anchor="middle" fill="${colCss}" font-size="8.8" font-weight="700">${escapeXml(badge)}</text>
+        <polygon points="${hexPoints(x + 15, y + 21, 7.5)}" fill="var(--jfs-primary)" fill-opacity="0.18" stroke="var(--jfs-primary)" stroke-width="1.35" stroke-linejoin="round"/>
+        <text x="${textX}" y="${y + 17}" fill="var(--jfs-fg)" font-size="10.5" font-weight="700">${escapeXml(res.kind || 'Resource')}</text>
+        <text x="${textX}" y="${y + 31}" fill="var(--jfs-muted)" font-size="9.5" font-family="var(--jfs-font-mono)">${escapeXml(nameTrim)}</text>
+        ${badgesSvg}
       </g>`;
+      nodesSvg += nodeHref
+        ? `<a href="${escapeXml(nodeHref)}" target="_blank" rel="noopener noreferrer" class="jfs-argo-node-link">${nodeGroup}</a>`
+        : nodeGroup;
     }
   }
   return { svg: svg + edgesSvg + nodesSvg, rightX: boxX + boxW, bottomY: boxY + boxH };

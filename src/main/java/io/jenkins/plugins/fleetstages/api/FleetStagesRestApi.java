@@ -55,20 +55,30 @@ public class FleetStagesRestApi {
     private static final int MAX_STAGE_LOG_BYTES = StageLogService.FULL_MAX_BYTES;
     private final AbstractFolder<?> folder;
     private final WorkflowJob jobScope;
+    private final WorkflowRun runScope;
 
     public FleetStagesRestApi() {
         this.folder = null;
         this.jobScope = null;
+        this.runScope = null;
     }
 
     public FleetStagesRestApi(AbstractFolder<?> folder) {
         this.folder = folder;
         this.jobScope = null;
+        this.runScope = null;
     }
 
     public FleetStagesRestApi(WorkflowJob jobScope) {
         this.folder = null;
         this.jobScope = jobScope;
+        this.runScope = null;
+    }
+
+    public FleetStagesRestApi(WorkflowRun runScope) {
+        this.folder = null;
+        this.jobScope = null;
+        this.runScope = runScope;
     }
 
     @GET
@@ -93,40 +103,50 @@ public class FleetStagesRestApi {
 
         FleetRunIndex index = FleetRunIndex.get();
         String rootFolderFullName = folder != null ? folder.getFullName() : "";
-        List<RunRef> refs = jobScope != null
-                ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit)
-                : index.getRecentRuns(folder, fp, status, q, fetchLimit);
-        List<String> folders = jobScope != null ? Collections.emptyList() : index.getChildFolderNames(folder);
+        List<String> folders = (jobScope != null || runScope != null)
+                ? Collections.emptyList()
+                : index.getChildFolderNames(folder);
 
         Set<String> availableTags = new TreeSet<>();
         List<RunGraphDto> runs = new ArrayList<>();
-        for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix())) {
-            FleetPresetSupport.collectAvailableTags(qRun, availableTags);
-            if (!hasTagFilter || FleetPresetSupport.matchesTagFilter(qRun, tag)) {
-                runs.add(qRun);
+        if (runScope != null) {
+            WorkflowJob job = runScope.getParent();
+            if (job != null && job.hasPermission(Item.READ)) {
+                String expectedUid = StageTreeExtractor.computeUid(
+                        "", job.getFullName(), job.getName(), runScope.getNumber());
+                RunGraphDto scoped = assembleScopedRun(runScope, job, "", effectiveMaxDepth, "", expectedUid);
+                if (scoped != null) {
+                    FleetPresetSupport.collectAvailableTags(scoped, availableTags);
+                    runs.add(scoped);
+                }
             }
-        }
-
-        for (RunRef ref : refs) {
-            WorkflowJob job = jenkins.getItemByFullName(ref.getJobFullName(), WorkflowJob.class);
-            WorkflowRun run = (job != null && job.hasPermission(Item.READ))
-                    ? job.getBuildByNumber(ref.getBuildNumber()) : null;
-            if (run == null) continue;
-            RunGraphDto graph = DownstreamStageAssembler.assembleRunGraph(run, rootFolderFullName, effectiveMaxDepth);
-            if (graph == null) continue;
-
-            String expectedFp = FleetRunIndex.extractFp(rootFolderFullName, ref.getJobFullName());
-            String expectedUid = StageTreeExtractor.computeUid(
-                    rootFolderFullName, ref.getJobFullName(), ref.getAppName(), ref.getBuildNumber());
-            boolean canAbort = run.isBuilding() && job.hasPermission(Item.CANCEL);
-            boolean canRebuild = !run.isBuilding() && job.hasPermission(Item.BUILD) && job.isBuildable();
-            RunGraphDto scoped = graph.withScopeAndPermissions(expectedUid, expectedFp, canAbort, canRebuild);
-            FleetPresetSupport.collectAvailableTags(scoped, availableTags);
-            if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(scoped, tag)) {
-                continue;
+        } else {
+            List<RunRef> refs = jobScope != null
+                    ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit)
+                    : index.getRecentRuns(folder, fp, status, q, fetchLimit);
+            for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix())) {
+                FleetPresetSupport.collectAvailableTags(qRun, availableTags);
+                if (!hasTagFilter || FleetPresetSupport.matchesTagFilter(qRun, tag)) {
+                    runs.add(qRun);
+                }
             }
-            ArgoCdService.enrichRun(run, scoped);
-            runs.add(scoped);
+
+            for (RunRef ref : refs) {
+                WorkflowJob job = jenkins.getItemByFullName(ref.getJobFullName(), WorkflowJob.class);
+                WorkflowRun run = (job != null && job.hasPermission(Item.READ))
+                        ? job.getBuildByNumber(ref.getBuildNumber()) : null;
+                if (run == null) continue;
+                String expectedFp = FleetRunIndex.extractFp(rootFolderFullName, ref.getJobFullName());
+                String expectedUid = StageTreeExtractor.computeUid(
+                        rootFolderFullName, ref.getJobFullName(), ref.getAppName(), ref.getBuildNumber());
+                RunGraphDto scoped = assembleScopedRun(run, job, rootFolderFullName, effectiveMaxDepth, expectedFp, expectedUid);
+                if (scoped == null) continue;
+                FleetPresetSupport.collectAvailableTags(scoped, availableTags);
+                if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(scoped, tag)) {
+                    continue;
+                }
+                runs.add(scoped);
+            }
         }
 
         runs.sort(Comparator
@@ -268,18 +288,35 @@ public class FleetStagesRestApi {
         return FleetPresetSupport.deletePreset(id);
     }
 
+    private static RunGraphDto assembleScopedRun(
+            WorkflowRun run,
+            WorkflowJob job,
+            String rootFolderFullName,
+            int maxDepth,
+            String expectedFp,
+            String expectedUid) {
+        RunGraphDto graph = DownstreamStageAssembler.assembleRunGraph(run, rootFolderFullName, maxDepth);
+        if (graph == null) return null;
+        boolean canAbort = run.isBuilding() && job.hasPermission(Item.CANCEL);
+        boolean canRebuild = !run.isBuilding() && job.hasPermission(Item.BUILD) && job.isBuildable();
+        RunGraphDto scoped = graph.withScopeAndPermissions(expectedUid, expectedFp, canAbort, canRebuild);
+        ArgoCdService.enrichRun(run, scoped);
+        return scoped;
+    }
+
     @GET
     @WebMethod(name = "events")
     public HttpResponse doEvents() {
         checkRootPermission(Jenkins.get());
-        String scope = jobScope != null
-                ? jobScope.getFullName()
-                : (folder != null ? folder.getFullName() + "/" : "");
+        String scope = runScope != null
+                ? runScope.getParent().getFullName()
+                : (jobScope != null ? jobScope.getFullName() : (folder != null ? folder.getFullName() + "/" : ""));
         return FleetPresetSupport.streamEvents(scope);
     }
 
     private void checkRootPermission(Jenkins jenkins) {
-        if (jobScope != null) jobScope.checkPermission(Item.READ);
+        if (runScope != null) runScope.checkPermission(Item.READ);
+        else if (jobScope != null) jobScope.checkPermission(Item.READ);
         else if (folder != null) folder.checkPermission(Item.READ);
         else jenkins.checkPermission(Jenkins.READ);
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();

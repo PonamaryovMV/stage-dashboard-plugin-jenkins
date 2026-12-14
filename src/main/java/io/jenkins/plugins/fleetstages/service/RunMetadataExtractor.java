@@ -35,7 +35,7 @@ final class RunMetadataExtractor {
 
     static RunEnvInfo extractEnvInfo(WorkflowRun run) {
         if (run == null) {
-            return new RunEnvInfo(null, null, null, null, null, Map.of());
+            return new RunEnvInfo(null, null, null, null, null, null, Map.of());
         }
         String branch = null;
         String commitShort = null;
@@ -51,6 +51,7 @@ final class RunMetadataExtractor {
 
         String clusterName = null;
         String argoAppName = null;
+        String argoChildApps = null;
         String argoStageName = null;
         Map<String, String> tags = new TreeMap<>();
 
@@ -58,6 +59,7 @@ final class RunMetadataExtractor {
         if (params != null) {
             clusterName = readParamString(params, "FLEET_ARGOCD_CLUSTER");
             argoAppName = readParamString(params, "FLEET_ARGOCD_APP");
+            argoChildApps = readParamString(params, "FLEET_ARGOCD_CHILD_APPS");
             argoStageName = readParamString(params, "FLEET_ARGOCD_STAGE");
             for (ParameterValue pv : params.getParameters()) {
                 if (pv != null && pv.getName() != null && pv.getValue() != null) {
@@ -73,6 +75,7 @@ final class RunMetadataExtractor {
                 if (commitShort == null) commitShort = shortenSha(env.get("GIT_COMMIT"));
                 if (clusterName == null) clusterName = cleanText(env.get("FLEET_ARGOCD_CLUSTER"));
                 if (argoAppName == null) argoAppName = cleanText(env.get("FLEET_ARGOCD_APP"));
+                if (argoChildApps == null) argoChildApps = cleanText(env.get("FLEET_ARGOCD_CHILD_APPS"));
                 if (argoStageName == null) argoStageName = cleanText(env.get("FLEET_ARGOCD_STAGE"));
                 collectTagsFromMap(tags, env);
             }
@@ -87,9 +90,11 @@ final class RunMetadataExtractor {
                 if (actionEnv != null) {
                     String aCluster = cleanText(actionEnv.get("FLEET_ARGOCD_CLUSTER"));
                     String aApp = cleanText(actionEnv.get("FLEET_ARGOCD_APP"));
+                    String aChildApps = cleanText(actionEnv.get("FLEET_ARGOCD_CHILD_APPS"));
                     String aStage = cleanText(actionEnv.get("FLEET_ARGOCD_STAGE"));
                     if (aCluster != null) clusterName = aCluster;
                     if (aApp != null) argoAppName = aApp;
+                    if (aChildApps != null) argoChildApps = aChildApps;
                     if (aStage != null) argoStageName = aStage;
                     if (branch == null) branch = cleanBranch(firstNonBlank(actionEnv.get("GIT_BRANCH"), actionEnv.get("BRANCH_NAME")));
                     if (commitShort == null) commitShort = shortenSha(actionEnv.get("GIT_COMMIT"));
@@ -100,7 +105,7 @@ final class RunMetadataExtractor {
             }
         }
 
-        return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, argoStageName, tags);
+        return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, argoChildApps, argoStageName, tags);
     }
 
     private static void collectTagsFromMap(Map<String, String> tags, Map<String, String> source) {
@@ -126,7 +131,7 @@ final class RunMetadataExtractor {
     private static RunEnvInfo readGitBuildDataViaReflection(Action action) {
         try {
             Object rev = action.getClass().getMethod("getLastBuiltRevision").invoke(action);
-            if (rev == null) return new RunEnvInfo(null, null, null, null, null, Map.of());
+            if (rev == null) return new RunEnvInfo(null, null, null, null, null, null, Map.of());
             Object shaObj = rev.getClass().getMethod("getSha1String").invoke(rev);
             String commitShort = shaObj instanceof String ? shortenSha((String) shaObj) : null;
             String branch = null;
@@ -142,9 +147,9 @@ final class RunMetadataExtractor {
                     }
                 }
             }
-            return new RunEnvInfo(branch, commitShort, null, null, null, Map.of());
+            return new RunEnvInfo(branch, commitShort, null, null, null, null, Map.of());
         } catch (ReflectiveOperationException | RuntimeException ex) {
-            return new RunEnvInfo(null, null, null, null, null, Map.of());
+            return new RunEnvInfo(null, null, null, null, null, null, Map.of());
         }
     }
 
@@ -179,6 +184,7 @@ final class RunMetadataExtractor {
         final String commitShort;
         final String clusterName;
         final String argoAppName;
+        final String argoChildApps;
         final String argoStageName;
         final Map<String, String> tags;
 
@@ -187,12 +193,14 @@ final class RunMetadataExtractor {
                 String commitShort,
                 String clusterName,
                 String argoAppName,
+                String argoChildApps,
                 String argoStageName,
                 Map<String, String> tags) {
             this.branch = branch;
             this.commitShort = commitShort;
             this.clusterName = clusterName;
             this.argoAppName = argoAppName;
+            this.argoChildApps = argoChildApps;
             this.argoStageName = argoStageName;
             this.tags = tags;
         }

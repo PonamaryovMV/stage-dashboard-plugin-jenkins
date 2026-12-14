@@ -68,7 +68,7 @@ public class FleetStagesAccessAndAppearanceTest {
 
         try (ACLContext ignored = ACL.as(alice)) {
             assertTrue(FleetStagesUserProperty.isEnabledForCurrentUser());
-            assertEquals("graph.png", jobAction.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, jobAction.getIconFileName());
         }
 
         alice.addProperty(new FleetStagesUserProperty(false));
@@ -78,13 +78,13 @@ public class FleetStagesAccessAndAppearanceTest {
         }
         try (ACLContext ignored = ACL.as(dave)) {
             assertTrue(FleetStagesUserProperty.isEnabledForCurrentUser());
-            assertEquals("graph.png", jobAction.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, jobAction.getIconFileName());
         }
 
         alice.addProperty(new FleetStagesUserProperty(true));
         try (ACLContext ignored = ACL.as(alice)) {
             assertTrue(FleetStagesUserProperty.isEnabledForCurrentUser());
-            assertEquals("graph.png", jobAction.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, jobAction.getIconFileName());
         }
 
         // FR-24: Restrict dashboard & REST API access to "devops" group only
@@ -95,8 +95,8 @@ public class FleetStagesAccessAndAppearanceTest {
 
         try (ACLContext ignored = ACL.as(alice)) {
             assertTrue(cfg.hasDashboardAccess());
-            assertEquals("graph.png", jobAction.getIconFileName());
-            assertEquals("graph.png", folderAction.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, jobAction.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, folderAction.getIconFileName());
         }
         try (ACLContext ignored = ACL.as(charlie)) {
             assertFalse(cfg.hasDashboardAccess());

@@ -38,6 +38,7 @@ public class RunGraphDto {
     private boolean canRebuild;
     private String argoClusterName;
     private String argoAppName;
+    private String argoChildApps;
     private String argoStageName;
     private ArgoStatusDto argoCd;
     private Map<String, String> tags = new LinkedHashMap<>();
@@ -139,6 +140,9 @@ public class RunGraphDto {
     public String getArgoAppName() { return argoAppName; }
     public void setArgoAppName(String argoAppName) { this.argoAppName = argoAppName; }
 
+    public String getArgoChildApps() { return argoChildApps; }
+    public void setArgoChildApps(String argoChildApps) { this.argoChildApps = argoChildApps; }
+
     public String getArgoStageName() { return argoStageName; }
     public void setArgoStageName(String argoStageName) { this.argoStageName = argoStageName; }
 
@@ -175,6 +179,7 @@ public class RunGraphDto {
         copy.setCanRebuild(rebuildAllowed);
         copy.setArgoClusterName(argoClusterName);
         copy.setArgoAppName(argoAppName);
+        copy.setArgoChildApps(argoChildApps);
         copy.setArgoStageName(argoStageName);
         copy.setArgoCd(argoCd);
         copy.setTags(tags);

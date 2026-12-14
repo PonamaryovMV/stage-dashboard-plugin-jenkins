@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Default number of pipeline runs returned per request by <code>GET api/runs</code> when no explicit
+    <code>limit</code> query parameter is specified.
+  </p>
+  <ul>
+    <li><strong>Default:</strong> <code>5</code> runs (allowed range: <code>1</code>–<code>100</code>).</li>
+    <li><strong>UI Impact:</strong> Controls the initial batch size shown on the Fleet Stages dashboard and job widget before loading more runs.</li>
+    <li><strong>Recommendation:</strong> Values between <code>5</code> and <code>25</code> keep initial SVG rendering and Argo CD enrichment fast.</li>
+  </ul>
+</div>

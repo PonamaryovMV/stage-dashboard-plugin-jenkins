@@ -88,13 +88,13 @@ public class FleetStagesJobAndActionsTest {
         try (ACLContext ignored = ACL.as(User.getById("reader", true))) {
             FleetStagesJobAction action = paymentsJob.getAction(FleetStagesJobAction.class);
             assertNotNull(action);
-            assertEquals("graph.png", action.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, action.getIconFileName());
             assertEquals("fleet-stages", action.getUrlName());
 
             cfg.setEnableJobPageView(false);
             assertNull(action.getIconFileName());
             cfg.setEnableJobPageView(true);
-            assertEquals("graph.png", action.getIconFileName());
+            assertEquals(FleetStagesRootAction.ICON_NAME, action.getIconFileName());
         }
 
         User stranger = User.getById("stranger", true);
@@ -185,6 +185,63 @@ public class FleetStagesJobAndActionsTest {
 
         j.waitUntilNoActivity();
         assertNotNull(paymentsJob.getBuildByNumber(2));
+    }
+
+    @Test
+    public void runActionVisibilityAndSingleRunApi() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC");
+        Folder fp1 = ac.createProject(Folder.class, "FP-1");
+        WorkflowJob job = fp1.createProject(WorkflowJob.class, "dast");
+        job.setDefinition(new CpsFlowDefinition("stage('Scan') { echo 'ok' }", true));
+
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+        auth.grant(Jenkins.READ).everywhere().to("reader");
+        auth.grant(Item.READ).onFolders(ac).to("reader");
+        j.jenkins.setAuthorizationStrategy(auth);
+
+        WorkflowRun run1 = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        WorkflowRun run2 = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        assertNotNull(run2);
+
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        assertNotNull(cfg);
+        assertTrue(cfg.isEnableRunPageView());
+
+        try (ACLContext ignored = ACL.as(User.getById("reader", true))) {
+            FleetStagesRunAction action = run1.getAction(FleetStagesRunAction.class);
+            assertNotNull(action);
+            assertNull(action.getIconFileName());
+            assertTrue(action.isEnabled());
+        }
+
+        JenkinsRule.WebClient wc = newClient();
+        wc.login("reader", "reader");
+
+        Page statusPageEnabled = wc.goTo("job/AC/job/FP-1/job/dast/1/");
+        assertEquals(200, statusPageEnabled.getWebResponse().getStatusCode());
+        String htmlEnabled = statusPageEnabled.getWebResponse().getContentAsString();
+        assertTrue(htmlEnabled.contains("data-run-page=\"true\""));
+        assertTrue(htmlEnabled.contains("data-build-number=\"1\""));
+
+        Page singleRunApi = wc.goTo("job/AC/job/FP-1/job/dast/1/fleet-stages/api/runs", "application/json");
+        assertEquals(200, singleRunApi.getWebResponse().getStatusCode());
+        JSONObject json = JSONObject.fromObject(singleRunApi.getWebResponse().getContentAsString());
+        JSONArray runs = json.getJSONArray("runs");
+        assertEquals(1, runs.size());
+        assertEquals(1, runs.getJSONObject(0).getInt("buildNumber"));
+        assertEquals(1, runs.getJSONObject(0).getJSONArray("stages").size());
+
+        cfg.setEnableRunPageView(false);
+        try (ACLContext ignored = ACL.as(User.getById("reader", true))) {
+            FleetStagesRunAction action = run1.getAction(FleetStagesRunAction.class);
+            assertNotNull(action);
+            assertFalse(action.isEnabled());
+        }
+
+        Page statusPageDisabled = wc.goTo("job/AC/job/FP-1/job/dast/1/");
+        assertEquals(200, statusPageDisabled.getWebResponse().getStatusCode());
+        assertFalse(statusPageDisabled.getWebResponse().getContentAsString().contains("data-run-page=\"true\""));
     }
 
     private JenkinsRule.WebClient newClient() {
