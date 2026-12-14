@@ -182,13 +182,17 @@ public final class StageTreeExtractor {
 
         BranchBuilder enclosingBranch = null;
         StageBuilder enclosingParentStage = null;
+        StageBuilder innermostStage = null;
         for (BlockStartNode enc : start.getEnclosingBlocks()) {
             if (enclosingBranch == null && branchesById.containsKey(enc.getId())) {
                 enclosingBranch = branchesById.get(enc.getId());
             }
-            if (enclosingParentStage == null) {
-                StageBuilder candidate = allBuildersById.get(enc.getId());
-                if (candidate != null && !candidate.threadBranch) {
+            StageBuilder candidate = allBuildersById.get(enc.getId());
+            if (candidate != null) {
+                if (innermostStage == null) {
+                    innermostStage = candidate;
+                }
+                if (enclosingParentStage == null && !candidate.threadBranch) {
                     enclosingParentStage = candidate;
                 }
             }
@@ -196,9 +200,10 @@ public final class StageTreeExtractor {
 
         if (isThreadBranch) {
             BranchBuilder branchBuilder = new BranchBuilder(sb);
-            if (enclosingParentStage != null) {
+            StageBuilder parent = innermostStage != null ? innermostStage : enclosingParentStage;
+            if (parent != null) {
                 branchesById.put(start.getId(), branchBuilder);
-                enclosingParentStage.branches.add(branchBuilder);
+                parent.branches.add(branchBuilder);
             } else {
                 trunkStages.add(sb);
             }

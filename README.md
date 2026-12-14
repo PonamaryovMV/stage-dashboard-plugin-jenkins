@@ -27,6 +27,14 @@
 
 ---
 
+## Что нового в `RC-0.3.0`
+
+- **Вложенные `parallel`, последовательные подстадии и inline `downstream` внутри веток:** рекурсивная раскладка и отрисовка вложенных `parallelBranches`, последовательных шагов внутри веток и дочерних `build job` прямо в ветках Subway-графа и в Timeline (Gantt).
+- **Стабильная анимация активных шагов в RDP/VDI:** бегущий пунктир и вращающееся кольцо для `RUNNING`-шагов больше не отключаются политикой `prefers-reduced-motion: reduce` (отключаются только hover-переходы узлов).
+- **Timeline (Gantt) без моргания при наведении:** у строк Timeline отключена hover-анимация масштабирования (отдельный класс `.jfs-timeline-row` вместо `.jfs-node-hit`) и добавлена прозрачная область наведения на всю ширину строки для стабильных тултипов и кликов.
+
+---
+
 ## Что нового в `v0.2.0`
 
 - **Argo CD Variant A Inline Insert & App of Apps (depth-1):** встраивание графа K8s-ресурсов после целевой стадии (`env.FLEET_ARGOCD_STAGE`), поддержка CSV-списка приложений (`env.FLEET_ARGOCD_APP`), фильтра дочерних приложений (`env.FLEET_ARGOCD_CHILD_APPS`), глобального лимита дочерних ресурсов (`maxArgoChildResources = 50`) и кнопки **`Test Connection`** (#22) в `Manage Jenkins → System`.
@@ -45,7 +53,7 @@
   - **На уровне статуса запуска (`WorkflowRun`, #44):** компактный граф стадий прямо на странице Status конкретного билда (`summary.jelly`), управляемый настройкой `enableRunPageView`.
 - **Subway SVG-граф (Набор иконок C + Анимация №1):**
   - 16 встроенных векторных иконок (`git`, `helm`, `argo`, `docker`, `build`, `db`, `artifact`, `vault`, `terraform`, `shield`, `test`, `notify`, `approve`, `perf`, `cleanup`, `default`) и хабы `sca` / `argo`, плюс пользовательские правила `regex=iconKey` (FR-11).
-  - Плавная бегущая пунктирная линия и вращающееся кольцо на активных шагах (с поддержкой `prefers-reduced-motion`).
+  - Плавная бегущая пунктирная линия и вращающееся кольцо на активных шагах (работают и в RDP/VDI при `prefers-reduced-motion: reduce`; hover-переходы узлов отключаются при `prefers-reduced-motion`).
   - Симметричное разветвление для блоков `parallel { ... }` (Вариант 1) с дугами `A 22 22` и коллизионно-безопасной шириной подписей.
 - **Выделенный Sub-Deck для дочерних `build job`:**
   - Автоматически связывает вызовы `build job` с родительской стадией через `DownstreamBuildAction` (и fallback по `Cause.UpstreamCause`) на глубину до 2 уровней (потолок 3, до 10 джоб на стадию + `+N` overflow) и рисует локальный бункер **`DOWNSTREAM · <Stage>`** под хаб-узлом со ссылками `↳ <job> #<build> ↗`.

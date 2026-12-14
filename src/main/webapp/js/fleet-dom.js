@@ -38,20 +38,21 @@ function formatStartTime(ms) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-function stageSig(s) {
-  return `${s.nodeId}:${s.status}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}`;
+function stageSig(s, runUid, idxKey, hubOverrides, hubMode, depth = 0) {
+  const base = `${s.nodeId}:${s.status}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}:${s.overflowCount || 0}`;
+  if (depth >= 5) return base;
+  const pbs = Array.isArray(s.parallelBranches) ? s.parallelBranches : [];
+  const ds = Array.isArray(s.downstream) ? s.downstream : [];
+  if (!pbs.length && !ds.length) return base;
+  const exp = isHubExpanded(runUid, s, idxKey, hubOverrides, hubMode) ? '1' : '0';
+  const pbSig = pbs.map((pb, pIdx) => `${pb.name || ''}:${pb.status || ''}[${(pb.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:${pIdx}:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
+  const dsSig = ds.map((d) => `${d.buildNumber}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:d:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
+  return `${base}:${exp}(${pbSig})(${dsSig})`;
 }
 
 export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMode = 'subway', i18n = {}) {
   const stages = Array.isArray(run.stages) ? run.stages : [];
-  const stagePart = stages.map((st, idx) => {
-    const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
-    const ds = Array.isArray(st.downstream) ? st.downstream : [];
-    const exp = (pbs.length || ds.length) ? (isHubExpanded(run.uid, st, idx, hubOverrides, hubMode) ? '1' : '0') : '';
-    const pbSig = pbs.map((pb) => `${pb.name || ''}:${pb.status || ''}[${(pb.stages || []).map(stageSig).join(',')}]`).join(';');
-    const dsSig = ds.map((d) => `${d.buildNumber}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map(stageSig).join(',')}]`).join(';');
-    return `${stageSig(st)}:${st.overflowCount || 0}:${exp}(${pbSig})(${dsSig})`;
-  }).join('|');
+  const stagePart = stages.map((st, idx) => stageSig(st, run.uid, idx, hubOverrides, hubMode, 0)).join('|');
   const argo = run.argoCd
     ? `${isArgoExpanded(run.uid, hubOverrides, hubMode) ? '1' : '0'}:${run.argoStageName || ''}:${run.argoCd.appName || ''}:${run.argoCd.syncStatus || ''}:${run.argoCd.healthStatus || ''}:${run.argoCd.resourcesHidden ? `1:${run.argoCd.hiddenResourceCount}:${run.argoCd.resourceLimit}` : '0'}:${run.argoCd.error || ''}:${(run.argoCd.resources || []).map((r) => `${r.kind}:${r.name}:${r.syncStatus || ''}:${r.healthStatus || ''}:${r.message || ''}`).join(',')}` : '';
   const tags = run.tags ? Object.entries(run.tags).sort().map(([k, v]) => `${k}=${v}`).join(',') : '';

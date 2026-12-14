@@ -102,12 +102,16 @@
 .jfs-node-hit:focus { outline: none; }
 .jfs-node-hit:focus-visible { outline: 2px solid var(--jfs-primary); outline-offset: 3px; border-radius: 999px; }
 
+.jfs-timeline-row { cursor: pointer; outline: none; }
+.jfs-timeline-row:focus { outline: none; }
+.jfs-timeline-row:focus-visible { outline: 2px solid var(--jfs-primary); outline-offset: 2px; border-radius: 4px; }
+
 .jfs-argo-node-link { cursor: pointer; text-decoration: none; outline: none; }
 .jfs-argo-node-link:hover rect:first-of-type { stroke-width: 2; stroke-opacity: 1; }
 .jfs-argo-node-link:focus-visible rect:first-of-type { stroke: var(--jfs-primary); stroke-width: 2.2; stroke-opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
-  .jfs-rail-running, .jfs-spin-slow, .jfs-node-hit { animation: none !important; transition: none !important; }
+  .jfs-node-hit { transition: none !important; }
 }
 
 /* Header & Filter Toolbar */

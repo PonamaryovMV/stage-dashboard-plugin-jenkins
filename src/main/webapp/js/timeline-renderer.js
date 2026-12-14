@@ -7,90 +7,100 @@
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
 import { formatDuration, shortJobName } from './subway-geometry.js';
 
+function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver) {
+  const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
+  const dsList = Array.isArray(st.downstream) ? st.downstream : [];
+  const isGroup = pbs.length > 0 || dsList.length > 0;
+  const stageDur = Math.max(0, Number(st.durationMillis) || 0);
+  const childRows = [];
+  let maxChildDur = stageDur;
+
+  if (pbs.length > 0 && depth < 4) {
+    let maxPb = 0;
+    const pbInfo = pbs.map((pb) => {
+      const kids = Array.isArray(pb.stages) ? pb.stages : [];
+      const sumKids = kids.reduce((acc, k) => acc + Math.max(0, Number(k.durationMillis) || 0), 0);
+      const dur = Math.max(0, Number(pb.durationMillis) || sumKids);
+      if (dur > maxPb) maxPb = dur;
+      const firstFail = kids.find((k) => ['FAILED', 'ABORTED', 'UNSTABLE'].includes(normalizeStatus(k.status))) || kids[0];
+      return { pb, kids, dur, firstFail };
+    });
+    if (maxPb > maxChildDur) maxChildDur = maxPb;
+    for (const { pb, kids, dur, firstFail } of pbInfo) {
+      const hasComplexKids = kids.length > 1 || kids.some((k) => (k.parallelBranches && k.parallelBranches.length) || (k.downstream && k.downstream.length));
+      childRows.push({
+        label: `↳ ${pb.name || 'parallel'}`,
+        startMs: stageStart,
+        durMs: dur,
+        status: pb.status || (firstFail ? firstFail.status : st.status),
+        kind: hasComplexKids ? 'group' : 'parallel',
+        depth: depth + 1,
+        critical: maxPb > 0 && dur === maxPb && pbs.length > 1,
+        nodeId: firstFail ? firstFail.nodeId : st.nodeId,
+        stageName: firstFail ? firstFail.name : (pb.name || st.name),
+        jobFullName: run.jobFullName || '',
+        buildNumber: run.buildNumber ?? '',
+        errorSummary: firstFail ? firstFail.errorSummary : ''
+      });
+      if (hasComplexKids) {
+        let kidCursor = stageStart;
+        for (const kid of kids) {
+          kidCursor += appendStageGanttRows(run, kid, kidCursor, depth + 2, childRows, safeUrlResolver);
+        }
+      }
+    }
+  }
+
+  if (dsList.length > 0 && depth < 4) {
+    let maxDs = 0;
+    const dsInfo = dsList.map((ds) => {
+      const dur = Math.max(0, Number(ds.durationMillis) || 0);
+      if (dur > maxDs) maxDs = dur;
+      return { ds, dur };
+    });
+    if (maxDs > maxChildDur) maxChildDur = maxDs;
+    for (const { ds, dur } of dsInfo) {
+      const base = ds.displayName || shortJobName(ds.jobFullName);
+      const label = ds.restricted ? '↳ Restricted' : `↳ ${base}${ds.buildNumber ? ` #${ds.buildNumber}` : ''} ↗`;
+      childRows.push({
+        label,
+        startMs: stageStart,
+        durMs: dur,
+        status: ds.status,
+        kind: 'downstream',
+        depth: depth + 1,
+        critical: maxDs > 0 && dur === maxDs && dsList.length > 1,
+        href: !ds.restricted && ds.buildUrl && safeUrlResolver ? safeUrlResolver(ds.buildUrl) : null
+      });
+    }
+  }
+
+  const effectiveDur = Math.max(stageDur, maxChildDur);
+  rows.push({
+    label: depth > 0 ? `↳ ${st.name || 'Stage'}` : (st.name || 'Stage'),
+    startMs: stageStart,
+    durMs: effectiveDur,
+    status: st.status,
+    kind: isGroup ? 'group' : (depth > 0 ? 'parallel' : 'stage'),
+    depth,
+    nodeId: st.nodeId || '',
+    stageName: st.name || 'Stage',
+    jobFullName: run.jobFullName || '',
+    buildNumber: run.buildNumber ?? '',
+    errorSummary: st.errorSummary || '',
+    nodeName: st.nodeName || ''
+  });
+  for (const cr of childRows) rows.push(cr);
+  return effectiveDur;
+}
+
 function buildGanttRows(run, safeUrlResolver) {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   const rows = [];
   let cursorMs = 0;
-
   for (const st of stages) {
-    const stageStart = cursorMs;
-    const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
-    const dsList = Array.isArray(st.downstream) ? st.downstream : [];
-    const isGroup = pbs.length > 0 || dsList.length > 0;
-    const stageDur = Math.max(0, Number(st.durationMillis) || 0);
-
-    let maxChildDur = stageDur;
-    const childRows = [];
-
-    if (pbs.length > 0) {
-      let maxPb = 0;
-      const pbInfo = pbs.map((pb) => {
-        const kids = Array.isArray(pb.stages) ? pb.stages : [];
-        const sumKids = kids.reduce((acc, k) => acc + Math.max(0, Number(k.durationMillis) || 0), 0);
-        const dur = Math.max(0, Number(pb.durationMillis) || sumKids);
-        if (dur > maxPb) maxPb = dur;
-        const firstFail = kids.find((k) => ['FAILED', 'ABORTED', 'UNSTABLE'].includes(normalizeStatus(k.status))) || kids[0];
-        return { pb, dur, firstFail };
-      });
-      if (maxPb > maxChildDur) maxChildDur = maxPb;
-      for (const { pb, dur, firstFail } of pbInfo) {
-        childRows.push({
-          label: `↳ ${pb.name || 'parallel'}`,
-          startMs: stageStart,
-          durMs: dur,
-          status: pb.status || (firstFail ? firstFail.status : st.status),
-          kind: 'parallel',
-          critical: maxPb > 0 && dur === maxPb && pbs.length > 1,
-          nodeId: firstFail ? firstFail.nodeId : st.nodeId,
-          stageName: firstFail ? firstFail.name : (pb.name || st.name),
-          jobFullName: run.jobFullName || '',
-          buildNumber: run.buildNumber ?? '',
-          errorSummary: firstFail ? firstFail.errorSummary : ''
-        });
-      }
-    }
-
-    if (dsList.length > 0) {
-      let maxDs = 0;
-      const dsInfo = dsList.map((ds) => {
-        const dur = Math.max(0, Number(ds.durationMillis) || 0);
-        if (dur > maxDs) maxDs = dur;
-        return { ds, dur };
-      });
-      if (maxDs > maxChildDur) maxChildDur = maxDs;
-      for (const { ds, dur } of dsInfo) {
-        const base = ds.displayName || shortJobName(ds.jobFullName);
-        const label = ds.restricted ? '↳ Restricted' : `↳ ${base}${ds.buildNumber ? ` #${ds.buildNumber}` : ''} ↗`;
-        childRows.push({
-          label,
-          startMs: stageStart,
-          durMs: dur,
-          status: ds.status,
-          kind: 'downstream',
-          critical: maxDs > 0 && dur === maxDs && dsList.length > 1,
-          href: !ds.restricted && ds.buildUrl && safeUrlResolver ? safeUrlResolver(ds.buildUrl) : null
-        });
-      }
-    }
-
-    const effectiveDur = Math.max(stageDur, maxChildDur);
-    rows.push({
-      label: st.name || 'Stage',
-      startMs: stageStart,
-      durMs: effectiveDur,
-      status: st.status,
-      kind: isGroup ? 'group' : 'stage',
-      nodeId: st.nodeId || '',
-      stageName: st.name || 'Stage',
-      jobFullName: run.jobFullName || '',
-      buildNumber: run.buildNumber ?? '',
-      errorSummary: st.errorSummary || '',
-      nodeName: st.nodeName || ''
-    });
-    for (const cr of childRows) rows.push(cr);
-    cursorMs += effectiveDur;
+    cursorMs += appendStageGanttRows(run, st, cursorMs, 0, rows, safeUrlResolver);
   }
-
   const totalMs = Math.max(Number(run && run.durationMillis) || 0, cursorMs, 1000);
   return { rows, totalMs };
 }
@@ -144,7 +154,9 @@ export function renderTimelineSvg(run, safeUrlResolver) {
     const durText = formatDuration(r.durMs);
     const tip = [r.label, st, durText, r.nodeName ? `node: ${r.nodeName}` : '', r.errorSummary || ''].filter(Boolean).join(' · ');
 
-    let rowContent = `<text x="${isChild ? 18 : 8}" y="${y + 18}" fill="${labelCol}" font-size="${isChild ? '11' : '11.5'}" font-weight="${isGroup || !isChild ? '600' : '500'}">${escapeXml(labelTrim)}</text>`;
+    const labelX = 8 + Math.min(3, r.depth || (isChild ? 1 : 0)) * 12;
+    let rowContent = `<rect x="0" y="${y}" width="${svgW}" height="${rowH}" rx="4" fill="transparent"/>`
+      + `<text x="${labelX}" y="${y + 18}" fill="${labelCol}" font-size="${isChild ? '11' : '11.5'}" font-weight="${isGroup || !isChild ? '600' : '500'}">${escapeXml(labelTrim)}</text>`;
     if (isGroup) {
       rowContent += `<rect x="${barX}" y="${y + 9}" width="${barW}" height="10" rx="5" fill="${col}" fill-opacity="0.22" stroke="${col}" stroke-opacity="0.55" stroke-width="1"/>
         <text x="${barX + barW + 8}" y="${y + 18}" fill="${col}" font-size="10.5" class="jfs-tabular" font-family="var(--jfs-font-mono)" font-weight="600">${escapeXml(durText)}</text>`;
@@ -156,9 +168,9 @@ export function renderTimelineSvg(run, safeUrlResolver) {
     }
 
     if (r.href) {
-      rowsSvg += `<a href="${escapeXml(r.href)}" target="_blank" rel="noopener noreferrer" data-tip="${escapeXml(tip)}">${rowContent}</a>`;
+      rowsSvg += `<a class="jfs-timeline-row" href="${escapeXml(r.href)}" target="_blank" rel="noopener noreferrer" data-tip="${escapeXml(tip)}">${rowContent}</a>`;
     } else if (r.nodeId) {
-      rowsSvg += `<g class="jfs-node-hit" data-stage-node="1" data-job="${escapeXml(r.jobFullName)}" data-build="${escapeXml(r.buildNumber)}" data-node-id="${escapeXml(r.nodeId)}" data-stage-name="${escapeXml(r.stageName)}" data-stage-status="${st}" data-stage-duration="${escapeXml(durText)}" data-error-summary="${escapeXml(r.errorSummary || '')}" data-tip="${escapeXml(tip)}" role="button" tabindex="0">${rowContent}</g>`;
+      rowsSvg += `<g class="jfs-timeline-row" data-stage-node="1" data-job="${escapeXml(r.jobFullName)}" data-build="${escapeXml(r.buildNumber)}" data-node-id="${escapeXml(r.nodeId)}" data-stage-name="${escapeXml(r.stageName)}" data-stage-status="${st}" data-stage-duration="${escapeXml(durText)}" data-error-summary="${escapeXml(r.errorSummary || '')}" data-tip="${escapeXml(tip)}" role="button" tabindex="0">${rowContent}</g>`;
     } else {
       rowsSvg += `<g data-tip="${escapeXml(tip)}">${rowContent}</g>`;
     }

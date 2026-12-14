@@ -216,6 +216,70 @@ public class StageTreeExtractorTest {
         assertEquals(2, parallelChecks.toJson().getJSONArray("parallelBranches").size());
     }
 
+    @Test
+    public void extractsNestedParallelBranchesWithSequentialBuildAndScaDownstream() throws Exception {
+        WorkflowJob scaJob = j.createProject(WorkflowJob.class, "secure-helm");
+        scaJob.setDefinition(new CpsFlowDefinition(
+                "stage('Trivy Scan') { echo 'scan ok' }\n",
+                true));
+
+        WorkflowJob job = j.createProject(WorkflowJob.class, "nested-parallel-job");
+        job.setDefinition(new CpsFlowDefinition(
+                "pipeline {\n"
+                        + "  agent none\n"
+                        + "  stages {\n"
+                        + "    stage('Build SCA SAST') {\n"
+                        + "      parallel {\n"
+                        + "        stage('Build') {\n"
+                        + "          steps {\n"
+                        + "            script {\n"
+                        + "              def tasks = [:]\n"
+                        + "              ['apiservice', 'dbmigrator'].each { img ->\n"
+                        + "                tasks[img] = {\n"
+                        + "                  stage(\"Build: ${img}\") { echo \"build ${img}\" }\n"
+                        + "                  stage(\"SCA: ${img}\") { build job: 'secure-helm', wait: true }\n"
+                        + "                }\n"
+                        + "              }\n"
+                        + "              parallel tasks\n"
+                        + "            }\n"
+                        + "          }\n"
+                        + "        }\n"
+                        + "        stage('SAST') { steps { echo 'sast ok' } }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "  }\n"
+                        + "}\n",
+                true));
+
+        WorkflowRun run = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        RunGraphDto graph = DownstreamStageAssembler.assembleRunGraph(run, "", 2);
+        assertEquals(1, graph.getStages().size());
+
+        StageNodeDto top = graph.getStages().get(0);
+        assertEquals("Build SCA SAST", top.getName());
+        assertEquals(2, top.getParallelBranches().size());
+
+        Map<String, ParallelBranchDto> topBranches = top.getParallelBranches().stream()
+                .collect(Collectors.toMap(ParallelBranchDto::getName, b -> b));
+        StageNodeDto buildStage = topBranches.get("Build").getStages().get(0);
+        assertEquals("Build", buildStage.getName());
+        assertEquals(2, buildStage.getParallelBranches().size());
+
+        Map<String, ParallelBranchDto> imgBranches = buildStage.getParallelBranches().stream()
+                .collect(Collectors.toMap(ParallelBranchDto::getName, b -> b));
+        List<StageNodeDto> apiStages = imgBranches.get("apiservice").getStages();
+        assertEquals(List.of("Build: apiservice", "SCA: apiservice"),
+                apiStages.stream().map(StageNodeDto::getName).collect(Collectors.toList()));
+        assertEquals(1, apiStages.get(1).getDownstream().size());
+        assertEquals("secure-helm", apiStages.get(1).getDownstream().get(0).getJobFullName());
+        assertEquals("sca", apiStages.get(1).getIconHint());
+
+        List<StageNodeDto> dbStages = imgBranches.get("dbmigrator").getStages();
+        assertEquals(List.of("Build: dbmigrator", "SCA: dbmigrator"),
+                dbStages.stream().map(StageNodeDto::getName).collect(Collectors.toList()));
+        assertEquals(1, dbStages.get(1).getDownstream().size());
+    }
+
     private static Map<String, StageNodeDto> toMap(List<StageNodeDto> stages) {
         return stages.stream().collect(Collectors.toMap(StageNodeDto::getName, s -> s));
     }

@@ -12,6 +12,8 @@ export const ARC_R = 22;
 export const FORK_SPAN = ARC_R * 2;
 export const DELTA_DOWNSTREAM = 84;
 export const PARALLEL_STEP = 78;
+export const HALF_ROW = PARALLEL_STEP / 2;
+export const MAX_NEST_DEPTH = 5;
 
 export function formatDuration(ms) {
   if (ms === null || ms === undefined || ms < 0) return '—';
@@ -77,6 +79,18 @@ export function parallelOffsets(count) {
   return out;
 }
 
+export function stageHasIssue(stage) {
+  if (!stage) return false;
+  const isErr = (s) => s === 'FAILED' || s === 'ABORTED' || s === 'UNSTABLE';
+  if (isErr(normalizeStatus(stage.status))) return true;
+  const pbs = Array.isArray(stage.parallelBranches) ? stage.parallelBranches : [];
+  if (pbs.some((b) => isErr(normalizeStatus(b.status)) || (b.stages || []).some((c) => stageHasIssue(c)))) {
+    return true;
+  }
+  const dsList = Array.isArray(stage.downstream) ? stage.downstream : [];
+  return dsList.some((d) => isErr(normalizeStatus(d.status)));
+}
+
 export function isHubExpanded(runUid, stage, idx, hubOverrides, hubMode = 'auto') {
   const hubKey = `${runUid}::${stage.nodeId || idx}`;
   if (hubOverrides && hubOverrides.has(hubKey)) return hubOverrides.get(hubKey);
@@ -86,9 +100,7 @@ export function isHubExpanded(runUid, stage, idx, hubOverrides, hubMode = 'auto'
   const pbs = Array.isArray(stage.parallelBranches) ? stage.parallelBranches : [];
   const dsList = Array.isArray(stage.downstream) ? stage.downstream : [];
   if (hubMode === 'failed') {
-    const isErr = (s) => s === 'FAILED' || s === 'ABORTED' || s === 'UNSTABLE';
-    return isErr(st) || pbs.some((b) => isErr(normalizeStatus(b.status)) || (b.stages || []).some((c) => isErr(normalizeStatus(c.status))))
-      || dsList.some((d) => isErr(normalizeStatus(d.status)));
+    return stageHasIssue(stage);
   }
   if (pbs.length > 0) return true;
   if (st === 'FAILED' || st === 'ABORTED' || st === 'UNSTABLE' || st === 'RUNNING') return true;
@@ -133,17 +145,179 @@ export function computeBranchColumns(tracks, badgeEndX) {
   const maxCols = Math.max(0, ...tracks.map((t) => t.stages.length));
   if (maxCols === 0) return { colX: [], trackEndX: badgeEndX + 24 };
   const colX = [];
-  const firstPad = Math.max(34, ...tracks.map((t) => (t.stages[0]
-    ? Math.round(stageLabelSpan(t.stages[0].name, t.stages[0].note) / 2) + 8 : 34)));
+  const firstPad = Math.max(34, ...tracks.map((t) => {
+    const sl = t.stageLayouts && t.stageLayouts[0];
+    if (sl) return sl.leftPad;
+    return t.stages[0] ? Math.round(stageLabelSpan(t.stages[0].name, t.stages[0].note) / 2) + 8 : 34;
+  }));
   colX.push(badgeEndX + firstPad);
   for (let c = 1; c < maxCols; c += 1) {
-    const step = Math.max(82, ...tracks.map((t) => (t.stages[c] && t.stages[c - 1]
-      ? stepBetweenNames(t.stages[c - 1].name, t.stages[c].name, 0, t.stages[c - 1].note, t.stages[c].note) : 82)));
+    const step = Math.max(82, ...tracks.map((t) => {
+      if (!t.stages[c] || !t.stages[c - 1]) return 82;
+      const prevL = t.stageLayouts && t.stageLayouts[c - 1];
+      const curL = t.stageLayouts && t.stageLayouts[c];
+      if (prevL && prevL.expanded) {
+        return prevL.rightPad + (curL ? curL.leftPad : 40) + 12;
+      }
+      return stepBetweenNames(t.stages[c - 1].name, t.stages[c].name, 0, t.stages[c - 1].note, t.stages[c].note);
+    }));
     colX.push(colX[c - 1] + step);
   }
-  const tailPad = Math.max(28, ...tracks.map((t) => {
-    const last = t.stages[t.stages.length - 1];
-    return last ? Math.round(stageLabelSpan(last.name, last.note) / 2) + 8 : 28;
-  }));
-  return { colX, trackEndX: colX[colX.length - 1] + tailPad };
+  let trackEndX = badgeEndX + 24;
+  for (const t of tracks) {
+    if (!t.stages.length) continue;
+    const lastIdx = t.stages.length - 1;
+    const lastL = t.stageLayouts && t.stageLayouts[lastIdx];
+    const tailPad = lastL
+      ? lastL.rightPad
+      : Math.round(stageLabelSpan(t.stages[lastIdx].name, t.stages[lastIdx].note) / 2) + 8;
+    const endX = colX[lastIdx] + tailPad;
+    if (endX > trackEndX) trackEndX = endX;
+  }
+  return { colX, trackEndX };
+}
+
+export function buildParallelTrackDescriptors(run, parallelBranches) {
+  const pbs = Array.isArray(parallelBranches) ? parallelBranches : [];
+  return pbs.map((pb) => {
+    const childStages = Array.isArray(pb.stages) ? pb.stages : [];
+    return {
+      kind: 'parallel',
+      label: pb.name || 'parallel',
+      status: pb.status ? normalizeStatus(pb.status) : worstStatus(childStages),
+      durationMillis: pb.durationMillis,
+      buildUrl: null,
+      restricted: false,
+      jobFullName: run.jobFullName || '',
+      buildNumber: run.buildNumber ?? '',
+      stages: childStages,
+      showAllNames: true
+    };
+  });
+}
+
+export function buildDownstreamTrackDescriptors(downstream) {
+  const dsList = Array.isArray(downstream) ? downstream : [];
+  return dsList.map((ds) => {
+    const baseName = ds.displayName || shortJobName(ds.jobFullName);
+    const label = ds.restricted
+      ? 'Restricted'
+      : `↳ ${baseName}${ds.buildNumber ? ` #${ds.buildNumber}` : ''} ↗`;
+    return {
+      kind: 'downstream',
+      label,
+      status: ds.status,
+      durationMillis: ds.durationMillis,
+      buildUrl: ds.buildUrl,
+      restricted: Boolean(ds.restricted),
+      jobFullName: ds.jobFullName || '',
+      buildNumber: ds.buildNumber ?? '',
+      stages: Array.isArray(ds.stages) ? ds.stages : [],
+      showAllNames: false
+    };
+  });
+}
+
+export function stackTrackOffsets(measuredTracks, isTopLevel = false) {
+  const n = measuredTracks.length;
+  if (n === 0) return { dys: [], above: HALF_ROW, below: HALF_ROW };
+  if (n === 1) {
+    const t = measuredTracks[0];
+    if (isTopLevel) {
+      const dy = Math.max(DELTA_DOWNSTREAM, t.above + 12);
+      return { dys: [dy], above: HALF_ROW, below: dy + t.below };
+    }
+    return { dys: [0], above: t.above, below: t.below };
+  }
+  if (n === 2 && measuredTracks[0].below <= 50 && measuredTracks[1].above <= 50) {
+    const d0 = -50;
+    const d1 = 50;
+    return {
+      dys: [d0, d1],
+      above: Math.max(HALF_ROW, -d0 + measuredTracks[0].above),
+      below: Math.max(HALF_ROW, d1 + measuredTracks[1].below)
+    };
+  }
+  const totalH = measuredTracks.reduce((sum, t) => sum + t.above + t.below, 0);
+  let cur = -totalH / 2;
+  const dys = [];
+  let maxAbove = HALF_ROW;
+  let maxBelow = HALF_ROW;
+  for (const t of measuredTracks) {
+    const dy = Math.round(cur + t.above);
+    dys.push(dy);
+    cur += t.above + t.below;
+    if (-dy + t.above > maxAbove) maxAbove = -dy + t.above;
+    if (dy + t.below > maxBelow) maxBelow = dy + t.below;
+  }
+  return { dys, above: maxAbove, below: maxBelow };
+}
+
+export function measureStageLayout(stage, fallbackKey, ctx, depth) {
+  const pbs = Array.isArray(stage.parallelBranches) ? stage.parallelBranches : [];
+  const ds = Array.isArray(stage.downstream) ? stage.downstream : [];
+  const isHub = depth < MAX_NEST_DEPTH && (pbs.length > 0 || ds.length > 0);
+  const expanded = isHub && isHubExpanded(ctx.run.uid, stage, fallbackKey, ctx.hubOverrides, ctx.hubMode);
+  const noteAbove = (stage.note && (stage.note.text || stage.note.title)) ? 42 : 0;
+  const halfSpan = Math.round(stageLabelSpan(stage.name, stage.note) / 2);
+
+  if (!expanded) {
+    const pad = halfSpan + (isHub ? 12 : 8);
+    return {
+      isHub,
+      expanded: false,
+      above: HALF_ROW + noteAbove,
+      below: HALF_ROW,
+      leftPad: pad,
+      rightPad: pad,
+      subGroup: null
+    };
+  }
+
+  const subTracks = [
+    ...buildParallelTrackDescriptors(ctx.run, pbs),
+    ...buildDownstreamTrackDescriptors(ds)
+  ];
+  const subGroup = measureTrackGroup(subTracks, ctx, depth + 1, false);
+  const hubRightOffset = 20;
+  const trackStartOffset = hubRightOffset + FORK_SPAN;
+  const badgeEndOffset = trackStartOffset + 6 + subGroup.badgeW;
+  const { colX: relColX, trackEndX: relTrackEndX } = computeBranchColumns(subGroup.tracks, badgeEndOffset);
+  const relJoinX = relTrackEndX + FORK_SPAN;
+
+  return {
+    isHub: true,
+    expanded: true,
+    above: Math.max(HALF_ROW + noteAbove, subGroup.above),
+    below: Math.max(HALF_ROW, subGroup.below),
+    leftPad: Math.max(halfSpan + 12, 34),
+    rightPad: relJoinX,
+    subGroup: {
+      ...subGroup,
+      relColX,
+      relTrackEndX,
+      relJoinX
+    }
+  };
+}
+
+export function measureTrackGroup(trackDescriptors, ctx, depth, isTopLevel = false) {
+  const maxLabelLen = Math.max(10, ...trackDescriptors.map((t) => Math.min(26, t.label.length)));
+  const badgeW = Math.max(104, Math.min(188, Math.round(maxLabelLen * 6.5 + 18)));
+  const measured = trackDescriptors.map((t, tIdx) => {
+    const stageLayouts = t.stages.map((cs, sIdx) =>
+      measureStageLayout(cs, `${depth}:${tIdx}:${sIdx}`, ctx, depth));
+    let above = HALF_ROW;
+    let below = HALF_ROW;
+    for (const sl of stageLayouts) {
+      if (sl.above > above) above = sl.above;
+      if (sl.below > below) below = sl.below;
+    }
+    return { ...t, stageLayouts, above, below };
+  });
+  const { dys, above, below } = stackTrackOffsets(measured, isTopLevel);
+  for (let i = 0; i < measured.length; i += 1) {
+    measured[i].dy = dys[i];
+  }
+  return { tracks: measured, badgeW, above, below };
 }
