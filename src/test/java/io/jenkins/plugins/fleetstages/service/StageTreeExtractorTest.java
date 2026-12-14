@@ -62,10 +62,10 @@ public class StageTreeExtractorTest {
 
         List<StageNodeDto> stages = graph.getStages();
         assertEquals(
-                List.of("Checkout", "HELM", "Build", "Verify limits", "UnitTest"),
+                List.of("Checkout", "HELM", "Build", "Verify limits", "UnitTest", "Post Actions"),
                 stages.stream().map(StageNodeDto::getName).collect(Collectors.toList()));
         assertEquals(
-                List.of("git", "helm", "build", "shield", "test"),
+                List.of("git", "helm", "build", "shield", "test", "default"),
                 stages.stream().map(StageNodeDto::getIconHint).collect(Collectors.toList()));
         for (StageNodeDto stage : stages) {
             assertEquals("SUCCESS", stage.getStatus());
@@ -278,6 +278,75 @@ public class StageTreeExtractorTest {
         assertEquals(List.of("Build: dbmigrator", "SCA: dbmigrator"),
                 dbStages.stream().map(StageNodeDto::getName).collect(Collectors.toList()));
         assertEquals(1, dbStages.get(1).getDownstream().size());
+    }
+
+    @Test
+    public void caughtErrorInUnstableStageDoesNotMarkStageFailed() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "caught-error-unstable-job");
+        job.setDefinition(new CpsFlowDefinition(
+                "pipeline {\n"
+                        + "  agent none\n"
+                        + "  stages {\n"
+                        + "    stage('CatchError Unstable') {\n"
+                        + "      steps {\n"
+                        + "        catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE', message: 'Non-fatal lint') {\n"
+                        + "          error('lint failed')\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "    stage('Quality Gate') {\n"
+                        + "      steps {\n"
+                        + "        catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {\n"
+                        + "          error('quality gate warning')\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "    stage('TryCatch Unstable') {\n"
+                        + "      steps {\n"
+                        + "        script {\n"
+                        + "          try {\n"
+                        + "            error('transient check')\n"
+                        + "          } catch (Exception e) {\n"
+                        + "            unstable('warned after catch')\n"
+                        + "          }\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "    stage('TryCatch Swallowed') {\n"
+                        + "      steps {\n"
+                        + "        script {\n"
+                        + "          try {\n"
+                        + "            error('ignored')\n"
+                        + "          } catch (Exception e) {\n"
+                        + "            echo 'recovered'\n"
+                        + "          }\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "    stage('CatchError Failed') {\n"
+                        + "      steps {\n"
+                        + "        catchError(buildResult: 'FAILURE', stageResult: 'FAILURE', message: 'Fatal caught') {\n"
+                        + "          error('fatal')\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "  }\n"
+                        + "}\n",
+                true));
+
+        WorkflowRun run = j.assertBuildStatus(Result.FAILURE, job.scheduleBuild2(0));
+        Map<String, StageNodeDto> byName = toMap(StageTreeExtractor.extractStages(run));
+
+        assertEquals("UNSTABLE", byName.get("CatchError Unstable").getStatus());
+        assertEquals("Non-fatal lint", byName.get("CatchError Unstable").getErrorSummary());
+        assertEquals("UNSTABLE", byName.get("Quality Gate").getStatus());
+        assertEquals("quality gate warning", byName.get("Quality Gate").getErrorSummary());
+        assertEquals("UNSTABLE", byName.get("TryCatch Unstable").getStatus());
+        assertEquals("warned after catch", byName.get("TryCatch Unstable").getErrorSummary());
+        assertEquals("SUCCESS", byName.get("TryCatch Swallowed").getStatus());
+        assertNull(byName.get("TryCatch Swallowed").getErrorSummary());
+        assertEquals("FAILED", byName.get("CatchError Failed").getStatus());
+        assertEquals("Fatal caught", byName.get("CatchError Failed").getErrorSummary());
     }
 
     private static Map<String, StageNodeDto> toMap(List<StageNodeDto> stages) {

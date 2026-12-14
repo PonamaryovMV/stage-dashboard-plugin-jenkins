@@ -7,6 +7,7 @@ import hudson.security.ACL;
 import hudson.util.FormValidation;
 import io.jenkins.plugins.fleetstages.config.ArgoClusterConfig;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
+import io.jenkins.plugins.fleetstages.index.FleetEventBus;
 import io.jenkins.plugins.fleetstages.model.ArgoResourceNodeDto;
 import io.jenkins.plugins.fleetstages.model.ArgoStatusDto;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
@@ -23,7 +24,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLHandshakeException;
@@ -41,14 +45,31 @@ import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 public final class ArgoCdService {
 
     public static final long DEFAULT_CACHE_TTL_MILLIS = 15_000L;
+    private static final long CIRCUIT_OPEN_MILLIS = 30_000L;
+    private static final int MAX_CACHE_ENTRIES = 500;
     private static final Logger LOGGER = Logger.getLogger(ArgoCdService.class.getName());
-    private static final ConcurrentHashMap<String, CacheEntry> CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, CacheEntry> CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
+                    return size() > MAX_CACHE_ENTRIES;
+                }
+            });
+    private static final ConcurrentHashMap<String, CompletableFuture<ArgoStatusDto>> IN_FLIGHT = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> CIRCUIT_OPEN_UNTIL = new ConcurrentHashMap<>();
+    private static final ExecutorService REFRESH_EXECUTOR = Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "fleet-stages-argocd-refresh");
+        t.setDaemon(true);
+        return t;
+    });
 
     private ArgoCdService() {
     }
 
     public static void clearCache() {
         CACHE.clear();
+        IN_FLIGHT.clear();
+        CIRCUIT_OPEN_UNTIL.clear();
     }
 
     /**
@@ -248,11 +269,62 @@ public final class ArgoCdService {
             return cached.value;
         }
 
+        String circuitKey = cluster.getServerUrl();
+        Long openUntil = CIRCUIT_OPEN_UNTIL.get(circuitKey);
+        if (openUntil != null && now < openUntil) {
+            if (cached != null) {
+                return cached.value;
+            }
+            return errorDto(normalizedApps, cluster, "Argo CD circuit breaker open (cluster temporarily unreachable)");
+        }
+
         String token = resolveBearerToken(cluster.getCredentialsId(), contextRun);
-        ArgoStatusDto fresh = queryArgoCluster(
-                cluster, rootApps, normalizedApps, childAppFilter, hideOverLimit, maxChildResources, token);
-        CACHE.put(cacheKey, new CacheEntry(fresh, System.currentTimeMillis()));
-        return fresh;
+        String eventScope = (contextRun != null && contextRun.getParent() != null)
+                ? contextRun.getParent().getFullName() : "";
+
+        // Stale-While-Revalidate: return stale cached value immediately and refresh in background.
+        if (cached != null) {
+            triggerRefreshAsync(
+                    cacheKey, circuitKey, eventScope, cluster, rootApps, normalizedApps,
+                    childAppFilter, hideOverLimit, maxChildResources, token);
+            return cached.value;
+        }
+
+        // Cold cache miss: single-flight deduplication across concurrent requests.
+        CompletableFuture<ArgoStatusDto> future = triggerRefreshAsync(
+                cacheKey, circuitKey, eventScope, cluster, rootApps, normalizedApps,
+                childAppFilter, hideOverLimit, maxChildResources, token);
+        return future.join();
+    }
+
+    private static CompletableFuture<ArgoStatusDto> triggerRefreshAsync(
+            String cacheKey,
+            String circuitKey,
+            String eventScope,
+            ArgoClusterConfig cluster,
+            List<String> rootApps,
+            String normalizedApps,
+            Set<String> childAppFilter,
+            boolean hideOverLimit,
+            int maxChildResources,
+            String token) {
+        return IN_FLIGHT.computeIfAbsent(cacheKey, k -> CompletableFuture.supplyAsync(() -> {
+            try {
+                ArgoStatusDto fresh = queryArgoCluster(
+                        cluster, rootApps, normalizedApps, childAppFilter, hideOverLimit, maxChildResources, token);
+                if (fresh != null && fresh.getError() != null
+                        && (fresh.getResources() == null || fresh.getResources().isEmpty())) {
+                    CIRCUIT_OPEN_UNTIL.put(circuitKey, System.currentTimeMillis() + CIRCUIT_OPEN_MILLIS);
+                } else {
+                    CIRCUIT_OPEN_UNTIL.remove(circuitKey);
+                }
+                CACHE.put(cacheKey, new CacheEntry(fresh, System.currentTimeMillis()));
+                FleetEventBus.get().publish(eventScope);
+                return fresh;
+            } finally {
+                IN_FLIGHT.remove(cacheKey);
+            }
+        }, REFRESH_EXECUTOR));
     }
 
     private static String resolveBearerToken(String credentialsId, Run<?, ?> contextRun) {
@@ -392,7 +464,7 @@ public final class ArgoCdService {
         int matchedCount = 0;
 
         for (ArgoResourceNodeDto childApp : childApps) {
-            if ((!filteredSelection && fetchedChildren >= ArgoAppTreeMerger.MAX_CHILD_APPS)
+            if (fetchedChildren >= ArgoAppTreeMerger.MAX_CHILD_APPS
                     || mergedByKey.size() >= ArgoJsonParser.MAX_RESOURCE_NODES) {
                 break;
             }

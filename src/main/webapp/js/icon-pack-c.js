@@ -206,3 +206,14 @@ export function renderHubNode(opts) {
     ${out}${durSvg}${!expanded ? renderReasonPill(x, y, 18, col, errorSummary) : ''}
   </g>`;
 }
+
+export function renderTerminalNode(x, y, label, kind) {
+  const glyph = kind === 'start'
+    ? `<polygon points="${x - 2},${y - 3.2} ${x + 3.4},${y} ${x - 2},${y + 3.2}" fill="var(--jfs-muted)"/>`
+    : `<rect x="${x - 2.6}" y="${y - 2.6}" width="5.2" height="5.2" rx="1" fill="var(--jfs-muted)"/>`;
+  return `<g data-tip="${escapeXml(label)}">
+    <text x="${x}" y="${y - 14}" text-anchor="middle" fill="var(--jfs-muted)" font-size="10" font-weight="600">${escapeXml(label)}</text>
+    <circle cx="${x}" cy="${y}" r="8" fill="var(--jfs-card)" stroke="var(--jfs-border)" stroke-width="2"/>
+    ${glyph}
+  </g>`;
+}

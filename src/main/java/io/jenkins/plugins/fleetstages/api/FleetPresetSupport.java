@@ -5,6 +5,7 @@ import hudson.model.User;
 import io.jenkins.plugins.fleetstages.config.FleetStagesUserProperty;
 import io.jenkins.plugins.fleetstages.index.FleetEventBus;
 import io.jenkins.plugins.fleetstages.index.FleetEventBus.Subscription;
+import io.jenkins.plugins.fleetstages.index.QueueRunCollector;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.SavedFilterPresetDto;
 import java.io.IOException;
@@ -137,7 +138,7 @@ final class FleetPresetSupport {
             return Collections.emptyList();
         }
         List<String> out = new ArrayList<>();
-        for (String tok : splitQueryTokens(rawQuery.trim())) {
+        for (String tok : QueueRunCollector.splitTokens(rawQuery.trim())) {
             String lower = tok.toLowerCase(Locale.ROOT);
             if (lower.startsWith("-status:") || lower.startsWith("!status:")) {
                 continue;
@@ -153,41 +154,8 @@ final class FleetPresetSupport {
         return out;
     }
 
-    private static List<String> splitQueryTokens(String input) {
-        List<String> out = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        boolean inQuotes = false;
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c == '"') {
-                inQuotes = !inQuotes;
-            } else if (!inQuotes && Character.isWhitespace(c)) {
-                if (cur.length() > 0) {
-                    out.add(cur.toString());
-                    cur.setLength(0);
-                }
-            } else {
-                cur.append(c);
-            }
-        }
-        if (cur.length() > 0) {
-            out.add(cur.toString());
-        }
-        return out;
-    }
-
     static boolean isStartedByUser(List<? extends Cause> causes, String userId) {
-        if (userId == null || userId.isBlank() || causes == null || causes.isEmpty()) {
-            return false;
-        }
-        for (Cause cause : causes) {
-            if (cause instanceof Cause.UserIdCause) {
-                if (userId.equals(((Cause.UserIdCause) cause).getUserId())) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return QueueRunCollector.isStartedByUser(causes, userId);
     }
 
     static HttpResponse getPresetsResponse() {
@@ -267,6 +235,13 @@ final class FleetPresetSupport {
         return jsonResponse(status, err.toString());
     }
 
+    static HttpResponse notModifiedResponse() {
+        return (req, rsp, node) -> {
+            rsp.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+            rsp.setHeader("Cache-Control", "no-store");
+        };
+    }
+
     static HttpResponse jsonResponse(int status, String jsonBody) {
         return (req, rsp, node) -> {
             rsp.setStatus(status);
@@ -294,8 +269,13 @@ final class FleetPresetSupport {
 
             long deadline = System.currentTimeMillis() + 120_000L;
             try (Subscription sub = FleetEventBus.get().subscribe()) {
-                while (System.currentTimeMillis() < deadline && !Thread.currentThread().isInterrupted()) {
+                while (System.currentTimeMillis() < deadline
+                        && !sub.isClosed()
+                        && !Thread.currentThread().isInterrupted()) {
                     String ev = sub.poll(15, TimeUnit.SECONDS);
+                    if (sub.isClosed()) {
+                        break;
+                    }
                     if (ev != null) {
                         if (matchesEventScope(scopePrefix, ev)) {
                             String msg = "event: update\ndata: {\"ts\":"

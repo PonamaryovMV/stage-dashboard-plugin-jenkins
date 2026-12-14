@@ -144,5 +144,17 @@ public class FleetRunIndexTest {
         assertEquals(1, index.getRecentRuns(ac, null, null, "fp2", 10).size());
         assertEquals(2, index.getRecentRuns(ac, null, null, "#1", 10).size());
         assertEquals(0, index.getRecentRuns(ac, null, null, "nonexistent", 10).size());
+
+        // latestPerJob deduplicates multiple builds of the same job
+        j.assertBuildStatusSuccess(app1.scheduleBuild2(0));
+        List<RunRef> allRuns = index.getRecentRuns(ac, null, null, null, 10, false);
+        assertEquals(3, allRuns.size());
+        List<RunRef> latestOnly = index.getRecentRuns(ac, null, null, null, 10, true);
+        assertEquals(2, latestOnly.size());
+        assertEquals(2, latestOnly.stream().filter(r -> "orders-api".equals(r.getAppName())).findFirst().orElseThrow().getBuildNumber());
+
+        // ReDoS protection: catastrophic regex terminates safely without hanging
+        QueueRunCollector.SearchMatcher redos = QueueRunCollector.compileSearch("regex:(a+)+$");
+        assertFalse(redos.matches("a".repeat(35) + "!", "fp", "AC/fp/app", 1, null, "SUCCESS"));
     }
 }

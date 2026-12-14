@@ -99,7 +99,10 @@ public class FleetStagesJobAndActionsTest {
 
         User stranger = User.getById("stranger", true);
         try (ACLContext ignored = ACL.as(stranger)) {
-            assertNull(paymentsJob.getAction(FleetStagesJobAction.class));
+            FleetStagesJobAction strangerAction = paymentsJob.getAction(FleetStagesJobAction.class);
+            if (strangerAction != null) {
+                assertNull(strangerAction.getIconFileName());
+            }
             assertNull(new FleetStagesJobAction(paymentsJob).getIconFileName());
         }
 

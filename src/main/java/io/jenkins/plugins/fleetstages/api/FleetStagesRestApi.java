@@ -12,7 +12,9 @@ import hudson.model.queue.QueueTaskFuture;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
+import io.jenkins.plugins.fleetstages.index.FleetEventBus;
 import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
+import io.jenkins.plugins.fleetstages.index.GraphCache;
 import io.jenkins.plugins.fleetstages.index.RunRef;
 import io.jenkins.plugins.fleetstages.model.FailureClusterDto;
 import io.jenkins.plugins.fleetstages.model.FleetRunsResponse;
@@ -27,8 +29,10 @@ import io.jenkins.plugins.fleetstages.service.StageTreeExtractor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.logging.Level;
@@ -91,10 +95,18 @@ public class FleetStagesRestApi {
             @QueryParameter String tag,
             @QueryParameter String tagMode,
             @QueryParameter boolean mine,
+            @QueryParameter boolean latestPerJob,
+            @QueryParameter(fixEmpty = true) Long sinceRev,
+            @QueryParameter String includeI18n,
             @QueryParameter(fixEmpty = true) Integer limit,
             @QueryParameter(fixEmpty = true) Integer maxDepth) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
+
+        long currentRev = FleetEventBus.get().currentRevision();
+        if (sinceRev != null && sinceRev.longValue() == currentRev && jenkins.getQueue().getItems().length == 0) {
+            return FleetPresetSupport.notModifiedResponse();
+        }
 
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
         int defaultLimit = cfg != null ? cfg.getDefaultRunLimit() : 5;
@@ -111,7 +123,9 @@ public class FleetStagesRestApi {
             User currentUser = User.current();
             mineUserId = currentUser != null ? currentUser.getId() : "";
         }
-        int fetchLimit = (hasTagFilter || hasQueryTagExclusions || mine) ? Math.max(effectiveLimit, 100) : effectiveLimit;
+        int fetchLimit = (hasTagFilter || hasQueryTagExclusions || mine)
+                ? Math.max(effectiveLimit, cfg != null ? cfg.getMaxRunsPerFolder() : 300)
+                : effectiveLimit;
 
         FleetRunIndex index = FleetRunIndex.get();
         String rootFolderFullName = folder != null ? folder.getFullName() : "";
@@ -135,7 +149,7 @@ public class FleetStagesRestApi {
         } else {
             List<RunRef> refs = jobScope != null
                     ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit)
-                    : index.getRecentRuns(folder, fp, status, q, fetchLimit);
+                    : index.getRecentRuns(folder, fp, status, q, fetchLimit, latestPerJob);
             for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix(), mineUserId)) {
                 FleetPresetSupport.collectAvailableTags(qRun, availableTags);
                 if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(qRun, tagTokens, tagMode)) {
@@ -147,25 +161,35 @@ public class FleetStagesRestApi {
                 runs.add(qRun);
             }
 
+            Map<String, WorkflowJob> readableJobs = new HashMap<>();
             for (RunRef ref : refs) {
-                WorkflowJob job = jenkins.getItemByFullName(ref.getJobFullName(), WorkflowJob.class);
-                WorkflowRun run = (job != null && job.hasPermission(Item.READ))
-                        ? job.getBuildByNumber(ref.getBuildNumber()) : null;
+                WorkflowJob job = resolveReadableJob(jenkins, readableJobs, ref.getJobFullName());
+                WorkflowRun run = job != null ? job.getBuildByNumber(ref.getBuildNumber()) : null;
                 if (run == null) continue;
                 if (mine && !FleetPresetSupport.isStartedByUser(run.getCauses(), mineUserId)) continue;
+
                 String expectedFp = FleetRunIndex.extractFp(rootFolderFullName, ref.getJobFullName());
                 String expectedUid = StageTreeExtractor.computeUid(
                         rootFolderFullName, ref.getJobFullName(), ref.getAppName(), ref.getBuildNumber());
+                if (hasTagFilter || hasQueryTagExclusions) {
+                    RunGraphDto base = GraphCache.get().getOrCompute(
+                            ref.getKey(), run.isBuilding(),
+                            () -> StageTreeExtractor.extractRunGraph(run, rootFolderFullName));
+                    if (base == null) continue;
+                    FleetPresetSupport.collectAvailableTags(base, availableTags);
+                    if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(base, tagTokens, tagMode)) continue;
+                    if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(base, queryExcludedTags, "or")) continue;
+                }
+
                 RunGraphDto scoped = assembleScopedRun(run, job, rootFolderFullName, effectiveMaxDepth, expectedFp, expectedUid);
                 if (scoped == null) continue;
-                FleetPresetSupport.collectAvailableTags(scoped, availableTags);
-                if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(scoped, tagTokens, tagMode)) {
-                    continue;
-                }
-                if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(scoped, queryExcludedTags, "or")) {
-                    continue;
+                if (!hasTagFilter && !hasQueryTagExclusions) {
+                    FleetPresetSupport.collectAvailableTags(scoped, availableTags);
                 }
                 runs.add(scoped);
+                if (runs.size() >= effectiveLimit) {
+                    break;
+                }
             }
         }
 
@@ -186,8 +210,11 @@ public class FleetStagesRestApi {
         FleetRunsResponse response = new FleetRunsResponse(
                 System.currentTimeMillis(), hasRunning, folders,
                 new ArrayList<>(availableTags), clusters, runs);
-        Locale locale = req != null ? req.getLocale() : Locale.ENGLISH;
-        response.setI18n(FleetI18nService.messagesFor(locale));
+        response.setRev(currentRev);
+        if (!"false".equalsIgnoreCase(includeI18n) && !"0".equals(includeI18n)) {
+            Locale locale = req != null ? req.getLocale() : Locale.ENGLISH;
+            response.setI18n(FleetI18nService.messagesFor(locale));
+        }
         return FleetPresetSupport.jsonResponse(HttpServletResponse.SC_OK, response.toJson().toString());
     }
 
@@ -350,6 +377,17 @@ public class FleetStagesRestApi {
         if (req == null) return "";
         String ctx = req.getContextPath();
         return (ctx == null || "/".equals(ctx)) ? "" : ctx;
+    }
+
+    private static WorkflowJob resolveReadableJob(
+            Jenkins jenkins, Map<String, WorkflowJob> cache, String jobFullName) {
+        if (cache.containsKey(jobFullName)) {
+            return cache.get(jobFullName);
+        }
+        WorkflowJob job = jenkins.getItemByFullName(jobFullName, WorkflowJob.class);
+        WorkflowJob readable = (job != null && job.hasPermission(Item.READ)) ? job : null;
+        cache.put(jobFullName, readable);
+        return readable;
     }
 
     private static int clamp(int value, int min, int max) {

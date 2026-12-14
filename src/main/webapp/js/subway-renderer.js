@@ -4,7 +4,7 @@
  * Diamond Fork, and Dedicated Local Sub-Deck Bunker per Downstream Hub.
  */
 
-import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode } from './icon-pack-c.js';
+import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode, renderTerminalNode } from './icon-pack-c.js';
 import { computeArgoTailSize, renderArgoInlineTail } from './subway-argo.js';
 import {
   R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, HALF_ROW,
@@ -61,13 +61,21 @@ function renderStageNoteCallout(x, y, r, note) {
   </g>`;
 }
 
+const R_TERMINAL = 8;
+
+function renderNeutralRail(x1, x2, yMain) {
+  if (x2 <= x1 + 2) return '';
+  return `<line x1="${x1}" y1="${yMain}" x2="${x2}" y2="${yMain}" stroke="var(--jfs-border)" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round"/>`;
+}
+
 function renderTrunkSegment(x1, x2, yMain, prevStatus, nextStatus) {
   if (x2 <= x1 + 2) return '';
   const nextSt = normalizeStatus(nextStatus), prevSt = normalizeStatus(prevStatus);
   let stroke = 'var(--jfs-ok)', opacity = '0.45', cls = '', width = 4;
   if (nextSt === 'RUNNING') { stroke = 'var(--jfs-primary)'; opacity = '1'; cls = 'jfs-rail-running'; }
-  else if (prevSt === 'FAILED' || prevSt === 'ABORTED' || nextSt === 'SKIPPED') { stroke = 'var(--jfs-border)'; opacity = '0.45'; width = 3; }
+  else if (prevSt === 'FAILED' || prevSt === 'ABORTED') { stroke = 'var(--jfs-border)'; opacity = '0.45'; width = 3; }
   else if (prevSt === 'UNSTABLE') { stroke = 'var(--jfs-warn)'; opacity = '0.55'; }
+  else if (nextSt === 'SKIPPED') { stroke = 'var(--jfs-border)'; opacity = '0.45'; width = 3; }
 
   let out = `<line x1="${x1}" y1="${yMain}" x2="${x2}" y2="${yMain}" stroke="${stroke}" stroke-opacity="${opacity}" stroke-width="${width}" stroke-linecap="round"${cls ? ` class="${cls}"` : ''}/>`;
   if (x2 - x1 >= 44) {
@@ -327,9 +335,12 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
   const argoExpanded = run && run.argoCd ? isArgoExpanded(run.uid, hubOverrides, hubMode) : true;
   const argoHalfH = run && run.argoCd ? computeArgoTailSize(run.argoCd, argoExpanded).halfH : 0;
   const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58, argoHalfH + 20);
-  let curX = Math.max(56, Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
-  let maxX = curX, argoRightX = 0, argoBottomY = 0;
-  let trunkSvg = '', branchesSvg = '', nodesSvg = '', argoSvg = '';
+  const startX = 24;
+  const firstRadius = stageMeta[0].isHub ? R_HUB : R_REGULAR;
+  let curX = Math.max(startX + R_TERMINAL + firstRadius + 28, Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
+  let maxX = curX, lastRightEdge = curX, argoRightX = 0, argoBottomY = 0;
+  let trunkSvg = renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain);
+  let branchesSvg = '', nodesSvg = renderTerminalNode(startX, yMain, 'Start', 'start'), argoSvg = '';
   const argoAnchorIndex = (run && run.argoCd) ? resolveArgoAnchorIndex(stages, run.argoStageName) : -1;
 
   for (let i = 0; i < stages.length; i += 1) {
@@ -355,7 +366,7 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       }) + renderStageNoteCallout(curX, yMain, R_HUB, stage.note);
 
       if (expanded) {
-        const br = renderHubBranches(curX, yMain, stage, tracks, hasNext, ctx, safeUrlResolver);
+        const br = renderHubBranches(curX, yMain, stage, tracks, true, ctx, safeUrlResolver);
         branchesSvg += br.branchesSvg;
         if (br.endX > maxX) maxX = br.endX;
         stageRightEdge = br.endX;
@@ -371,12 +382,14 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       if (curX > maxX) maxX = curX;
     }
 
+    lastRightEdge = stageRightEdge;
     if (i === argoAnchorIndex) {
       const minBoxX = Math.max(stageRightEdge + 14, maxX + 18);
       const argoTail = renderArgoInlineTail(run.argoCd, stageRightEdge, yMain, minBoxX, { expanded: argoExpanded, hubId: `${run.uid}::argo` });
       argoSvg = argoTail.svg;
       argoRightX = argoTail.rightX;
       argoBottomY = argoTail.bottomY;
+      lastRightEdge = argoTail.rightX;
       if (argoTail.rightX > maxX) maxX = argoTail.rightX;
       if (hasNext) {
         const nextIsHub = stageMeta[i + 1].isHub;
@@ -394,8 +407,10 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     }
   }
 
-  const baseRight = maxX + 96;
-  const svgWidth = Math.max(480, Math.ceil(Math.max(baseRight, argoRightX + 24)));
+  const endX = Math.max(lastRightEdge + R_TERMINAL + 28, maxX + R_TERMINAL + 28);
+  trunkSvg += renderNeutralRail(lastRightEdge, endX - R_TERMINAL - 2, yMain);
+  nodesSvg += renderTerminalNode(endX, yMain, 'End', 'end');
+  const svgWidth = Math.max(480, Math.ceil(Math.max(endX + 42, argoRightX + 24)));
   const baseHeight = yMain + Math.max(66, maxParallelBelow + 58 + (hasOverflow ? 22 : 0));
   const svgHeight = Math.max(baseHeight, argoBottomY + 18);
 

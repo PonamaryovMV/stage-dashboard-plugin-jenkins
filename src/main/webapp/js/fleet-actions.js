@@ -22,6 +22,7 @@ export function nextZoomStep(current, delta) {
 
 export function applyZoom(runsContainer, zoomMode) {
   const wraps = runsContainer.querySelectorAll('.jfs-graph-wrap');
+  const updates = [];
   for (const wrap of wraps) {
     const svg = wrap.querySelector('svg');
     if (!svg) continue;
@@ -36,8 +37,11 @@ export function applyZoom(runsContainer, zoomMode) {
     const scale = zoomMode === 'fit'
       ? Math.min(1, Math.max(0.35, (wrap.clientWidth - 4) / natW))
       : Number(zoomMode) || 1;
-    svg.style.width = `${Math.round(natW * scale)}px`;
-    svg.style.height = `${Math.round(natH * scale)}px`;
+    updates.push({ svg, w: Math.round(natW * scale), h: Math.round(natH * scale) });
+  }
+  for (const u of updates) {
+    u.svg.style.width = `${u.w}px`;
+    u.svg.style.height = `${u.h}px`;
   }
 }
 
@@ -153,22 +157,25 @@ export function readUrlFilters() {
   const tagTokens = rawTag ? rawTag.split(',').map((s) => s.trim()).filter(Boolean) : [];
   const tagMode = (p.get('tagMode') || '').toLowerCase() === 'and' ? 'and' : 'or';
   const mine = p.get('mine') === '1' || p.get('mine') === 'true';
+  const latestPerJob = p.get('latest') === '1' || p.get('latest') === 'true';
   return {
     tagTokens,
     tagMode,
     mine,
+    latestPerJob,
     status: VALID_STATUSES.has(st) ? st : '',
     q: p.get('q') || '',
     limit: clampRunLimit(p.get('limit'))
   };
 }
 
-export function writeUrlFilters({ tagTokens = [], tagMode = 'or', mine = false, status, q, limit, defaultLimit = 5 }) {
+export function writeUrlFilters({ tagTokens = [], tagMode = 'or', mine = false, latestPerJob = false, status, q, limit, defaultLimit = 5 }) {
   if (!window.history || !window.history.replaceState) return;
   const url = new URL(window.location.href);
   if (tagTokens.length > 0) url.searchParams.set('tag', tagTokens.join(',')); else url.searchParams.delete('tag');
   if (tagTokens.length > 0 && tagMode === 'and') url.searchParams.set('tagMode', 'and'); else url.searchParams.delete('tagMode');
   if (mine) url.searchParams.set('mine', '1'); else url.searchParams.delete('mine');
+  if (latestPerJob) url.searchParams.set('latest', '1'); else url.searchParams.delete('latest');
   if (status) url.searchParams.set('status', status); else url.searchParams.delete('status');
   if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
   if (limit && limit !== defaultLimit) url.searchParams.set('limit', String(limit)); else url.searchParams.delete('limit');
@@ -214,6 +221,7 @@ export function applyI18nToShell(dom, i18n, state) {
   setLbl(dom.tvBtn, 'btn.tvMode');
   setLbl(dom.pauseBtn, state.paused ? 'btn.resume' : 'btn.pause');
   setLbl(dom.mineBtn, 'btn.myRuns');
+  setLbl(dom.latestBtn, 'btn.latestPerJob');
   setLbl(dom.tagSimpleBtn, 'tags.simple');
   setLbl(dom.tagAdvBtn, 'tags.advanced');
   setLbl(dom.tagClearBtn, 'tags.clear');

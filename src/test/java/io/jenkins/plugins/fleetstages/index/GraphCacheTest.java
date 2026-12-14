@@ -30,7 +30,7 @@ public class GraphCacheTest {
     @Test
     public void defaultSingletonAndConstructorValidation() {
         assertNotNull(GraphCache.get());
-        assertEquals(500, GraphCache.DEFAULT_MAX_COMPLETED_ENTRIES);
+        assertEquals(3000, GraphCache.DEFAULT_MAX_COMPLETED_ENTRIES);
         assertEquals(SIX_HOURS_MS, GraphCache.DEFAULT_COMPLETED_TTL_MILLIS);
         assertEquals(THREE_SECONDS_MS, GraphCache.DEFAULT_ACTIVE_TTL_MILLIS);
 

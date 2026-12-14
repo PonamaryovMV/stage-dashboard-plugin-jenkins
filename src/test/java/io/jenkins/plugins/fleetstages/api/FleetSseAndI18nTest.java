@@ -92,10 +92,23 @@ public class FleetSseAndI18nTest {
         Page runsPage = aliceWc.getPage(ruReq);
         assertEquals(200, runsPage.getWebResponse().getStatusCode());
         JSONObject root = JSONObject.fromObject(runsPage.getWebResponse().getContentAsString());
+        assertTrue(root.has("rev"));
+        long rev = root.getLong("rev");
+        assertTrue(rev > 0L);
         assertTrue(root.has("i18n"));
         JSONObject i18n = root.getJSONObject("i18n");
         assertEquals("Все", i18n.getString("status.all"));
         assertEquals("ТВ-режим", i18n.getString("btn.tvMode"));
+
+        // sinceRev matching current revision returns 304 Not Modified immediately
+        Page notModified = aliceWc.getPage(new URL(j.getURL(), "job/AC/fleet-stages/api/runs?sinceRev=" + rev));
+        assertEquals(304, notModified.getWebResponse().getStatusCode());
+
+        // includeI18n=false omits i18n map on subsequent polls
+        Page noI18nPage = aliceWc.getPage(new URL(j.getURL(), "job/AC/fleet-stages/api/runs?includeI18n=false"));
+        assertEquals(200, noI18nPage.getWebResponse().getStatusCode());
+        JSONObject noI18nRoot = JSONObject.fromObject(noI18nPage.getWebResponse().getContentAsString());
+        assertTrue(noI18nRoot.getJSONObject("i18n").isEmpty());
 
         // GET api/events enforces hasDashboardAccess() -> 403 for charlie
         JenkinsRule.WebClient charlieWc = newClient();

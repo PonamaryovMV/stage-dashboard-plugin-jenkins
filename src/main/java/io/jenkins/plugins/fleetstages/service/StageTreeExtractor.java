@@ -2,7 +2,6 @@ package io.jenkins.plugins.fleetstages.service;
 
 import hudson.model.Item;
 import hudson.model.Result;
-import hudson.scm.ChangeLogSet;
 import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
@@ -62,7 +61,7 @@ public final class StageTreeExtractor {
         RunGraphDto dto = new RunGraphDto(
                 uid, fp, app, jobFullName, jobUrl, run.getNumber(), buildUrl,
                 status, building, startTimeMillis, durationMillis,
-                null, countChanges(run), extracted.stages);
+                null, 0, extracted.stages);
 
         dto.setNodeName(extracted.runNodeName);
         dto.setCauseSummary(RunMetadataExtractor.extractCauseSummary(run.getCauses()));
@@ -137,7 +136,8 @@ public final class StageTreeExtractor {
             return new ExtractionResult(Collections.emptyList(), runNodeName);
         }
 
-        StageNodeSupport.applyScopedErrorsAndWarnings(nodes, allBuildersById);
+        StageNodeSupport.applyScopedErrorsAndWarnings(nodes, allBuildersById, endNodesByStartId);
+        filterEmptyPostStages(nodes, trunkStages, allBuildersById, endNodesByStartId);
 
         long now = System.currentTimeMillis();
         boolean runBuilding = run.isBuilding();
@@ -147,6 +147,35 @@ public final class StageTreeExtractor {
             stages.add(StageNodeSupport.buildStageDto(sb, endNodesByStartId, runBuilding, runResult, now));
         }
         return new ExtractionResult(stages, runNodeName);
+    }
+
+    private static void filterEmptyPostStages(
+            List<FlowNode> nodes,
+            List<StageBuilder> trunkStages,
+            Map<String, StageBuilder> allBuildersById,
+            Map<String, BlockEndNode> endNodesByStartId) {
+        java.util.Set<String> nonEmptyStageIds = new java.util.HashSet<>();
+        for (FlowNode node : nodes) {
+            if (node instanceof BlockEndNode) {
+                BlockStartNode start = ((BlockEndNode) node).getStartNode();
+                if (start != null && allBuildersById.containsKey(start.getId())) {
+                    continue;
+                }
+            }
+            if (allBuildersById.containsKey(node.getId())) {
+                continue;
+            }
+            for (BlockStartNode enc : node.getEnclosingBlocks()) {
+                if (allBuildersById.containsKey(enc.getId())) {
+                    nonEmptyStageIds.add(enc.getId());
+                }
+            }
+        }
+        trunkStages.removeIf(sb -> StageNodeSupport.isPostStage(sb.startNode, sb.name)
+                && sb.branches.isEmpty()
+                && sb.issueLevel == StageNodeSupport.IssueLevel.NONE
+                && !nonEmptyStageIds.contains(sb.startNode.getId())
+                && endNodesByStartId.containsKey(sb.startNode.getId()));
     }
 
     private static String findAnyWorkspaceNode(List<FlowNode> nodes) {
@@ -177,7 +206,9 @@ public final class StageTreeExtractor {
             return;
         }
 
-        StageBuilder sb = new StageBuilder(start, name, isThreadBranch);
+        boolean isPost = !isThreadBranch && StageNodeSupport.isPostStage(start, name);
+        String displayName = isPost ? "Post Actions" : name;
+        StageBuilder sb = new StageBuilder(start, displayName, isThreadBranch);
         allBuildersById.put(start.getId(), sb);
 
         BranchBuilder enclosingBranch = null;
@@ -223,16 +254,6 @@ public final class StageTreeExtractor {
         }
         Collections.reverse(nodes);
         return nodes;
-    }
-
-    private static int countChanges(WorkflowRun run) {
-        int count = 0;
-        for (ChangeLogSet<? extends ChangeLogSet.Entry> set : run.getChangeSets()) {
-            for (ChangeLogSet.Entry ignored : set) {
-                count++;
-            }
-        }
-        return count;
     }
 
     private static String resolveContextPrefix() {

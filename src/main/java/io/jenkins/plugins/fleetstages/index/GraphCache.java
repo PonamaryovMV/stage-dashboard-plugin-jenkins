@@ -19,7 +19,7 @@ import java.util.function.Supplier;
  */
 public class GraphCache {
 
-    public static final int DEFAULT_MAX_COMPLETED_ENTRIES = 500;
+    public static final int DEFAULT_MAX_COMPLETED_ENTRIES = 3000;
     public static final long DEFAULT_COMPLETED_TTL_MILLIS = TimeUnit.HOURS.toMillis(6);
     public static final long DEFAULT_ACTIVE_TTL_MILLIS = TimeUnit.SECONDS.toMillis(3);
 
