@@ -101,6 +101,14 @@ function createApp() {
   }
 
   function reconcileRuns(runs) {
+    const savedScrolls = new Map();
+    for (const [uid, entry] of state.runsByUid.entries()) {
+      const wrap = entry.el.querySelector('.jfs-graph-wrap');
+      if (wrap && (wrap.scrollLeft || wrap.scrollTop)) {
+        savedScrolls.set(uid, { left: wrap.scrollLeft, top: wrap.scrollTop });
+      }
+    }
+
     const nextUids = new Set(runs.map((r) => r.uid));
     for (const [uid, entry] of state.runsByUid.entries()) {
       if (!nextUids.has(uid)) { entry.el.remove(); state.runsByUid.delete(uid); drawers.closeDrawer(uid); }
@@ -133,6 +141,16 @@ function createApp() {
       dom.emptyBox.classList.add('jfs-hidden');
     }
     applyZoom(dom.runsContainer, state.zoom);
+
+    for (const [uid, pos] of savedScrolls.entries()) {
+      const entry = state.runsByUid.get(uid);
+      if (!entry) continue;
+      const wrap = entry.el.querySelector('.jfs-graph-wrap');
+      if (wrap) {
+        wrap.scrollLeft = pos.left;
+        wrap.scrollTop = pos.top;
+      }
+    }
   }
 
   function scheduleNextPoll() {

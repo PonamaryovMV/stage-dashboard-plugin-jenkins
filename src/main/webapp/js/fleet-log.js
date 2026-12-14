@@ -80,6 +80,20 @@ export function createLogDrawer(opts) {
     autoFollow: true, initialDataApplied: false
   };
 
+  function scrollInsideUnified(target, center = false) {
+    if (!target || !unified.clientHeight) return;
+    const uRect = unified.getBoundingClientRect();
+    const tRect = target.getBoundingClientRect();
+    const relTop = (tRect.top - uRect.top) + unified.scrollTop;
+    if (center) {
+      unified.scrollTop = Math.max(0, relTop - (unified.clientHeight - tRect.height) / 2);
+    } else if (tRect.top < uRect.top) {
+      unified.scrollTop = Math.max(0, relTop - 8);
+    } else if (tRect.bottom > uRect.bottom) {
+      unified.scrollTop = Math.max(0, relTop - unified.clientHeight + tRect.height + 8);
+    }
+  }
+
   function updateMatchUi(scrollToActive = false) {
     const q = state.logSearch.trim();
     const total = state.marks.length;
@@ -95,12 +109,12 @@ export function createLogDrawer(opts) {
     const cur = state.marks[state.activeMarkIdx];
     cur.classList.add('is-active');
     matchCountEl.textContent = `${state.activeMarkIdx + 1} / ${total}`;
-    if (scrollToActive) cur.scrollIntoView({ block: 'nearest' });
+    if (scrollToActive) scrollInsideUnified(cur, false);
   }
 
   function jumpToFirstError() {
     const target = unified.querySelector('.jfs-log-line.is-err, .jfs-log-line.is-warn, .jfs-log-row.is-err-step');
-    if (target) target.scrollIntoView({ block: 'center' });
+    if (target) scrollInsideUnified(target, true);
   }
 
   function appendDisplayItems(container, items, segStatus, offsetBase = 0) {

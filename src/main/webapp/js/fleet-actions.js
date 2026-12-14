@@ -46,7 +46,13 @@ export function attachPanHandlers(runsContainer) {
 
   runsContainer.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    if (e.target.closest('a, button, [data-hub-id], [data-stage-node]')) return;
+    if (e.target.closest('[data-hub-id], [data-stage-node]')) {
+      // Prevent Chromium from focusing SVG <g tabindex="0"> on mouse click,
+      // which otherwise snaps .jfs-graph-wrap scrollLeft back to 0.
+      e.preventDefault();
+      return;
+    }
+    if (e.target.closest('a, button')) return;
     const wrap = e.target.closest('.jfs-graph-wrap');
     if (!wrap || wrap.scrollWidth <= wrap.clientWidth) return;
     panState = { wrap, startX: e.clientX, startScroll: wrap.scrollLeft };
