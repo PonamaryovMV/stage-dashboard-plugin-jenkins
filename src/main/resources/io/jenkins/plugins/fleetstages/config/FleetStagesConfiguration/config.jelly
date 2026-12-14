@@ -19,6 +19,9 @@
         <f:entry title="Enable Build Status Page Fleet Stages Graph" field="enableRunPageView">
             <f:checkbox default="true"/>
         </f:entry>
+        <f:entry title="Enable Mass Failure Clustering Banner" field="enableFailureClustering">
+            <f:checkbox default="true"/>
+        </f:entry>
         <f:entry title="Custom Stage Icon Mappings (regex=iconKey per line)" field="customIconMappings">
             <f:textarea/>
         </f:entry>

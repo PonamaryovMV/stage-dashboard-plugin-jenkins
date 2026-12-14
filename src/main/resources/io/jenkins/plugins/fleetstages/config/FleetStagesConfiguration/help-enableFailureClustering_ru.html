@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Включает баннер <strong>«Массовые сбои»</strong> (<code>FR-09</code>) на дашбордах Fleet Stages,
+    который группирует повторяющиеся ошибки стадий со статусами <code>FAILED</code>, <code>UNSTABLE</code>
+    и <code>ABORTED</code> (от 2 и более запусков) с фильтрацией в один клик.
+  </p>
+  <ul>
+    <li><strong>По умолчанию:</strong> Включено (<code>true</code>).</li>
+    <li><strong>При отключении:</strong> Кластеризация ошибок на стороне сервера в <code>GET api/runs</code> пропускается (возвращается пустой массив <code>clusters</code>), а баннер скрывается на всех дашбордах.</li>
+  </ul>
+</div>

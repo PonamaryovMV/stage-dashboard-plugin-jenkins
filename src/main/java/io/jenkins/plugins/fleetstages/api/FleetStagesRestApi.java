@@ -179,7 +179,10 @@ public class FleetStagesRestApi {
         }
 
         boolean hasRunning = runs.stream().anyMatch(r -> r.isBuilding() || r.isQueued());
-        List<FailureClusterDto> clusters = FailureClusterDetector.detect(runs);
+        boolean clusteringEnabled = cfg == null || cfg.isEnableFailureClustering();
+        List<FailureClusterDto> clusters = clusteringEnabled
+                ? FailureClusterDetector.detect(runs)
+                : Collections.emptyList();
         FleetRunsResponse response = new FleetRunsResponse(
                 System.currentTimeMillis(), hasRunning, folders,
                 new ArrayList<>(availableTags), clusters, runs);

@@ -44,7 +44,7 @@ function stageSig(s, runUid, idxKey, hubOverrides, hubMode, depth = 0) {
   const pbs = Array.isArray(s.parallelBranches) ? s.parallelBranches : [];
   const ds = Array.isArray(s.downstream) ? s.downstream : [];
   if (!pbs.length && !ds.length) return base;
-  const exp = isHubExpanded(runUid, s, idxKey, hubOverrides, hubMode) ? '1' : '0';
+  const exp = isHubExpanded(runUid, s, idxKey, hubOverrides, hubMode, depth) ? '1' : '0';
   const pbSig = pbs.map((pb, pIdx) => `${pb.name || ''}:${pb.status || ''}[${(pb.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:${pIdx}:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
   const dsSig = ds.map((d) => `${d.buildNumber}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:d:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
   return `${base}:${exp}(${pbSig})(${dsSig})`;

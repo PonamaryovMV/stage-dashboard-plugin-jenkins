@@ -25,6 +25,7 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     private String downstreamStagePatterns = "(?i).*(sca|argo\\s*deploy|deploy|security).*";
     private boolean enableJobPageView = true;
     private boolean enableRunPageView = true;
+    private boolean enableFailureClustering = true;
     private String customIconMappings = "";
     private boolean allowAllAuthenticated = true;
     private String allowedGroups = "";
@@ -91,6 +92,15 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
 
     public void setEnableRunPageView(boolean enableRunPageView) {
         this.enableRunPageView = enableRunPageView;
+        save();
+    }
+
+    public boolean isEnableFailureClustering() {
+        return enableFailureClustering;
+    }
+
+    public void setEnableFailureClustering(boolean enableFailureClustering) {
+        this.enableFailureClustering = enableFailureClustering;
         save();
     }
 

@@ -7,7 +7,7 @@
 import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode } from './icon-pack-c.js';
 import { computeArgoTailSize, renderArgoInlineTail } from './subway-argo.js';
 import {
-  R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, DELTA_DOWNSTREAM, HALF_ROW,
+  R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, HALF_ROW,
   formatDuration, stageLabelSpan, stepBetweenNames,
   buildTip, worstStatus, isHubExpanded, isArgoExpanded,
   buildBranchPath, computeBranchColumns,
@@ -16,20 +16,9 @@ import {
 
 export { formatDuration, isHubExpanded, isArgoExpanded };
 
-function buildStageTracks(stage, yMain, ySep, pbGroup) {
-  const tracks = [];
-  if (pbGroup && Array.isArray(pbGroup.tracks)) {
-    for (const pt of pbGroup.tracks) {
-      tracks.push({ ...pt, branchY: yMain + pt.dy });
-    }
-  }
-
-  const dsTracks = buildDownstreamTrackDescriptors(stage.downstream);
-  for (let j = 0; j < dsTracks.length; j += 1) {
-    const branchY = ySep + 46 + j * DELTA_DOWNSTREAM;
-    tracks.push({ ...dsTracks[j], branchY, dy: branchY - yMain, stageLayouts: null });
-  }
-  return tracks;
+function buildStageTracks(yMain, trackGroup) {
+  if (!trackGroup || !Array.isArray(trackGroup.tracks)) return [];
+  return trackGroup.tracks.map((t) => ({ ...t, branchY: yMain + t.dy }));
 }
 
 function noteToneColor(tone) {
@@ -212,7 +201,7 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
         if (sl.expanded && sl.subGroup) {
           const sg = sl.subGroup;
           const subHubRightX = colX[c] + 20;
-          const subTrackStartX = subHubRightX + FORK_SPAN;
+          const subTrackStartX = subHubRightX + (sg.forkSpan || FORK_SPAN);
           const subBadgeX = subTrackStartX + 6;
           const subColX = sg.relColX.map((rx) => colX[c] + rx);
           const subTrackEndX = colX[c] + sg.relTrackEndX;
@@ -262,33 +251,17 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
   return { railsSvg: railsSvg + chevronsSvg, badgesSvg, nodesSvg, maxY };
 }
 
-function renderHubBranches(hubX, yMain, ySep, stage, tracks, hasNext, ctx, safeUrlResolver) {
+function renderHubBranches(hubX, yMain, stage, tracks, hasNext, ctx, safeUrlResolver) {
   const hubRightX = hubX + 20;
-  const trackStartX = hubRightX + FORK_SPAN;
+  const isInlineSingle = tracks.length === 1 && tracks[0].dy === 0;
+  const forkSpan = isInlineSingle ? 14 : FORK_SPAN;
+  const trackStartX = hubRightX + forkSpan;
   const badgeX = trackStartX + 6;
   const maxLabelLen = Math.max(10, ...tracks.map((t) => Math.min(26, t.label.length)));
   const badgeW = Math.max(104, Math.min(188, Math.round(maxLabelLen * 6.5 + 18)));
   const { colX, trackEndX } = computeBranchColumns(tracks, badgeX + badgeW);
-  const joinX = trackEndX + FORK_SPAN;
+  const joinX = trackEndX + forkSpan;
   const overflowCount = stage.overflowCount || 0;
-  const dsCount = Array.isArray(stage.downstream) ? stage.downstream.length : 0;
-
-  let bunkersSvg = '', pillSvg = '', bunkerRight = 0;
-  if (dsCount > 0) {
-    const hubColor = statusColor(normalizeStatus(stage.status));
-    const pillText = `DOWNSTREAM · ${stage.name || 'Stage'} (${dsCount})`;
-    const pillW = Math.max(140, Math.round(pillText.length * 6.4 + 22));
-    const boxX = hubRightX + 2;
-    const boxW = Math.max((joinX - 10) - boxX, pillW + 32);
-    bunkerRight = boxX + boxW;
-    const boxY = ySep - 6;
-    const boxH = 46 + (dsCount - 1) * DELTA_DOWNSTREAM + 50 + (overflowCount > 0 ? 22 : 0);
-    bunkersSvg = `<rect x="${boxX}" y="${boxY}" width="${boxW}" height="${boxH}" rx="12" fill="var(--jfs-bg)" fill-opacity="0.88" stroke="${hubColor}" stroke-opacity="0.55" stroke-width="1.5"/>`;
-    pillSvg = `<g aria-hidden="true">
-      <rect x="${boxX + 16}" y="${boxY - 11}" width="${pillW}" height="22" rx="6" fill="var(--jfs-card)" stroke="${hubColor}" stroke-opacity="0.75" stroke-width="1.3"/>
-      <text x="${boxX + 16 + pillW / 2}" y="${boxY + 3.5}" text-anchor="middle" fill="${hubColor}" font-size="9.5" font-weight="700" letter-spacing="0.04em">${escapeXml(pillText)}</text>
-    </g>`;
-  }
 
   const block = renderTracksBlock(
     hubX, yMain, tracks, colX, badgeX, badgeW,
@@ -299,10 +272,8 @@ function renderHubBranches(hubX, yMain, ySep, stage, tracks, hasNext, ctx, safeU
     overflowSvg = `<text x="${badgeX}" y="${block.maxY + 34}" fill="var(--jfs-muted)" font-size="10" font-weight="600">+${Number(overflowCount)} more downstream</text>`;
   }
   return {
-    bunkersSvg,
-    branchesSvg: block.railsSvg + pillSvg + block.badgesSvg + overflowSvg + block.nodesSvg,
-    endX: hasNext ? joinX : trackEndX,
-    bunkerRight
+    branchesSvg: block.railsSvg + block.badgesSvg + overflowSvg + block.nodesSvg,
+    endX: hasNext ? joinX : trackEndX
   };
 }
 
@@ -327,67 +298,66 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
   }
 
   const ctx = { run, hubOverrides, hubMode };
-  let maxParallelAbove = 0, maxParallelBelow = 0, hasExpandedDownstream = false, maxDownstreamRows = 0, hasOverflow = false;
+  let maxParallelAbove = 0, maxParallelBelow = 0, hasOverflow = false;
   let hasMainNote = false;
   const stageMeta = stages.map((st, idx) => {
     if (st.note && (st.note.text || st.note.title)) hasMainNote = true;
     const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
     const ds = Array.isArray(st.downstream) ? st.downstream : [];
     const isHub = pbs.length > 0 || ds.length > 0;
-    const expanded = isHub && isHubExpanded(run.uid, st, idx, hubOverrides, hubMode);
-    let pbGroup = null;
+    const expanded = isHub && isHubExpanded(run.uid, st, idx, hubOverrides, hubMode, 0);
+    let trackGroup = null;
     if (expanded) {
-      if (pbs.length > 0) {
-        pbGroup = measureTrackGroup(buildParallelTrackDescriptors(run, pbs), ctx, 1, true);
-        const aboveNeed = Math.max(0, pbGroup.above - HALF_ROW);
-        const belowNeed = Math.max(0, pbGroup.below - HALF_ROW);
+      const descriptors = [
+        ...buildParallelTrackDescriptors(run, pbs),
+        ...buildDownstreamTrackDescriptors(ds)
+      ];
+      if (descriptors.length > 0) {
+        trackGroup = measureTrackGroup(descriptors, ctx, 1, true);
+        const aboveNeed = Math.max(0, trackGroup.above - HALF_ROW);
+        const belowNeed = Math.max(0, trackGroup.below - HALF_ROW);
         if (aboveNeed > maxParallelAbove) maxParallelAbove = aboveNeed;
         if (belowNeed > maxParallelBelow) maxParallelBelow = belowNeed;
       }
-      if (ds.length > 0) {
-        hasExpandedDownstream = true;
-        if (ds.length > maxDownstreamRows) maxDownstreamRows = ds.length;
-        if (st.overflowCount > 0) hasOverflow = true;
-      }
+      if (st.overflowCount > 0) hasOverflow = true;
     }
-    return { isHub, expanded, pbGroup };
+    return { isHub, expanded, trackGroup };
   });
 
   const argoExpanded = run && run.argoCd ? isArgoExpanded(run.uid, hubOverrides, hubMode) : true;
   const argoHalfH = run && run.argoCd ? computeArgoTailSize(run.argoCd, argoExpanded).halfH : 0;
   const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58, argoHalfH + 20);
-  const ySep = yMain + Math.max(66, maxParallelBelow + 48);
   let curX = Math.max(56, Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
-  let maxX = curX, maxBunkerRight = 0, argoRightX = 0, argoBottomY = 0;
-  let bunkersSvg = '', trunkSvg = '', branchesSvg = '', nodesSvg = '', argoSvg = '';
+  let maxX = curX, argoRightX = 0, argoBottomY = 0;
+  let trunkSvg = '', branchesSvg = '', nodesSvg = '', argoSvg = '';
   const argoAnchorIndex = (run && run.argoCd) ? resolveArgoAnchorIndex(stages, run.argoStageName) : -1;
 
   for (let i = 0; i < stages.length; i += 1) {
     const stage = stages[i];
-    const { isHub, expanded, pbGroup } = stageMeta[i];
+    const { isHub, expanded, trackGroup } = stageMeta[i];
     const hasNext = i < stages.length - 1;
     const durText = normalizeStatus(stage.status) === 'RUNNING' ? `${formatDuration(stage.durationMillis)}…` : formatDuration(stage.durationMillis);
     let stageRightEdge = curX + R_REGULAR + 2;
 
     if (isHub) {
       if (curX > maxX) maxX = curX;
-      const tracks = buildStageTracks(stage, yMain, ySep, pbGroup);
+      const tracks = buildStageTracks(yMain, trackGroup);
       const hasParallel = Array.isArray(stage.parallelBranches) && stage.parallelBranches.length > 0;
+      const totalCount = (hasParallel ? stage.parallelBranches.length : 0) + (Array.isArray(stage.downstream) ? stage.downstream.length : 0);
       const hubType = stage.iconHint === 'sca' ? 'sca' : stage.iconHint === 'argo' ? 'argo' : (hasParallel ? 'parallel' : 'argo');
       const unit = hasParallel && (!stage.downstream || !stage.downstream.length) ? 'branch' : 'build job';
-      const tip = buildTip(`${stage.name} (${tracks.length} ${unit}${tracks.length > 1 ? (unit === 'branch' ? 'es' : 's') : ''})`, stage.status, durText, 'click to toggle branches');
+      const tip = buildTip(`${stage.name} (${totalCount} ${unit}${totalCount > 1 ? (unit === 'branch' ? 'es' : 's') : ''})`, stage.status, durText, 'click to toggle branches');
 
       nodesSvg += renderHubNode({
         x: curX, y: yMain, hubType, status: stage.status, name: stage.name,
         durationText: durText, errorSummary: stage.errorSummary,
-        downstreamCount: tracks.length, expanded, hubId: `${run.uid}::${stage.nodeId || i}`, tip
+        downstreamCount: totalCount, expanded, hubId: `${run.uid}::${stage.nodeId || i}`, tip
       }) + renderStageNoteCallout(curX, yMain, R_HUB, stage.note);
 
       if (expanded) {
-        const br = renderHubBranches(curX, yMain, ySep, stage, tracks, hasNext, ctx, safeUrlResolver);
-        bunkersSvg += br.bunkersSvg; branchesSvg += br.branchesSvg;
+        const br = renderHubBranches(curX, yMain, stage, tracks, hasNext, ctx, safeUrlResolver);
+        branchesSvg += br.branchesSvg;
         if (br.endX > maxX) maxX = br.endX;
-        if (br.bunkerRight > maxBunkerRight) maxBunkerRight = br.bunkerRight;
         stageRightEdge = br.endX;
       } else stageRightEdge = curX + R_HUB + 2;
     } else {
@@ -402,7 +372,7 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     }
 
     if (i === argoAnchorIndex) {
-      const minBoxX = Math.max(stageRightEdge + 14, maxX + 18, maxBunkerRight + 24);
+      const minBoxX = Math.max(stageRightEdge + 14, maxX + 18);
       const argoTail = renderArgoInlineTail(run.argoCd, stageRightEdge, yMain, minBoxX, { expanded: argoExpanded, hubId: `${run.uid}::argo` });
       argoSvg = argoTail.svg;
       argoRightX = argoTail.rightX;
@@ -424,14 +394,12 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     }
   }
 
-  const baseRight = Math.max(maxX + 96, maxBunkerRight + 24);
+  const baseRight = maxX + 96;
   const svgWidth = Math.max(480, Math.ceil(Math.max(baseRight, argoRightX + 24)));
-  const baseHeight = hasExpandedDownstream
-    ? (ySep - 6) + 46 + (maxDownstreamRows - 1) * DELTA_DOWNSTREAM + 50 + (hasOverflow ? 22 : 0) + 18
-    : yMain + Math.max(66, maxParallelBelow + 58);
+  const baseHeight = yMain + Math.max(66, maxParallelBelow + 58 + (hasOverflow ? 22 : 0));
   const svgHeight = Math.max(baseHeight, argoBottomY + 18);
 
   return `<svg viewBox="0 0 ${svgWidth} ${svgHeight}" width="${svgWidth}" height="${svgHeight}" role="img" aria-label="Pipeline stages">
-    ${bunkersSvg}${trunkSvg}${branchesSvg}${nodesSvg}${argoSvg}
+    ${trunkSvg}${branchesSvg}${nodesSvg}${argoSvg}
   </svg>`;
 }

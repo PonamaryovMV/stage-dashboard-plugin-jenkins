@@ -6,9 +6,11 @@ import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.hudson.plugins.folder.Folder;
 import hudson.model.Item;
+import hudson.model.Result;
 import hudson.model.User;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import java.net.URL;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONArray;
@@ -185,5 +187,35 @@ public class FleetStagesRestApiTest {
 
         Page uiPage = wc.getPage(new URL(j.getURL(), "job/AC-Limit/fleet-stages/"));
         assertTrue(uiPage.getWebResponse().getContentAsString().contains("data-limit=\"5\""));
+    }
+
+    @Test
+    public void failureClusteringCanBeDisabledInGlobalConfig() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Clusters");
+        WorkflowJob appA = ac.createProject(WorkflowJob.class, "app-a");
+        WorkflowJob appB = ac.createProject(WorkflowJob.class, "app-b");
+        String failingScript = "stage('Deploy') { error('Registry connection timeout') }";
+        appA.setDefinition(new CpsFlowDefinition(failingScript, true));
+        appB.setDefinition(new CpsFlowDefinition(failingScript, true));
+
+        j.assertBuildStatus(Result.FAILURE, appA.scheduleBuild2(0));
+        j.assertBuildStatus(Result.FAILURE, appB.scheduleBuild2(0));
+
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        assertTrue(cfg.isEnableFailureClustering());
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        Page enabledPage = wc.getPage(new URL(j.getURL(), "job/AC-Clusters/fleet-stages/api/runs"));
+        JSONObject enabledJson = JSONObject.fromObject(enabledPage.getWebResponse().getContentAsString());
+        assertEquals(1, enabledJson.getJSONArray("clusters").size());
+
+        cfg.setEnableFailureClustering(false);
+        try {
+            Page disabledPage = wc.getPage(new URL(j.getURL(), "job/AC-Clusters/fleet-stages/api/runs"));
+            JSONObject disabledJson = JSONObject.fromObject(disabledPage.getWebResponse().getContentAsString());
+            assertEquals(0, disabledJson.getJSONArray("clusters").size());
+        } finally {
+            cfg.setEnableFailureClustering(true);
+        }
     }
 }

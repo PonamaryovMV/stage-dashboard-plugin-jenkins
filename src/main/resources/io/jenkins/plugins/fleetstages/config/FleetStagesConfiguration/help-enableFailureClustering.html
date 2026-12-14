@@ -1,0 +1,11 @@
+<div>
+  <p>
+    Enables the <strong>Mass Failures</strong> (<code>FR-09</code>) clustering banner on Fleet Stages dashboards,
+    grouping recurring <code>FAILED</code>, <code>UNSTABLE</code>, and <code>ABORTED</code> stage errors
+    across two or more builds with one-click filtering.
+  </p>
+  <ul>
+    <li><strong>Default:</strong> Enabled (<code>true</code>).</li>
+    <li><strong>Behavior when disabled:</strong> Skips server-side failure clustering in <code>GET api/runs</code> (returning an empty <code>clusters</code> array) and hides the banner on all dashboards.</li>
+  </ul>
+</div>

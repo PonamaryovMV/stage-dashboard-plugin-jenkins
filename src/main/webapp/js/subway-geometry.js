@@ -91,7 +91,7 @@ export function stageHasIssue(stage) {
   return dsList.some((d) => isErr(normalizeStatus(d.status)));
 }
 
-export function isHubExpanded(runUid, stage, idx, hubOverrides, hubMode = 'auto') {
+export function isHubExpanded(runUid, stage, idx, hubOverrides, hubMode = 'auto', depth = 0) {
   const hubKey = `${runUid}::${stage.nodeId || idx}`;
   if (hubOverrides && hubOverrides.has(hubKey)) return hubOverrides.get(hubKey);
   if (hubMode === 'all') return true;
@@ -103,6 +103,7 @@ export function isHubExpanded(runUid, stage, idx, hubOverrides, hubMode = 'auto'
     return stageHasIssue(stage);
   }
   if (pbs.length > 0) return true;
+  if (depth === 0 && dsList.length === 1) return true;
   if (st === 'FAILED' || st === 'ABORTED' || st === 'UNSTABLE' || st === 'RUNNING') return true;
   return dsList.some((ds) => {
     const dst = normalizeStatus(ds.status);
@@ -213,7 +214,7 @@ export function buildDownstreamTrackDescriptors(downstream) {
       jobFullName: ds.jobFullName || '',
       buildNumber: ds.buildNumber ?? '',
       stages: Array.isArray(ds.stages) ? ds.stages : [],
-      showAllNames: false
+      showAllNames: true
     };
   });
 }
@@ -223,7 +224,7 @@ export function stackTrackOffsets(measuredTracks, isTopLevel = false) {
   if (n === 0) return { dys: [], above: HALF_ROW, below: HALF_ROW };
   if (n === 1) {
     const t = measuredTracks[0];
-    if (isTopLevel) {
+    if (isTopLevel && t.kind !== 'downstream') {
       const dy = Math.max(DELTA_DOWNSTREAM, t.above + 12);
       return { dys: [dy], above: HALF_ROW, below: dy + t.below };
     }
@@ -257,7 +258,7 @@ export function measureStageLayout(stage, fallbackKey, ctx, depth) {
   const pbs = Array.isArray(stage.parallelBranches) ? stage.parallelBranches : [];
   const ds = Array.isArray(stage.downstream) ? stage.downstream : [];
   const isHub = depth < MAX_NEST_DEPTH && (pbs.length > 0 || ds.length > 0);
-  const expanded = isHub && isHubExpanded(ctx.run.uid, stage, fallbackKey, ctx.hubOverrides, ctx.hubMode);
+  const expanded = isHub && isHubExpanded(ctx.run.uid, stage, fallbackKey, ctx.hubOverrides, ctx.hubMode, depth);
   const noteAbove = (stage.note && (stage.note.text || stage.note.title)) ? 42 : 0;
   const halfSpan = Math.round(stageLabelSpan(stage.name, stage.note) / 2);
 
@@ -279,11 +280,13 @@ export function measureStageLayout(stage, fallbackKey, ctx, depth) {
     ...buildDownstreamTrackDescriptors(ds)
   ];
   const subGroup = measureTrackGroup(subTracks, ctx, depth + 1, false);
+  const isInlineSingle = subGroup.tracks.length === 1 && subGroup.tracks[0].dy === 0;
+  const forkSpan = isInlineSingle ? 14 : FORK_SPAN;
   const hubRightOffset = 20;
-  const trackStartOffset = hubRightOffset + FORK_SPAN;
+  const trackStartOffset = hubRightOffset + forkSpan;
   const badgeEndOffset = trackStartOffset + 6 + subGroup.badgeW;
   const { colX: relColX, trackEndX: relTrackEndX } = computeBranchColumns(subGroup.tracks, badgeEndOffset);
-  const relJoinX = relTrackEndX + FORK_SPAN;
+  const relJoinX = relTrackEndX + forkSpan;
 
   return {
     isHub: true,
@@ -294,6 +297,7 @@ export function measureStageLayout(stage, fallbackKey, ctx, depth) {
     rightPad: relJoinX,
     subGroup: {
       ...subGroup,
+      forkSpan,
       relColX,
       relTrackEndX,
       relJoinX
