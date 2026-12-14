@@ -20,6 +20,20 @@
 ### Встроенный блок на странице конкретного Pipeline (`WorkflowJob`)
 ![Job Page Block](docs/images/job-page.png)
 
+### Компактный граф на странице статуса запуска (`WorkflowRun`) и `Test Connection` в настройках Argo CD
+| Страница статуса запуска (#44) | Настройки `ArgoClusterConfig` (#22) |
+| --- | --- |
+| ![Build Status Page](docs/images/build-status.png) | ![Argo CD Test Connection](docs/images/argo-test-connection.png) |
+
+---
+
+## Что нового в `v0.2.0`
+
+- **Argo CD Variant A Inline Insert & App of Apps (depth-1):** встраивание графа K8s-ресурсов после целевой стадии (`env.FLEET_ARGOCD_STAGE`), поддержка CSV-списка приложений (`env.FLEET_ARGOCD_APP`), фильтра дочерних приложений (`env.FLEET_ARGOCD_CHILD_APPS`), глобального лимита дочерних ресурсов (`maxArgoChildResources = 50`) и кнопки **`Test Connection`** (#22) в `Manage Jenkins → System`.
+- **Граф стадий на странице статуса запуска (`WorkflowRun`, #44):** компактный граф прямо на странице конкретного билда с глобальной галочкой отключения `enableRunPageView`.
+- **Мульти-выбор тегов (`AND` / `OR`), отрицание `!tag` и фильтр «Мои запуски» (#43):** фильтрация по нескольким тегам, исключающим токенам (`!tag`, `-status:...`) и быстрая кнопка «Мои запуски».
+- **Унифицированные `FLEET_*` переменные:** `env.FLEET_TAG_*` и `env.FLEET_ARGOCD_*`.
+
 ---
 
 ## Основные возможности

@@ -143,18 +143,26 @@ export function clampRunLimit(val) {
 export function readUrlFilters() {
   const p = new URLSearchParams(window.location.search);
   const st = (p.get('status') || '').toUpperCase();
+  const rawTag = p.get('tag') || '';
+  const tagTokens = rawTag ? rawTag.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const tagMode = (p.get('tagMode') || '').toLowerCase() === 'and' ? 'and' : 'or';
+  const mine = p.get('mine') === '1' || p.get('mine') === 'true';
   return {
-    tag: p.get('tag') || '',
+    tagTokens,
+    tagMode,
+    mine,
     status: VALID_STATUSES.has(st) ? st : '',
     q: p.get('q') || '',
     limit: clampRunLimit(p.get('limit'))
   };
 }
 
-export function writeUrlFilters({ tag, status, q, limit, defaultLimit = 5 }) {
+export function writeUrlFilters({ tagTokens = [], tagMode = 'or', mine = false, status, q, limit, defaultLimit = 5 }) {
   if (!window.history || !window.history.replaceState) return;
   const url = new URL(window.location.href);
-  if (tag) url.searchParams.set('tag', tag); else url.searchParams.delete('tag');
+  if (tagTokens.length > 0) url.searchParams.set('tag', tagTokens.join(',')); else url.searchParams.delete('tag');
+  if (tagTokens.length > 0 && tagMode === 'and') url.searchParams.set('tagMode', 'and'); else url.searchParams.delete('tagMode');
+  if (mine) url.searchParams.set('mine', '1'); else url.searchParams.delete('mine');
   if (status) url.searchParams.set('status', status); else url.searchParams.delete('status');
   if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
   if (limit && limit !== defaultLimit) url.searchParams.set('limit', String(limit)); else url.searchParams.delete('limit');
@@ -199,7 +207,10 @@ export function applyI18nToShell(dom, i18n, state) {
   setLbl(dom.compactBtn, 'btn.compact');
   setLbl(dom.tvBtn, 'btn.tvMode');
   setLbl(dom.pauseBtn, state.paused ? 'btn.resume' : 'btn.pause');
-  if (dom.tagSelect.firstChild && i18n['tags.all']) dom.tagSelect.firstChild.textContent = i18n['tags.all'];
+  setLbl(dom.mineBtn, 'btn.myRuns');
+  setLbl(dom.tagSimpleBtn, 'tags.simple');
+  setLbl(dom.tagAdvBtn, 'tags.advanced');
+  setLbl(dom.tagClearBtn, 'tags.clear');
   if (dom.presetSelect.firstChild && i18n['presets.label']) dom.presetSelect.firstChild.textContent = i18n['presets.label'];
   if (dom.limitLabel && i18n['limit.label']) dom.limitLabel.textContent = i18n['limit.label'];
   if (dom.limitWrap && i18n['limit.tip']) {

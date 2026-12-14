@@ -12,7 +12,12 @@ import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.domains.Domain;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import hudson.model.User;
+import hudson.security.ACL;
+import hudson.util.FormValidation;
 import hudson.util.Secret;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
+import org.springframework.security.access.AccessDeniedException;
 import io.jenkins.plugins.fleetstages.config.ArgoClusterConfig;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.model.ArgoResourceNodeDto;
@@ -423,6 +428,80 @@ public class ArgoCdServiceTest {
         noArgoFinished.setBuilding(false);
         noArgoFinished.setStages(List.of(buildOk));
         assertTrue(ArgoCdService.shouldEnrichRun(null, noArgoFinished));
+    }
+
+    @Test
+    public void testConnectionValidatesUrlCredentialsAuthAndAdminPermission() throws Exception {
+        AtomicInteger statusToReturn = new AtomicInteger(200);
+        AtomicReference<String> bodyToReturn = new AtomicReference<>("{\"loggedIn\":true,\"username\":\"ci-bot\"}");
+        AtomicReference<String> seenAuth = new AtomicReference<>();
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/session/userinfo", exchange -> {
+            seenAuth.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            respondJson(exchange, statusToReturn.get(), bodyToReturn.get());
+        });
+        server.start();
+
+        try {
+            String serverUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            StringCredentialsImpl creds = new StringCredentialsImpl(
+                    CredentialsScope.GLOBAL,
+                    "argo-test-conn-token",
+                    "Argo Test Token",
+                    Secret.fromString("secret-conn-token"));
+            CredentialsProvider.lookupStores(j.jenkins).iterator().next()
+                    .addCredentials(Domain.global(), creds);
+
+            ArgoClusterConfig.DescriptorImpl descriptor =
+                    j.jenkins.getDescriptorByType(ArgoClusterConfig.DescriptorImpl.class);
+            assertNotNull(descriptor);
+
+            // Empty and invalid URLs
+            assertEquals(FormValidation.Kind.ERROR,
+                    descriptor.doTestConnection("", "argo-test-conn-token", false).kind);
+            assertEquals(FormValidation.Kind.ERROR,
+                    descriptor.doTestConnection("ftp://argo.local", "argo-test-conn-token", false).kind);
+
+            // Missing credential ID
+            assertEquals(FormValidation.Kind.ERROR,
+                    descriptor.doTestConnection(serverUrl, "nonexistent-cred", false).kind);
+
+            // Successful authenticated check
+            FormValidation ok = descriptor.doTestConnection(serverUrl + "/", "argo-test-conn-token", false);
+            assertEquals(FormValidation.Kind.OK, ok.kind);
+            assertTrue(ok.getMessage().contains("ci-bot"));
+            assertEquals("Bearer secret-conn-token", seenAuth.get());
+
+            // Unauthenticated session warning
+            bodyToReturn.set("{\"loggedIn\":false}");
+            FormValidation warn = descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false);
+            assertEquals(FormValidation.Kind.WARNING, warn.kind);
+
+            // HTTP 401 error
+            statusToReturn.set(401);
+            bodyToReturn.set("{\"error\":\"unauthorized\"}");
+            FormValidation authErr = descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false);
+            assertEquals(FormValidation.Kind.ERROR, authErr.kind);
+            assertTrue(authErr.getMessage().contains("401"));
+
+            // Non-admin user must be denied
+            j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+            MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+            auth.grant(jenkins.model.Jenkins.READ).everywhere().to("reader");
+            j.jenkins.setAuthorizationStrategy(auth);
+
+            User reader = User.getById("reader", true);
+            boolean denied = false;
+            try (var ignored = ACL.as2(reader.impersonate2())) {
+                descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false);
+            } catch (AccessDeniedException expected) {
+                denied = true;
+            }
+            assertTrue("Non-admin user must be denied doTestConnection", denied);
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static ArgoResourceNodeDto findByUid(List<ArgoResourceNodeDto> nodes, String uid) {

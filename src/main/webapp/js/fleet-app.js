@@ -13,7 +13,7 @@ import {
 } from './fleet-actions.js';
 import {
   buildDashboardShell, buildRunCardElement, computeRunSignature,
-  renderClusterBanner, syncSelectOptions
+  renderClusterBanner, renderTagPicker, syncSelectOptions
 } from './fleet-dom.js';
 import { makeSvgIcon } from './fleet-log-helpers.js';
 
@@ -32,7 +32,7 @@ function createApp() {
   const runPage = root.dataset.runPage === 'true';
   const jobFullName = root.dataset.jobFullName || '';
   const defaultLimit = clampRunLimit(root.dataset.limit) || 5;
-  const initFilters = compact ? { tag: '', status: '', q: '', limit: null } : readUrlFilters();
+  const initFilters = compact ? { tagTokens: [], tagMode: 'or', mine: false, status: '', q: '', limit: null } : readUrlFilters();
   const initialLimit = initFilters.limit || readLimitPref(compact, jobFullName) || defaultLimit;
 
   const baseDir = window.location.pathname.endsWith('/') ? window.location.pathname : `${window.location.pathname}/`;
@@ -50,8 +50,10 @@ function createApp() {
   const dom = buildDashboardShell(root, pageTitle, { compact, fullViewHref, runPage });
   const runsByUid = new Map();
   const drawers = createDrawerManager(stageLogEndpoint, runsByUid);
+  const initAdv = initFilters.tagMode === 'and' || initFilters.tagTokens.some((t) => t.startsWith('!'));
   const state = {
-    tag: initFilters.tag, status: initFilters.status, q: initFilters.q, limit: initialLimit,
+    tagTokens: initFilters.tagTokens, tagMode: initFilters.tagMode, tagUiMode: initAdv ? 'advanced' : 'simple',
+    mine: initFilters.mine, status: initFilters.status, q: initFilters.q, limit: initialLimit,
     paused: false, hasRunning: false, jobHidden: compact && !runPage && readJobHiddenPref(jobFullName),
     densityCompact: false, tvMode: false, i18n: {},
     tags: [], presets: [], runsByUid, hubOverrides: new Map(), viewModes: new Map(),
@@ -122,7 +124,7 @@ function createApp() {
       }
     });
 
-    const hasFilters = Boolean(state.tag || state.status || state.q);
+    const hasFilters = Boolean(state.tagTokens.length > 0 || state.mine || state.status || state.q);
     if (runs.length === 0) {
       dom.emptyText.textContent = hasFilters ? 'No pipeline runs match the active filters.' : 'No pipeline runs indexed in this scope yet.';
       dom.resetBtn.classList.toggle('jfs-hidden', !hasFilters);
@@ -147,7 +149,11 @@ function createApp() {
     state.abortCtrl = ctrl;
 
     const url = new URL(runsEndpoint.href);
-    if (state.tag) url.searchParams.set('tag', state.tag);
+    if (state.tagTokens.length > 0) {
+      url.searchParams.set('tag', state.tagTokens.join(','));
+      url.searchParams.set('tagMode', state.tagMode);
+    }
+    if (state.mine) url.searchParams.set('mine', 'true');
     if (state.status) url.searchParams.set('status', state.status);
     if (state.q) url.searchParams.set('q', state.q);
     url.searchParams.set('limit', String(state.limit));
@@ -161,8 +167,8 @@ function createApp() {
       if (data.i18n) { state.i18n = data.i18n; applyI18nToShell(dom, state.i18n, state); }
       dom.errorBanner.classList.add('jfs-hidden');
       if (!compact) {
-        const synced = syncSelectOptions(dom.tagSelect, data.availableTags || [], state.tags, state.i18n['tags.all'] || 'Все теги', state.tag);
-        if (synced) { state.tags = synced.items; state.tag = synced.value; }
+        state.tags = Array.isArray(data.availableTags) ? data.availableTags : [];
+        renderTagPicker(dom, state);
         renderClusterBanner(dom.clusterBanner, data.clusters, state.q);
       }
       reconcileRuns(Array.isArray(data.runs) ? data.runs : []);
@@ -248,7 +254,59 @@ function createApp() {
     if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom);
   });
 
-  dom.tagSelect.addEventListener('change', () => { state.tag = dom.tagSelect.value; onFiltersChanged(); });
+  const updateMineUi = () => {
+    dom.mineBtn.classList.toggle('is-active', state.mine);
+    dom.mineBtn.setAttribute('aria-pressed', state.mine ? 'true' : 'false');
+  };
+  const closeTagPopover = () => {
+    dom.tagPopover.classList.add('jfs-hidden');
+    dom.tagTriggerBtn.setAttribute('aria-expanded', 'false');
+  };
+  const setTagToken = (tag, mode) => {
+    const filtered = state.tagTokens.filter((t) => t !== tag && t !== `!${tag}`);
+    if (mode === 'pos') filtered.push(tag);
+    else if (mode === 'neg') filtered.push(`!${tag}`);
+    state.tagTokens = filtered;
+    renderTagPicker(dom, state);
+    onFiltersChanged();
+  };
+
+  dom.tagTriggerBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const hidden = dom.tagPopover.classList.toggle('jfs-hidden');
+    dom.tagTriggerBtn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+  });
+  dom.tagPopover.addEventListener('click', (e) => e.stopPropagation());
+  document.addEventListener('click', (e) => {
+    if (!dom.tagPicker.contains(e.target)) closeTagPopover();
+  });
+  dom.tagSimpleBtn.addEventListener('click', () => { state.tagUiMode = 'simple'; renderTagPicker(dom, state); });
+  dom.tagAdvBtn.addEventListener('click', () => { state.tagUiMode = 'advanced'; renderTagPicker(dom, state); });
+  dom.tagOrBtn.addEventListener('click', () => {
+    state.tagMode = 'or'; renderTagPicker(dom, state);
+    if (state.tagTokens.length > 1) onFiltersChanged();
+  });
+  dom.tagAndBtn.addEventListener('click', () => {
+    state.tagMode = 'and'; renderTagPicker(dom, state);
+    if (state.tagTokens.length > 1) onFiltersChanged();
+  });
+  dom.tagListEl.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-tag-value]');
+    if (!cb) return;
+    setTagToken(cb.dataset.tagValue, cb.checked ? 'pos' : 'none');
+  });
+  dom.tagListEl.addEventListener('click', (e) => {
+    const negBtn = e.target.closest('[data-tag-neg]');
+    if (!negBtn) return;
+    const tag = negBtn.dataset.tagNeg;
+    const isNeg = state.tagTokens.includes(`!${tag}`);
+    setTagToken(tag, isNeg ? 'none' : 'neg');
+  });
+  dom.tagClearBtn.addEventListener('click', () => {
+    state.tagTokens = []; state.tagMode = 'or';
+    renderTagPicker(dom, state); onFiltersChanged();
+  });
+  dom.mineBtn.addEventListener('click', () => { state.mine = !state.mine; updateMineUi(); onFiltersChanged(); });
   dom.limitSelect.addEventListener('change', () => {
     state.limit = clampRunLimit(dom.limitSelect.value) || defaultLimit;
     writeLimitPref(compact, jobFullName, state.limit);
@@ -310,8 +368,10 @@ function createApp() {
   dom.refreshBtn.addEventListener('click', fetchRuns);
   dom.retryBtn.addEventListener('click', fetchRuns);
   dom.resetBtn.addEventListener('click', () => {
-    state.tag = ''; state.q = ''; dom.tagSelect.value = ''; dom.searchInput.value = ''; dom.presetSelect.value = '';
-    dom.presetDelBtn.classList.add('jfs-hidden'); setStatusFilter(''); onFiltersChanged();
+    state.tagTokens = []; state.tagMode = 'or'; state.mine = false; state.q = '';
+    dom.searchInput.value = ''; dom.presetSelect.value = '';
+    dom.presetDelBtn.classList.add('jfs-hidden');
+    renderTagPicker(dom, state); updateMineUi(); setStatusFilter(''); onFiltersChanged();
   });
 
   dom.runsContainer.addEventListener('click', (e) => handleActivate(e.target));
@@ -335,7 +395,8 @@ function createApp() {
     if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
       e.preventDefault(); dom.searchInput.focus(); dom.searchInput.select();
     } else if (e.key === 'Escape') {
-      if (drawers.openDrawers.size > 0) drawers.closeDrawer(Array.from(drawers.openDrawers.keys()).pop());
+      if (!dom.tagPopover.classList.contains('jfs-hidden')) closeTagPopover();
+      else if (drawers.openDrawers.size > 0) drawers.closeDrawer(Array.from(drawers.openDrawers.keys()).pop());
       else if (state.tvMode) { state.tvMode = false; root.classList.remove('jfs-kiosk-mode'); if (dom.tvBtn) dom.tvBtn.classList.remove('is-active'); }
       else if (document.activeElement === dom.searchInput && dom.searchInput.value) {
         dom.searchInput.value = ''; state.q = ''; onFiltersChanged();
@@ -350,6 +411,8 @@ function createApp() {
   }
   dom.limitSelect.value = String(state.limit);
   setStatusFilter(state.status);
+  updateMineUi();
+  renderTagPicker(dom, state);
   updateLiveBadge();
   updateHubButtons();
   updateZoomUi();

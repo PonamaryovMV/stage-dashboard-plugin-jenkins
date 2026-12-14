@@ -36,7 +36,8 @@ const ICON_PATHS = {
   copy: ['M5 5h6.5v7H5z', 'M3 9V3h6'],
   close: ['M3.5 3.5l7 7M10.5 3.5l-7 7'],
   up: ['M3.5 8.5L7 5l3.5 3.5'],
-  down: ['M3.5 5.5L7 9l3.5-3.5']
+  down: ['M3.5 5.5L7 9l3.5-3.5'],
+  user: ['M7 6.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z', 'M2.5 12c0-2 2-3.2 4.5-3.2s4.5 1.2 4.5 3.2']
 };
 
 export function el(tag, className, text) {

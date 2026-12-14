@@ -171,7 +171,7 @@ public class FleetRunIndex {
             boolean liveBuilding = run.isBuilding();
             String liveStatus = resolveRunStatus(run);
             if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
-            if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null)) continue;
+            if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
             matched.add(new RunRef(
                     ref.getKey(), ref.getJobFullName(), ref.getAppName(),
                     ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
@@ -200,7 +200,7 @@ public class FleetRunIndex {
             RunRef ref = new RunRef(
                     runKey(run), job.getFullName(), job.getName(),
                     run.getNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus);
-            if (matcher != null && !matcher.matches(ref.getAppName(), "", ref.getJobFullName(), ref.getBuildNumber(), null)) continue;
+            if (matcher != null && !matcher.matches(ref.getAppName(), "", ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
             matched.add(ref);
             if (matched.size() >= maxResults && !liveBuilding) break;
         }
@@ -222,7 +222,13 @@ public class FleetRunIndex {
     public List<RunGraphDto> getQueuedRuns(
             AbstractFolder<?> folder, WorkflowJob jobScope,
             String fpFilter, String statusFilter, String searchQuery, String urlPrefix) {
-        return QueueRunCollector.collectQueuedRuns(folder, jobScope, fpFilter, statusFilter, searchQuery, urlPrefix);
+        return QueueRunCollector.collectQueuedRuns(folder, jobScope, fpFilter, statusFilter, searchQuery, urlPrefix, null);
+    }
+
+    public List<RunGraphDto> getQueuedRuns(
+            AbstractFolder<?> folder, WorkflowJob jobScope,
+            String fpFilter, String statusFilter, String searchQuery, String urlPrefix, String mineUserId) {
+        return QueueRunCollector.collectQueuedRuns(folder, jobScope, fpFilter, statusFilter, searchQuery, urlPrefix, mineUserId);
     }
 
     /**

@@ -117,11 +117,27 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   headerRow.append(titleWrap, actions);
 
   const filtersRow = el('div', `jfs-filters-row${runPage ? ' jfs-hidden' : ''}`);
-  const tagSelect = el('select', `jfs-select${compact ? ' jfs-hidden' : ''}`);
-  tagSelect.setAttribute('aria-label', 'Фильтр по тегам');
-  const allOpt = el('option', null, 'Все теги');
-  allOpt.value = '';
-  tagSelect.append(allOpt);
+  const tagPicker = el('div', `jfs-tag-picker${compact ? ' jfs-hidden' : ''}`);
+  const tagTriggerBtn = mkBtn('Все теги', 'jfs-btn jfs-tag-trigger', {}, null, 'Фильтр по тегам (простой мультивыбор / расширенный AND, OR, !tag)');
+  tagTriggerBtn.setAttribute('aria-expanded', 'false');
+  tagTriggerBtn.append(el('span', 'jfs-tag-caret', '▾'));
+  const tagPopover = el('div', 'jfs-tag-popover jfs-hidden');
+  const tagPopHead = el('div', 'jfs-tag-pop-head');
+  const tagUiModes = el('div', 'jfs-btn-group');
+  const tagSimpleBtn = mkBtn('Простой', 'jfs-btn jfs-btn-sm is-active', { tagUi: 'simple' });
+  const tagAdvBtn = mkBtn('Расширенный', 'jfs-btn jfs-btn-sm', { tagUi: 'advanced' });
+  tagUiModes.append(tagSimpleBtn, tagAdvBtn);
+  const tagLogicGroup = el('div', 'jfs-btn-group jfs-tag-logic jfs-hidden');
+  const tagOrBtn = mkBtn('OR', 'jfs-btn jfs-btn-sm is-active', { tagMode: 'or' }, null, 'Любой из выбранных тегов');
+  const tagAndBtn = mkBtn('AND', 'jfs-btn jfs-btn-sm', { tagMode: 'and' }, null, 'Все выбранные теги одновременно');
+  tagLogicGroup.append(tagOrBtn, tagAndBtn);
+  tagPopHead.append(tagUiModes, tagLogicGroup);
+  const tagListEl = el('div', 'jfs-tag-list');
+  const tagPopFoot = el('div', 'jfs-tag-pop-foot');
+  const tagClearBtn = mkBtn('Сбросить', 'jfs-btn jfs-btn-sm');
+  tagPopFoot.append(tagClearBtn);
+  tagPopover.append(tagPopHead, tagListEl, tagPopFoot);
+  tagPicker.append(tagTriggerBtn, tagPopover);
 
   const pillsWrap = el('div', 'jfs-pills');
   const pillButtons = new Map();
@@ -131,10 +147,12 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
     pillsWrap.append(btn);
     pillButtons.set(item.id, btn);
   }
+  const mineBtn = mkBtn('Мои запуски', 'jfs-pill jfs-mine-pill', {}, 'user', 'Показать только сборки, запущенные текущим пользователем');
+  mineBtn.setAttribute('aria-pressed', 'false');
 
   const searchInput = el('input', 'jfs-search');
   searchInput.type = 'search';
-  searchInput.placeholder = 'Search АПП, ФП, #build, regex:... ( / )';
+  searchInput.placeholder = 'Search АПП, #build, -status:SUCCESS, !tag, regex:... ( / )';
   searchInput.setAttribute('aria-label', 'Search pipelines');
 
   const presetWrap = el('div', `jfs-preset-wrap${compact ? ' jfs-hidden' : ''}`);
@@ -162,7 +180,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   }
   limitWrap.append(limitLabel, limitSelect);
 
-  filtersRow.append(tagSelect, pillsWrap, searchInput, limitWrap, presetWrap, presetEditor);
+  filtersRow.append(tagPicker, pillsWrap, mineBtn, searchInput, limitWrap, presetWrap, presetEditor);
   toolbar.append(headerRow, filtersRow);
 
   const errorBanner = el('div', 'jfs-error jfs-hidden');
@@ -183,12 +201,66 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
 
   return {
     liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn,
-    compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow, tagSelect, pillsWrap, pillButtons, searchInput,
+    compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow,
+    tagPicker, tagTriggerBtn, tagPopover, tagSimpleBtn, tagAdvBtn, tagLogicGroup, tagOrBtn, tagAndBtn, tagListEl, tagClearBtn,
+    pillsWrap, pillButtons, mineBtn, searchInput,
     limitWrap, limitLabel, limitSelect,
     presetSelect, presetSaveOpenBtn, presetDelBtn, presetEditor, presetNameInput, presetPatInput,
     presetConfirmBtn, presetCancelBtn, clusterBanner, errorBanner, errorText, retryBtn,
     runsContainer, emptyBox, emptyText, resetBtn, tipEl
   };
+}
+
+export function renderTagPicker(dom, state) {
+  const { tagTokens, tagMode, tagUiMode, tags, i18n } = state;
+  const allLabel = i18n['tags.all'] || 'Все теги';
+  const lblEl = dom.tagTriggerBtn.querySelector('.jfs-btn-label');
+  if (lblEl) {
+    if (tagTokens.length === 0) lblEl.textContent = allLabel;
+    else if (tagTokens.length === 1) lblEl.textContent = tagTokens[0];
+    else lblEl.textContent = `${tagTokens.length} ${tagMode === 'and' ? '· AND' : '· OR'}`;
+  }
+  dom.tagTriggerBtn.classList.toggle('is-active', tagTokens.length > 0);
+
+  const isAdv = tagUiMode === 'advanced';
+  dom.tagSimpleBtn.classList.toggle('is-active', !isAdv);
+  dom.tagAdvBtn.classList.toggle('is-active', isAdv);
+  dom.tagLogicGroup.classList.toggle('jfs-hidden', !isAdv);
+  dom.tagOrBtn.classList.toggle('is-active', tagMode !== 'and');
+  dom.tagAndBtn.classList.toggle('is-active', tagMode === 'and');
+
+  const posSet = new Set();
+  const negSet = new Set();
+  for (const t of tagTokens) {
+    if (t.startsWith('!')) negSet.add(t.slice(1));
+    else posSet.add(t);
+  }
+  const allOptions = Array.from(new Set([...tags, ...posSet, ...negSet]));
+  dom.tagListEl.textContent = '';
+  if (allOptions.length === 0) {
+    dom.tagListEl.append(el('div', 'jfs-tag-empty', i18n['tags.empty'] || 'Теги не найдены'));
+    return;
+  }
+  for (const tag of allOptions) {
+    const isPos = posSet.has(tag);
+    const isNeg = negSet.has(tag);
+    const row = el('div', `jfs-tag-item${isNeg ? ' is-excluded' : ''}`);
+    const label = el('label', 'jfs-tag-check');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = isPos;
+    cb.dataset.tagValue = tag;
+    label.append(cb, el('span', 'jfs-tag-name', tag));
+    row.append(label);
+    if (isAdv || isNeg) {
+      const negBtn = el('button', `jfs-tag-neg-btn${isNeg ? ' is-active' : ''}`, '!');
+      negBtn.type = 'button';
+      negBtn.dataset.tagNeg = tag;
+      negBtn.dataset.tip = i18n['tags.excludeTip'] || 'Исключить (!tag)';
+      row.append(negBtn);
+    }
+    dom.tagListEl.append(row);
+  }
 }
 
 export function syncSelectOptions(selectEl, items, prevItems, defaultLabel, desiredVal) {

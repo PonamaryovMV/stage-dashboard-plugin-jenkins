@@ -4,6 +4,7 @@ import com.cloudbees.plugins.credentials.CredentialsProvider;
 import com.cloudbees.plugins.credentials.domains.DomainRequirement;
 import hudson.model.Run;
 import hudson.security.ACL;
+import hudson.util.FormValidation;
 import io.jenkins.plugins.fleetstages.config.ArgoClusterConfig;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.model.ArgoResourceNodeDto;
@@ -11,6 +12,7 @@ import io.jenkins.plugins.fleetstages.model.ArgoStatusDto;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
 import java.io.IOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
 import java.util.ArrayList;
@@ -24,7 +26,10 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import javax.net.ssl.SSLHandshakeException;
 import jenkins.model.Jenkins;
+import net.sf.json.JSONException;
+import net.sf.json.JSONObject;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 
@@ -119,6 +124,85 @@ public final class ArgoCdService {
                 return true;
             default:
                 return false;
+        }
+    }
+
+    /**
+     * Tests connectivity, TLS validation, and Bearer token authentication against {@code /api/v1/session/userinfo}.
+     */
+    public static FormValidation testConnection(String serverUrl, String credentialsId, boolean ignoreTls) {
+        String normalizedUrl = serverUrl != null ? serverUrl.trim() : "";
+        while (normalizedUrl.endsWith("/")) {
+            normalizedUrl = normalizedUrl.substring(0, normalizedUrl.length() - 1);
+        }
+        if (normalizedUrl.isEmpty()) {
+            return FormValidation.error("Argo CD Server URL is required.");
+        }
+        try {
+            URI uri = URI.create(normalizedUrl);
+            String scheme = uri.getScheme();
+            if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                    || uri.getHost() == null || uri.getHost().isBlank()) {
+                return FormValidation.error("Invalid Argo CD Server URL: must be http(s)://host[:port].");
+            }
+        } catch (IllegalArgumentException ex) {
+            return FormValidation.error("Invalid Argo CD Server URL: " + ex.getMessage());
+        }
+
+        String trimmedCredId = credentialsId != null ? credentialsId.trim() : "";
+        String bearerToken = resolveBearerToken(trimmedCredId, null);
+        if (!trimmedCredId.isEmpty() && (bearerToken == null || bearerToken.isBlank())) {
+            return FormValidation.error("Bearer token credential '" + trimmedCredId + "' was not found or is empty.");
+        }
+
+        String userInfoUrl = normalizedUrl + "/api/v1/session/userinfo";
+        HttpClient client = ArgoHttpSupport.getClient(ignoreTls);
+        try {
+            HttpResponse<String> resp = ArgoHttpSupport.sendGet(client, userInfoUrl, bearerToken);
+            int status = resp.statusCode();
+            if (status >= 200 && status < 300) {
+                return validateUserInfoResponse(resp.body());
+            }
+            if (status == 401 || status == 403) {
+                return FormValidation.error(
+                        "Authentication failed (HTTP " + status + "). Check Bearer Token credential and RBAC permissions.");
+            }
+            return FormValidation.error("Argo CD returned HTTP " + status + " from /api/v1/session/userinfo.");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return FormValidation.error("Connection test interrupted.");
+        } catch (SSLHandshakeException ex) {
+            String msg = ex.getMessage() != null ? ex.getMessage() : "SSL handshake failed";
+            return FormValidation.error(
+                    "TLS/SSL error: " + msg + " (enable 'Ignore TLS Certificate Errors' for self-signed certs).");
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.log(Level.FINE, "Argo CD connection test failed for " + normalizedUrl, ex);
+            String msg = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            if (ex.getCause() instanceof SSLHandshakeException) {
+                return FormValidation.error(
+                        "TLS/SSL error: " + msg + " (enable 'Ignore TLS Certificate Errors' for self-signed certs).");
+            }
+            return FormValidation.error("Connection failed: " + msg);
+        }
+    }
+
+    private static FormValidation validateUserInfoResponse(String body) {
+        if (body == null || body.isBlank()) {
+            return FormValidation.ok("Connection successful (HTTP 200).");
+        }
+        try {
+            JSONObject json = JSONObject.fromObject(body);
+            if (json.has("loggedIn") && !json.optBoolean("loggedIn", false)) {
+                return FormValidation.warning(
+                        "Connected to Argo CD, but session is not authenticated (loggedIn=false).");
+            }
+            String username = json.optString("username", "").trim();
+            if (!username.isEmpty()) {
+                return FormValidation.ok("Connection successful (authenticated as " + username + ").");
+            }
+            return FormValidation.ok("Connection successful (HTTP 200).");
+        } catch (JSONException ex) {
+            return FormValidation.ok("Connection successful (HTTP 200).");
         }
     }
 

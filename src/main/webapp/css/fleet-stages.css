@@ -141,6 +141,37 @@
 .jfs-select option { background: var(--jfs-card); color: var(--jfs-fg); }
 .jfs-search::placeholder { color: var(--jfs-muted); }
 .jfs-select { min-width: 150px; }
+.jfs-tag-picker { position: relative; display: inline-block; }
+.jfs-tag-trigger { min-width: 130px; max-width: 220px; justify-content: space-between; }
+.jfs-tag-trigger .jfs-btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jfs-tag-caret { font-size: 10px; opacity: 0.75; margin-left: 2px; }
+.jfs-tag-popover {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 60;
+  min-width: 260px; max-width: 340px; padding: 8px;
+  background: var(--jfs-card); color: var(--jfs-fg);
+  border: 1px solid var(--jfs-border); border-radius: var(--jfs-radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.jfs-tag-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--jfs-border); }
+.jfs-tag-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.jfs-tag-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 3px 6px; border-radius: var(--jfs-radius-sm); font-size: 12px;
+}
+.jfs-tag-item:hover { background: var(--jfs-surface-hover); }
+.jfs-tag-item.is-excluded .jfs-tag-name { color: var(--jfs-err); text-decoration: line-through; }
+.jfs-tag-check { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.jfs-tag-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jfs-tag-neg-btn {
+  width: 20px; height: 20px; padding: 0; border-radius: var(--jfs-radius-sm);
+  border: 1px solid var(--jfs-border); background: transparent; color: var(--jfs-muted);
+  font-size: 11px; font-weight: 700; cursor: pointer; flex-shrink: 0;
+}
+.jfs-tag-neg-btn:hover { border-color: var(--jfs-err); color: var(--jfs-err); }
+.jfs-tag-neg-btn.is-active { background: var(--jfs-err); border-color: var(--jfs-err); color: #fff; }
+.jfs-tag-empty { font-size: 12px; color: var(--jfs-muted); padding: 8px 4px; text-align: center; }
+.jfs-tag-pop-foot { display: flex; justify-content: flex-end; padding-top: 6px; border-top: 1px solid var(--jfs-border); }
 .jfs-limit-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .jfs-limit-label { font-size: 12px; color: var(--jfs-muted); white-space: nowrap; }
 .jfs-limit-select { min-width: 68px; }

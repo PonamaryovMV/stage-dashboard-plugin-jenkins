@@ -12,4 +12,9 @@
     <f:entry title="Ignore TLS Certificate Errors" field="ignoreTls">
         <f:checkbox/>
     </f:entry>
+    <f:validateButton
+            title="Test Connection"
+            progress="Testing..."
+            method="testConnection"
+            with="serverUrl,credentialsId,ignoreTls"/>
 </j:jelly>

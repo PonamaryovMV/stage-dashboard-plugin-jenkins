@@ -65,7 +65,7 @@ Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `ta
   - `step/FleetNoteStepTest.java` — `JenkinsRule` `fleetNote` step attachment, repeated update overwrite, and `StageNodeDto.toJson()` serialization.
 - **Remaining Backlog (Stage 4 / v1.5–v2.0):**
   - *All Stage 4 backlog items implemented (`FR-09`, `FR-10`, `FR-12`, `FR-14`, `FR-23`, `FR-26`, `FR-27`, `FR-28`).*
-- **Post-RC Backlog (`v0.3.0+`):** Tracked in `BACKLOG.md` (`#3`, `#8`, `#12`, `#13`, `#15`, `#21`, `#22`, `#43`; `#44` implemented).
+- **Post-RC Backlog (`v0.3.0+`):** Tracked in `BACKLOG.md` (`#3`, `#8`, `#12`, `#13`, `#15`, `#21`; `#22`, `#43`, `#44` implemented).
 
 ## Repository Layout
 - `TZ_ARCHITECTURE_JENKINS_FLEET_STAGES.md` — Full architecture & functional specification.

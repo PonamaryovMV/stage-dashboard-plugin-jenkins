@@ -1,5 +1,6 @@
 package io.jenkins.plugins.fleetstages.api;
 
+import hudson.model.Cause;
 import hudson.model.User;
 import io.jenkins.plugins.fleetstages.config.FleetStagesUserProperty;
 import io.jenkins.plugins.fleetstages.index.FleetEventBus;
@@ -8,8 +9,10 @@ import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.SavedFilterPresetDto;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -36,14 +39,80 @@ final class FleetPresetSupport {
         }
     }
 
+    static List<String> parseTagTokens(String rawTag, String[] multiValues) {
+        List<String> tokens = new ArrayList<>();
+        if (multiValues != null && multiValues.length > 0) {
+            for (String v : multiValues) {
+                addSplitTokens(v, tokens);
+            }
+        } else {
+            addSplitTokens(rawTag, tokens);
+        }
+        return tokens;
+    }
+
+    private static void addSplitTokens(String raw, List<String> out) {
+        if (raw == null || raw.isBlank()) {
+            return;
+        }
+        for (String part : raw.split("[,;]")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty() && !"ALL".equalsIgnoreCase(trimmed)) {
+                out.add(trimmed);
+            }
+        }
+    }
+
     static boolean matchesTagFilter(RunGraphDto dto, String rawTag) {
-        if (rawTag == null || rawTag.isBlank() || "ALL".equalsIgnoreCase(rawTag.trim())) {
+        return matchesTagFilter(dto, parseTagTokens(rawTag, null), "or");
+    }
+
+    static boolean matchesTagFilter(RunGraphDto dto, List<String> tokens, String tagMode) {
+        if (tokens == null || tokens.isEmpty()) {
+            return true;
+        }
+        List<String> pos = new ArrayList<>();
+        List<String> neg = new ArrayList<>();
+        for (String t : tokens) {
+            if (t == null) continue;
+            String trimmed = t.trim();
+            if (trimmed.isEmpty() || "ALL".equalsIgnoreCase(trimmed)) continue;
+            if (trimmed.startsWith("!") || trimmed.startsWith("-")) {
+                String body = trimmed.substring(1).trim();
+                if (!body.isEmpty()) neg.add(body);
+            } else {
+                pos.add(trimmed);
+            }
+        }
+        for (String n : neg) {
+            if (matchesSingleTag(dto, n)) {
+                return false;
+            }
+        }
+        if (pos.isEmpty()) {
             return true;
         }
         if (dto == null || dto.getTags().isEmpty()) {
             return false;
         }
-        String trimmed = rawTag.trim();
+        boolean andMode = "and".equalsIgnoreCase(tagMode);
+        if (andMode) {
+            for (String p : pos) {
+                if (!matchesSingleTag(dto, p)) return false;
+            }
+            return true;
+        }
+        for (String p : pos) {
+            if (matchesSingleTag(dto, p)) return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesSingleTag(RunGraphDto dto, String token) {
+        if (dto == null || dto.getTags().isEmpty() || token == null || token.isBlank()) {
+            return false;
+        }
+        String trimmed = token.trim();
         int colon = trimmed.indexOf(':');
         if (colon > 0) {
             String key = trimmed.substring(0, colon).trim();
@@ -58,6 +127,64 @@ final class FleetPresetSupport {
         for (String v : dto.getTags().values()) {
             if (v.equalsIgnoreCase(trimmed)) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    static List<String> extractExcludedTagTokensFromQuery(String rawQuery) {
+        if (rawQuery == null || rawQuery.isBlank() || rawQuery.trim().startsWith("regex:")) {
+            return Collections.emptyList();
+        }
+        List<String> out = new ArrayList<>();
+        for (String tok : splitQueryTokens(rawQuery.trim())) {
+            String lower = tok.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("-status:") || lower.startsWith("!status:")) {
+                continue;
+            }
+            if (lower.startsWith("-tag:")) {
+                String body = tok.substring(5).trim();
+                if (!body.isEmpty()) out.add("!" + body);
+            } else if (tok.startsWith("!")) {
+                String body = tok.substring(1).trim();
+                if (!body.isEmpty()) out.add("!" + body);
+            }
+        }
+        return out;
+    }
+
+    private static List<String> splitQueryTokens(String input) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inQuotes = false;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '"') {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes && Character.isWhitespace(c)) {
+                if (cur.length() > 0) {
+                    out.add(cur.toString());
+                    cur.setLength(0);
+                }
+            } else {
+                cur.append(c);
+            }
+        }
+        if (cur.length() > 0) {
+            out.add(cur.toString());
+        }
+        return out;
+    }
+
+    static boolean isStartedByUser(List<? extends Cause> causes, String userId) {
+        if (userId == null || userId.isBlank() || causes == null || causes.isEmpty()) {
+            return false;
+        }
+        for (Cause cause : causes) {
+            if (cause instanceof Cause.UserIdCause) {
+                if (userId.equals(((Cause.UserIdCause) cause).getUserId())) {
+                    return true;
+                }
             }
         }
         return false;

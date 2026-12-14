@@ -7,6 +7,7 @@ import hudson.model.CauseAction;
 import hudson.model.Item;
 import hudson.model.ParametersAction;
 import hudson.model.Queue;
+import hudson.model.User;
 import hudson.model.queue.QueueTaskFuture;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
@@ -88,6 +89,8 @@ public class FleetStagesRestApi {
             @QueryParameter String status,
             @QueryParameter String q,
             @QueryParameter String tag,
+            @QueryParameter String tagMode,
+            @QueryParameter boolean mine,
             @QueryParameter(fixEmpty = true) Integer limit,
             @QueryParameter(fixEmpty = true) Integer maxDepth) {
         Jenkins jenkins = Jenkins.get();
@@ -98,8 +101,17 @@ public class FleetStagesRestApi {
         int defaultDepth = cfg != null ? cfg.getMaxDownstreamDepth() : DownstreamStageAssembler.DEFAULT_MAX_DEPTH;
         int effectiveLimit = clamp((limit != null && limit > 0) ? limit : defaultLimit, 1, 100);
         int effectiveMaxDepth = clamp(maxDepth != null ? maxDepth : defaultDepth, 0, 3);
-        boolean hasTagFilter = tag != null && !tag.isBlank() && !"ALL".equalsIgnoreCase(tag.trim());
-        int fetchLimit = hasTagFilter ? Math.max(effectiveLimit, 100) : effectiveLimit;
+        StaplerRequest req = Stapler.getCurrentRequest();
+        List<String> tagTokens = FleetPresetSupport.parseTagTokens(tag, req != null ? req.getParameterValues("tag") : null);
+        List<String> queryExcludedTags = FleetPresetSupport.extractExcludedTagTokensFromQuery(q);
+        boolean hasTagFilter = !tagTokens.isEmpty();
+        boolean hasQueryTagExclusions = !queryExcludedTags.isEmpty();
+        String mineUserId = null;
+        if (mine) {
+            User currentUser = User.current();
+            mineUserId = currentUser != null ? currentUser.getId() : "";
+        }
+        int fetchLimit = (hasTagFilter || hasQueryTagExclusions || mine) ? Math.max(effectiveLimit, 100) : effectiveLimit;
 
         FleetRunIndex index = FleetRunIndex.get();
         String rootFolderFullName = folder != null ? folder.getFullName() : "";
@@ -124,11 +136,15 @@ public class FleetStagesRestApi {
             List<RunRef> refs = jobScope != null
                     ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit)
                     : index.getRecentRuns(folder, fp, status, q, fetchLimit);
-            for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix())) {
+            for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix(), mineUserId)) {
                 FleetPresetSupport.collectAvailableTags(qRun, availableTags);
-                if (!hasTagFilter || FleetPresetSupport.matchesTagFilter(qRun, tag)) {
-                    runs.add(qRun);
+                if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(qRun, tagTokens, tagMode)) {
+                    continue;
                 }
+                if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(qRun, queryExcludedTags, "or")) {
+                    continue;
+                }
+                runs.add(qRun);
             }
 
             for (RunRef ref : refs) {
@@ -136,13 +152,17 @@ public class FleetStagesRestApi {
                 WorkflowRun run = (job != null && job.hasPermission(Item.READ))
                         ? job.getBuildByNumber(ref.getBuildNumber()) : null;
                 if (run == null) continue;
+                if (mine && !FleetPresetSupport.isStartedByUser(run.getCauses(), mineUserId)) continue;
                 String expectedFp = FleetRunIndex.extractFp(rootFolderFullName, ref.getJobFullName());
                 String expectedUid = StageTreeExtractor.computeUid(
                         rootFolderFullName, ref.getJobFullName(), ref.getAppName(), ref.getBuildNumber());
                 RunGraphDto scoped = assembleScopedRun(run, job, rootFolderFullName, effectiveMaxDepth, expectedFp, expectedUid);
                 if (scoped == null) continue;
                 FleetPresetSupport.collectAvailableTags(scoped, availableTags);
-                if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(scoped, tag)) {
+                if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(scoped, tagTokens, tagMode)) {
+                    continue;
+                }
+                if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(scoped, queryExcludedTags, "or")) {
                     continue;
                 }
                 runs.add(scoped);
@@ -163,7 +183,6 @@ public class FleetStagesRestApi {
         FleetRunsResponse response = new FleetRunsResponse(
                 System.currentTimeMillis(), hasRunning, folders,
                 new ArrayList<>(availableTags), clusters, runs);
-        StaplerRequest req = Stapler.getCurrentRequest();
         Locale locale = req != null ? req.getLocale() : Locale.ENGLISH;
         response.setI18n(FleetI18nService.messagesFor(locale));
         return FleetPresetSupport.jsonResponse(HttpServletResponse.SC_OK, response.toJson().toString());

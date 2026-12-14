@@ -10,13 +10,16 @@ import hudson.model.AbstractDescribableImpl;
 import hudson.model.Descriptor;
 import hudson.model.Item;
 import hudson.security.ACL;
+import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
+import io.jenkins.plugins.fleetstages.service.ArgoCdService;
 import java.util.Collections;
 import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.QueryParameter;
+import org.kohsuke.stapler.verb.POST;
 
 /**
  * Argo CD cluster connection settings keyed by exact {@code env.FLEET_ARGOCD_CLUSTER}.
@@ -125,6 +128,15 @@ public class ArgoClusterConfig extends AbstractDescribableImpl<ArgoClusterConfig
                         CredentialsMatchers.instanceOf(StringCredentials.class));
             }
             return result.includeCurrentValue(credentialsId);
+        }
+
+        @POST
+        public FormValidation doTestConnection(
+                @QueryParameter String serverUrl,
+                @QueryParameter String credentialsId,
+                @QueryParameter boolean ignoreTls) {
+            Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+            return ArgoCdService.testConnection(serverUrl, credentialsId, ignoreTls);
         }
     }
 }

@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.hudson.plugins.folder.Folder;
+import hudson.model.Cause;
+import hudson.model.CauseAction;
 import hudson.model.Item;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -138,6 +140,89 @@ public class TagsAndPresetsTest {
         Page afterDeletePage = wc.getPage(new URL(j.getURL(), "job/AC/fleet-stages/api/presets"));
         assertTrue(JSONObject.fromObject(afterDeletePage.getWebResponse().getContentAsString())
                 .getJSONArray("presets").isEmpty());
+    }
+
+    @Test
+    public void supportsMultiTagAndOrNegationExclusionsAndMyRuns() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC2");
+        Folder fp1 = ac.createProject(Folder.class, "FP-1");
+
+        WorkflowJob paymentsJob = fp1.createProject(WorkflowJob.class, "payments-api");
+        paymentsJob.setDefinition(new CpsFlowDefinition(
+                "env.FLEET_TAG_TEAM = 'payments'\n"
+                        + "env.FLEET_TAG_TIER = 'critical'\n"
+                        + "stage('Build') { echo 'ok' }\n",
+                true));
+
+        WorkflowJob creditsJob = fp1.createProject(WorkflowJob.class, "credits-api");
+        creditsJob.setDefinition(new CpsFlowDefinition(
+                "env.FLEET_TAG_TEAM = 'credits'\n"
+                        + "stage('Build') { echo 'ok' }\n",
+                true));
+
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+        auth.grant(Jenkins.READ).everywhere().to("alice", "bob");
+        auth.grant(Item.READ).onFolders(ac).to("alice", "bob");
+        j.jenkins.setAuthorizationStrategy(auth);
+
+        j.assertBuildStatusSuccess(paymentsJob.scheduleBuild2(0, new CauseAction(new Cause.UserIdCause("alice"))));
+        j.assertBuildStatusSuccess(creditsJob.scheduleBuild2(0, new CauseAction(new Cause.UserIdCause("bob"))));
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        wc.getOptions().setCssEnabled(false);
+        wc.login("alice", "alice");
+
+        // Multi-tag OR
+        String orTags = URLEncoder.encode("TEAM: payments,TEAM: credits", StandardCharsets.UTF_8);
+        JSONArray orRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?tag=" + orTags + "&tagMode=or"))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(2, orRuns.size());
+
+        // Multi-tag AND (matching vs non-matching)
+        String andMatch = URLEncoder.encode("TEAM: payments,TIER: critical", StandardCharsets.UTF_8);
+        JSONArray andMatchRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?tag=" + andMatch + "&tagMode=and"))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(1, andMatchRuns.size());
+        assertEquals("payments-api", andMatchRuns.getJSONObject(0).getString("app"));
+
+        String andMiss = URLEncoder.encode("TEAM: credits,TIER: critical", StandardCharsets.UTF_8);
+        JSONArray andMissRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?tag=" + andMiss + "&tagMode=and"))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(0, andMissRuns.size());
+
+        // Negated tag !tag
+        String negTag = URLEncoder.encode("!TEAM: credits", StandardCharsets.UTF_8);
+        JSONArray negRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?tag=" + negTag))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(1, negRuns.size());
+        assertEquals("payments-api", negRuns.getJSONObject(0).getString("app"));
+
+        // Excluding query tokens: -status:SUCCESS and !TEAM:credits
+        String exStatus = URLEncoder.encode("-status:SUCCESS", StandardCharsets.UTF_8);
+        JSONArray exStatusRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?q=" + exStatus))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(0, exStatusRuns.size());
+
+        String exTagQ = URLEncoder.encode("!TEAM:credits", StandardCharsets.UTF_8);
+        JSONArray exTagQRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?q=" + exTagQ))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(1, exTagQRuns.size());
+        assertEquals("payments-api", exTagQRuns.getJSONObject(0).getString("app"));
+
+        // My Runs (mine=true) returns only alice's run
+        JSONArray mineRuns = JSONObject.fromObject(
+                wc.getPage(new URL(j.getURL(), "job/AC2/fleet-stages/api/runs?mine=true"))
+                        .getWebResponse().getContentAsString()).getJSONArray("runs");
+        assertEquals(1, mineRuns.size());
+        assertEquals("payments-api", mineRuns.getJSONObject(0).getString("app"));
     }
 
     private Page postWithCrumb(JenkinsRule.WebClient wc, String relativeUrl) throws Exception {
