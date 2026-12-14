@@ -17,10 +17,14 @@ import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 
 /**
- * Package-private helper converting queued {@link WorkflowJob} items into {@link RunGraphDto} entries
- * and compiling substring / {@code regex:} search queries safely.
+ * Helper converting queued {@link WorkflowJob} items into {@link RunGraphDto} entries
+ * and compiling substring / {@code regex:} search queries safely with ReDoS protection.
  */
-final class QueueRunCollector {
+public final class QueueRunCollector {
+
+    private static final int MAX_REGEX_LENGTH = 256;
+    private static final int MAX_REGEX_STEPS = 50_000;
+    private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
 
     private QueueRunCollector() {
     }
@@ -99,6 +103,9 @@ final class QueueRunCollector {
         if (trimmed.startsWith("regex:")) {
             String body = trimmed.substring("regex:".length());
             if (body.isBlank()) return null;
+            if (body.length() > MAX_REGEX_LENGTH) {
+                return new SearchMatcher(null, List.of(body.toLowerCase(Locale.ROOT)), List.of(), Set.of());
+            }
             try {
                 return new SearchMatcher(
                         Pattern.compile(body, Pattern.CASE_INSENSITIVE),
@@ -132,7 +139,7 @@ final class QueueRunCollector {
         return new SearchMatcher(null, positive, excluded, excludedStatuses);
     }
 
-    private static List<String> splitTokens(String input) {
+    public static List<String> splitTokens(String input) {
         List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean inQuotes = false;
@@ -155,7 +162,7 @@ final class QueueRunCollector {
         return out;
     }
 
-    private static boolean isStartedByUser(List<Cause> causes, String userId) {
+    public static boolean isStartedByUser(List<? extends Cause> causes, String userId) {
         if (userId == null || userId.isBlank() || causes == null || causes.isEmpty()) {
             return false;
         }
@@ -186,9 +193,9 @@ final class QueueRunCollector {
 
         boolean matches(String app, String fp, String jobFullName, int buildNumber, String extra, String status) {
             if (regex != null) {
-                return regex.matcher(jobFullName).find()
-                        || regex.matcher(app).find()
-                        || (fp != null && !fp.isEmpty() && regex.matcher(fp).find());
+                return safeRegexFind(regex, jobFullName)
+                        || safeRegexFind(regex, app)
+                        || (fp != null && !fp.isEmpty() && safeRegexFind(regex, fp));
             }
             if (!excludedStatuses.isEmpty() && status != null && excludedStatuses.contains(status.toUpperCase(Locale.ROOT))) {
                 return false;
@@ -226,9 +233,56 @@ final class QueueRunCollector {
         return (causes == null || causes.isEmpty()) ? null : sanitizeSingleLine(causes.get(0).getShortDescription(), 120);
     }
 
-    private static String sanitizeSingleLine(String raw, int maxLen) {
+    private static boolean safeRegexFind(Pattern pattern, String input) {
+        if (input == null) {
+            return false;
+        }
+        try {
+            return pattern.matcher(new BoundedCharSequence(input, MAX_REGEX_STEPS)).find();
+        } catch (RegexStepLimitExceeded ex) {
+            return false;
+        }
+    }
+
+    private static final class RegexStepLimitExceeded extends RuntimeException {
+    }
+
+    private static final class BoundedCharSequence implements CharSequence {
+        private final String delegate;
+        private int remaining;
+
+        private BoundedCharSequence(String delegate, int maxSteps) {
+            this.delegate = delegate;
+            this.remaining = maxSteps;
+        }
+
+        @Override
+        public int length() {
+            return delegate.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if (--remaining < 0) {
+                throw new RegexStepLimitExceeded();
+            }
+            return delegate.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return new BoundedCharSequence(delegate.substring(start, end), remaining);
+        }
+
+        @Override
+        public String toString() {
+            return delegate;
+        }
+    }
+
+    public static String sanitizeSingleLine(String raw, int maxLen) {
         if (raw == null) return null;
-        String cleaned = raw.replace('\r', ' ').replace('\n', ' ').trim().replaceAll("\\s+", " ");
+        String cleaned = WHITESPACE_RUN.matcher(raw.replace('\r', ' ').replace('\n', ' ').trim()).replaceAll(" ");
         if (cleaned.isEmpty()) return null;
         return cleaned.length() > maxLen ? cleaned.substring(0, maxLen - 3) + "..." : cleaned;
     }

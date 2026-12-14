@@ -5,7 +5,7 @@
 import { normalizeStatus } from './icon-pack-c.js';
 import { formatDuration, isArgoExpanded, isHubExpanded, renderSubwaySvg } from './subway-renderer.js';
 import { renderTimelineSvg } from './timeline-renderer.js';
-import { makeSvgIcon } from './fleet-log-helpers.js';
+import { el, makeSvgIcon } from './fleet-log-helpers.js';
 
 export const STATUS_FILTERS = [
   { id: '', label: 'All' },
@@ -15,12 +15,7 @@ export const STATUS_FILTERS = [
   { id: 'SUCCESS', label: 'Success' }
 ];
 
-export function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = String(text);
-  return node;
-}
+export { el };
 
 export function safeJenkinsUrl(rawUrl, rootUrl) {
   if (!rawUrl) return null;
@@ -150,6 +145,10 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   }
   const mineBtn = mkBtn('Мои запуски', 'jfs-pill jfs-mine-pill', {}, 'user', 'Показать только сборки, запущенные текущим пользователем');
   mineBtn.setAttribute('aria-pressed', 'false');
+  const latestBtn = !compact
+    ? mkBtn('По 1 на джобу', 'jfs-pill', {}, null, 'Показывать только последний билд каждой джобы')
+    : null;
+  if (latestBtn) latestBtn.setAttribute('aria-pressed', 'false');
 
   const searchInput = el('input', 'jfs-search');
   searchInput.type = 'search';
@@ -181,7 +180,9 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   }
   limitWrap.append(limitLabel, limitSelect);
 
-  filtersRow.append(tagPicker, pillsWrap, mineBtn, searchInput, limitWrap, presetWrap, presetEditor);
+  filtersRow.append(tagPicker, pillsWrap, mineBtn);
+  if (latestBtn) filtersRow.append(latestBtn);
+  filtersRow.append(searchInput, limitWrap, presetWrap, presetEditor);
   toolbar.append(headerRow, filtersRow);
 
   const errorBanner = el('div', 'jfs-error jfs-hidden');
@@ -204,7 +205,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
     liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn,
     compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow,
     tagPicker, tagTriggerBtn, tagPopover, tagSimpleBtn, tagAdvBtn, tagLogicGroup, tagOrBtn, tagAndBtn, tagListEl, tagClearBtn,
-    pillsWrap, pillButtons, mineBtn, searchInput,
+    pillsWrap, pillButtons, mineBtn, latestBtn, searchInput,
     limitWrap, limitLabel, limitSelect,
     presetSelect, presetSaveOpenBtn, presetDelBtn, presetEditor, presetNameInput, presetPatInput,
     presetConfirmBtn, presetCancelBtn, clusterBanner, errorBanner, errorText, retryBtn,

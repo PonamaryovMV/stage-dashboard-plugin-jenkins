@@ -23,9 +23,6 @@ public class FleetStagesRunActionFactory extends TransientActionFactory<Workflow
     @NonNull
     @Override
     public Collection<? extends Action> createFor(@NonNull WorkflowRun target) {
-        if (!target.hasPermission(Item.READ)) {
-            return Collections.emptyList();
-        }
         return Collections.singletonList(new FleetStagesRunAction(target));
     }
 }

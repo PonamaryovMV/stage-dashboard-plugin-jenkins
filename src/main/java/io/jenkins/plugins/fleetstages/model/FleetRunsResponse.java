@@ -14,6 +14,7 @@ import net.sf.json.JSONObject;
 public class FleetRunsResponse {
 
     private long generatedAt;
+    private long rev;
     private boolean hasRunning;
     private List<String> folders = new ArrayList<>();
     private List<String> availableTags = new ArrayList<>();
@@ -50,6 +51,9 @@ public class FleetRunsResponse {
     public long getGeneratedAt() { return generatedAt; }
     public void setGeneratedAt(long generatedAt) { this.generatedAt = generatedAt; }
 
+    public long getRev() { return rev; }
+    public void setRev(long rev) { this.rev = rev; }
+
     public boolean isHasRunning() { return hasRunning; }
     public void setHasRunning(boolean hasRunning) { this.hasRunning = hasRunning; }
 
@@ -81,6 +85,7 @@ public class FleetRunsResponse {
     public JSONObject toJson() {
         JSONObject obj = new JSONObject();
         obj.put("generatedAt", generatedAt);
+        obj.put("rev", rev);
         obj.put("hasRunning", hasRunning);
         JSONArray folderArray = new JSONArray();
         folderArray.addAll(folders);

@@ -85,7 +85,7 @@
 .jfs-root.jfs-kiosk-mode { position: fixed; inset: 0; z-index: 9999; background: var(--jfs-bg); overflow-y: auto; padding: 16px 20px; }
 .jfs-root.jfs-density-compact { gap: 8px; }
 .jfs-root.jfs-density-compact .jfs-runs { gap: 7px; }
-.jfs-root.jfs-density-compact .jfs-run-card { padding: 8px 12px; gap: 8px; }
+.jfs-root.jfs-density-compact .jfs-run-card { padding: 8px 12px; gap: 8px; contain-intrinsic-size: auto 110px; }
 .jfs-root.jfs-density-compact .jfs-run-meta { width: 174px; padding-top: 2px; gap: 2px; }
 
 /* Animation #1: Marching Dashes + Spinning Outer Ring */
@@ -210,6 +210,7 @@ a.jfs-btn-link, a.jfs-btn-link:hover { text-decoration: none; }
 .jfs-run-card {
   background: var(--jfs-card); border: 1px solid var(--jfs-border); border-radius: var(--jfs-radius);
   padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+  content-visibility: auto; contain-intrinsic-size: auto 156px;
 }
 .jfs-run-main { display: flex; align-items: flex-start; gap: 16px; width: 100%; min-width: 0; }
 .jfs-run-meta { width: 196px; flex-shrink: 0; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }

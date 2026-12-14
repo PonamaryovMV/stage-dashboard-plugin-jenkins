@@ -32,7 +32,9 @@ final class StageNodeSupport {
     }
 
     static void applyScopedErrorsAndWarnings(
-            List<FlowNode> nodes, Map<String, StageBuilder> stageCandidates) {
+            List<FlowNode> nodes,
+            Map<String, StageBuilder> stageCandidates,
+            Map<String, BlockEndNode> endNodesByStartId) {
         for (FlowNode node : nodes) {
             ErrorAction errAction = node.getAction(ErrorAction.class);
             WarningAction warnAction = node.getAction(WarningAction.class);
@@ -48,7 +50,12 @@ final class StageNodeSupport {
                 IssueLevel level = classifyError(err);
                 String summary = extractErrorMessage(err);
                 for (StageBuilder sb : enclosingStages) {
-                    if (!isSkippedStage(sb.startNode)) {
+                    if (isSkippedStage(sb.startNode)) {
+                        continue;
+                    }
+                    if (isErrorCaughtBeforeStage(node, sb, endNodesByStartId)) {
+                        sb.recordCaughtErrorSummary(summary);
+                    } else {
                         sb.recordIssue(level, summary);
                     }
                 }
@@ -63,6 +70,33 @@ final class StageNodeSupport {
                 }
             }
         }
+    }
+
+    /**
+     * Returns true when an {@link ErrorAction} on {@code node} was caught inside {@code sb}
+     * (by {@code try/catch}, {@code catchError}, {@code warnError}, etc.) and did not escape
+     * the stage or an already-completed inner block.
+     */
+    private static boolean isErrorCaughtBeforeStage(
+            FlowNode node, StageBuilder sb, Map<String, BlockEndNode> endNodesByStartId) {
+        if (endNodesByStartId == null) {
+            return false;
+        }
+        BlockEndNode stageEnd = endNodesByStartId.get(sb.startNode.getId());
+        if (stageEnd != null) {
+            return stageEnd.getAction(ErrorAction.class) == null;
+        }
+        String stageId = sb.startNode.getId();
+        for (BlockStartNode enc : node.getEnclosingBlocks()) {
+            if (stageId.equals(enc.getId())) {
+                break;
+            }
+            BlockEndNode encEnd = endNodesByStartId.get(enc.getId());
+            if (encEnd != null && encEnd.getAction(ErrorAction.class) == null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static String applyNodeNames(
@@ -123,7 +157,7 @@ final class StageNodeSupport {
 
         StageNodeDto dto = new StageNodeDto(
                 sb.startNode.getId(), sb.name, status, durationMillis, iconHint,
-                sb.errorSummary, Collections.emptyList(), branchDtos, 0, sb.nodeName);
+                sb.resolveErrorSummary(), Collections.emptyList(), branchDtos, 0, sb.nodeName);
         List<FleetStageNoteAction> notes = sb.startNode.getActions(FleetStageNoteAction.class);
         if (!notes.isEmpty()) {
             dto.setNote(notes.get(notes.size() - 1));
@@ -131,7 +165,18 @@ final class StageNodeSupport {
         return dto;
     }
 
+    static boolean isPostStage(BlockStartNode start, String name) {
+        if ("Declarative: Post Actions".equals(name)) {
+            return true;
+        }
+        TagsAction tags = start.getAction(TagsAction.class);
+        return tags != null && SyntheticStage.getPost().equals(tags.getTagValue(SyntheticStage.TAG_NAME));
+    }
+
     static boolean isSyntheticStage(BlockStartNode start, String name) {
+        if (isPostStage(start, name)) {
+            return false;
+        }
         if (name.startsWith("Declarative: ")) {
             return true;
         }
@@ -250,6 +295,7 @@ final class StageNodeSupport {
         final List<BranchBuilder> branches = new ArrayList<>();
         IssueLevel issueLevel = IssueLevel.NONE;
         String errorSummary;
+        String caughtErrorSummary;
         String nodeName;
 
         StageBuilder(BlockStartNode startNode, String name, boolean threadBranch) {
@@ -265,6 +311,19 @@ final class StageNodeSupport {
             } else if (level.priority == this.issueLevel.priority && this.errorSummary == null && summary != null) {
                 this.errorSummary = summary;
             }
+        }
+
+        void recordCaughtErrorSummary(String summary) {
+            if (this.caughtErrorSummary == null && summary != null) {
+                this.caughtErrorSummary = summary;
+            }
+        }
+
+        String resolveErrorSummary() {
+            if (this.errorSummary != null) {
+                return this.errorSummary;
+            }
+            return this.issueLevel != IssueLevel.NONE ? this.caughtErrorSummary : null;
         }
     }
 }

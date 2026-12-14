@@ -23,9 +23,6 @@ public class FleetStagesFolderActionFactory extends TransientActionFactory<Abstr
     @NonNull
     @Override
     public Collection<? extends Action> createFor(@NonNull AbstractFolder target) {
-        if (!target.hasPermission(Item.READ)) {
-            return Collections.emptyList();
-        }
         return Collections.singletonList(new FleetStagesFolderAction(target));
     }
 }

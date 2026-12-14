@@ -3,18 +3,23 @@ package io.jenkins.plugins.fleetstages.index;
 import com.cloudbees.hudson.plugins.folder.AbstractFolder;
 import hudson.init.InitMilestone;
 import hudson.init.Initializer;
+import hudson.model.Cause;
 import hudson.model.Item;
 import hudson.model.ItemGroup;
 import hudson.model.Result;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.index.QueueRunCollector.SearchMatcher;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,25 +36,35 @@ import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 public class FleetRunIndex {
 
     public static final int DEFAULT_MAX_RUNS_PER_FOLDER = 300;
-    private static final int WARMUP_BUILDS_PER_JOB = 3;
+    private static final int WARMUP_BUILDS_PER_JOB = 2;
+    private static final int MAX_UPSTREAM_KEYS = 2000;
+    private static final int MAX_DOWNSTREAM_REFS_PER_PARENT = 20;
     private static final Logger LOGGER = Logger.getLogger(FleetRunIndex.class.getName());
     private static final FleetRunIndex INSTANCE = new FleetRunIndex();
 
-    private final int maxRunsPerFolder;
+    private final int customCapacity;
     private final ConcurrentHashMap<String, FolderRingBuffer> buffersByFolder = new ConcurrentHashMap<>();
+    private final Map<String, List<RunRef>> downstreamByUpstream = Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, List<RunRef>> eldest) {
+                    return size() > MAX_UPSTREAM_KEYS;
+                }
+            });
     private final Set<String> warmedFolders = ConcurrentHashMap.newKeySet();
+    private final Object warmupLock = new Object();
     private final AtomicBoolean warmedUp = new AtomicBoolean(false);
     private final AtomicBoolean warmupStarted = new AtomicBoolean(false);
 
     public FleetRunIndex() {
-        this(DEFAULT_MAX_RUNS_PER_FOLDER);
+        this.customCapacity = 0;
     }
 
     public FleetRunIndex(int maxRunsPerFolder) {
         if (maxRunsPerFolder < 1) {
             throw new IllegalArgumentException("maxRunsPerFolder must be >= 1");
         }
-        this.maxRunsPerFolder = maxRunsPerFolder;
+        this.customCapacity = maxRunsPerFolder;
     }
 
     public static FleetRunIndex get() {
@@ -117,16 +132,23 @@ public class FleetRunIndex {
     public void warmupSync() {
         Jenkins jenkins = Jenkins.getInstanceOrNull();
         if (jenkins == null) return;
-        try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
-            indexJobsLatestBuilds(jenkins.getAllItems(WorkflowJob.class));
-            warmedUp.set(true);
+        synchronized (warmupLock) {
+            if (warmedUp.get()) return;
+            try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
+                indexJobsLatestBuilds(jenkins.getAllItems(WorkflowJob.class));
+                warmedUp.set(true);
+            }
         }
     }
 
     public void warmupFromFolder(AbstractFolder<?> folder) {
         if (folder == null) return;
-        indexJobsLatestBuilds(folder.getAllItems(WorkflowJob.class));
-        warmedFolders.add(folder.getFullName());
+        String key = folder.getFullName();
+        synchronized (warmupLock) {
+            if (warmedFolders.contains(key)) return;
+            indexJobsLatestBuilds(folder.getAllItems(WorkflowJob.class));
+            warmedFolders.add(key);
+        }
     }
 
     public void onRunStarted(WorkflowRun run) { upsertRun(run); }
@@ -140,6 +162,30 @@ public class FleetRunIndex {
             FolderRingBuffer buffer = buffersByFolder.get(folderKey);
             if (buffer != null) buffer.remove(key);
         }
+        String upstreamKey = extractUpstreamKey(run);
+        if (upstreamKey != null) {
+            synchronized (downstreamByUpstream) {
+                List<RunRef> list = downstreamByUpstream.get(upstreamKey);
+                if (list != null) {
+                    list.removeIf(r -> key.equals(r.getKey()));
+                    if (list.isEmpty()) downstreamByUpstream.remove(upstreamKey);
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns O(1)-indexed downstream {@link RunRef} entries triggered by {@code upstreamRunKey}
+     * ({@code jobFullName#buildNumber}) via {@link Cause.UpstreamCause}.
+     */
+    public List<RunRef> getDownstreamRefs(String upstreamRunKey) {
+        if (upstreamRunKey == null || upstreamRunKey.isBlank()) {
+            return Collections.emptyList();
+        }
+        synchronized (downstreamByUpstream) {
+            List<RunRef> list = downstreamByUpstream.get(upstreamRunKey);
+            return list != null ? new ArrayList<>(list) : Collections.emptyList();
+        }
     }
 
     /**
@@ -148,9 +194,22 @@ public class FleetRunIndex {
      */
     public List<RunRef> getRecentRuns(
             AbstractFolder<?> folder, String fpFilter, String statusFilter, String searchQuery, int limit) {
+        return getRecentRuns(folder, fpFilter, statusFilter, searchQuery, limit, false);
+    }
+
+    /**
+     * Returns recent runs inside {@code folder}, optionally keeping only the latest build per job.
+     */
+    public List<RunRef> getRecentRuns(
+            AbstractFolder<?> folder, String fpFilter, String statusFilter, String searchQuery,
+            int limit, boolean latestPerJob) {
         String folderKey = folder != null ? folder.getFullName() : "";
         if (!warmedUp.get() && !warmedFolders.contains(folderKey) && !buffersByFolder.containsKey(folderKey)) {
-            if (folder != null) warmupFromFolder(folder); else warmupSync();
+            if (folder != null) {
+                warmupFromFolder(folder);
+            } else {
+                ensureWarmedUpAsync();
+            }
         }
         FolderRingBuffer buffer = buffersByFolder.get(folderKey);
         Jenkins jenkins = Jenkins.getInstanceOrNull();
@@ -160,24 +219,51 @@ public class FleetRunIndex {
         String normFp = normalizeFilter(fpFilter);
         String normStatus = normalizeFilter(statusFilter);
         SearchMatcher matcher = QueueRunCollector.compileSearch(searchQuery);
+        int maxResults = Math.max(1, limit);
 
-        List<RunRef> matched = new ArrayList<>();
-        for (RunRef ref : buffer.snapshot()) {
-            WorkflowJob job = jenkins.getItemByFullName(ref.getJobFullName(), WorkflowJob.class);
-            WorkflowRun run = (job != null && job.hasPermission(Item.READ)) ? job.getBuildByNumber(ref.getBuildNumber()) : null;
-            if (run == null) continue;
+        List<RunRef> snapshot = buffer.snapshot();
+        snapshot.sort(RUN_REF_ORDER);
+
+        Map<String, WorkflowJob> readableJobs = new HashMap<>();
+        Set<String> seenJobs = latestPerJob ? new HashSet<>() : null;
+        List<RunRef> matched = new ArrayList<>(Math.min(maxResults, snapshot.size()));
+        boolean needsResort = false;
+
+        for (RunRef ref : snapshot) {
             String fp = extractFp(folderKey, ref.getJobFullName());
             if (normFp != null && !normFp.equals(fp)) continue;
-            boolean liveBuilding = run.isBuilding();
-            String liveStatus = resolveRunStatus(run);
-            if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
-            if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
-            matched.add(new RunRef(
-                    ref.getKey(), ref.getJobFullName(), ref.getAppName(),
-                    ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
+
+            if (!ref.isBuilding()) {
+                if (normStatus != null && !normStatus.equalsIgnoreCase(ref.getStatus())) continue;
+                if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, ref.getStatus())) continue;
+            }
+            if (seenJobs != null && !seenJobs.add(ref.getJobFullName())) continue;
+
+            WorkflowJob job = resolveReadableJob(jenkins, readableJobs, ref.getJobFullName());
+            WorkflowRun run = job != null ? job.getBuildByNumber(ref.getBuildNumber()) : null;
+            if (run == null) continue;
+
+            if (ref.isBuilding()) {
+                boolean liveBuilding = run.isBuilding();
+                String liveStatus = resolveRunStatus(run);
+                if (!liveBuilding) needsResort = true;
+                if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
+                if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
+                matched.add(new RunRef(
+                        ref.getKey(), ref.getJobFullName(), ref.getAppName(),
+                        ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
+            } else {
+                matched.add(ref);
+                if (matched.size() >= maxResults) {
+                    break;
+                }
+            }
         }
 
-        return sortAndLimit(matched, limit);
+        if (needsResort || matched.size() > maxResults) {
+            return sortAndLimit(matched, maxResults);
+        }
+        return matched;
     }
 
     /**
@@ -207,13 +293,34 @@ public class FleetRunIndex {
         return sortAndLimit(matched, limit);
     }
 
+    private static final Comparator<RunRef> RUN_REF_ORDER = Comparator
+            .comparing(RunRef::isBuilding).reversed()
+            .thenComparing(Comparator.comparingLong(RunRef::getStartTimeMillis).reversed())
+            .thenComparing(Comparator.comparingInt(RunRef::getBuildNumber).reversed());
+
     private static List<RunRef> sortAndLimit(List<RunRef> matched, int limit) {
-        matched.sort(Comparator
-                .comparing(RunRef::isBuilding).reversed()
-                .thenComparing(Comparator.comparingLong(RunRef::getStartTimeMillis).reversed())
-                .thenComparing(Comparator.comparingInt(RunRef::getBuildNumber).reversed()));
+        matched.sort(RUN_REF_ORDER);
         int maxResults = Math.max(1, limit);
         return matched.size() > maxResults ? new ArrayList<>(matched.subList(0, maxResults)) : matched;
+    }
+
+    private static WorkflowJob resolveReadableJob(
+            Jenkins jenkins, Map<String, WorkflowJob> cache, String jobFullName) {
+        if (cache.containsKey(jobFullName)) {
+            return cache.get(jobFullName);
+        }
+        WorkflowJob job = jenkins.getItemByFullName(jobFullName, WorkflowJob.class);
+        WorkflowJob readable = (job != null && job.hasPermission(Item.READ)) ? job : null;
+        cache.put(jobFullName, readable);
+        return readable;
+    }
+
+    private int resolveFolderCapacity() {
+        if (customCapacity > 0) {
+            return customCapacity;
+        }
+        FleetStagesConfiguration cfg = Jenkins.getInstanceOrNull() != null ? FleetStagesConfiguration.get() : null;
+        return cfg != null ? cfg.getMaxRunsPerFolder() : DEFAULT_MAX_RUNS_PER_FOLDER;
     }
 
     /**
@@ -252,12 +359,22 @@ public class FleetRunIndex {
     }
 
     private void indexJobsLatestBuilds(List<WorkflowJob> jobs) {
-        List<WorkflowRun> runs = new ArrayList<>();
+        List<IndexedEntry> entries = new ArrayList<>();
         for (WorkflowJob job : jobs) {
-            for (WorkflowRun run : job.getBuilds().limit(WARMUP_BUILDS_PER_JOB)) runs.add(run);
+            List<String> folderKeys = ancestorFolderKeys(job);
+            for (WorkflowRun run : job.getBuilds().limit(WARMUP_BUILDS_PER_JOB)) {
+                RunRef ref = new RunRef(
+                        runKey(run), job.getFullName(), job.getName(),
+                        run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run));
+                entries.add(new IndexedEntry(ref, folderKeys, extractUpstreamKey(run)));
+            }
         }
-        runs.sort(Comparator.comparingLong(WorkflowRun::getStartTimeInMillis).thenComparingInt(WorkflowRun::getNumber));
-        for (WorkflowRun run : runs) upsertRun(run);
+        entries.sort(Comparator
+                .comparingLong((IndexedEntry e) -> e.ref.getStartTimeMillis())
+                .thenComparingInt(e -> e.ref.getBuildNumber()));
+        for (IndexedEntry entry : entries) {
+            upsertEntry(entry.ref, entry.folderKeys, entry.upstreamKey);
+        }
     }
 
     private void upsertRun(WorkflowRun run) {
@@ -266,8 +383,42 @@ public class FleetRunIndex {
         RunRef ref = new RunRef(
                 runKey(run), job.getFullName(), job.getName(),
                 run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run));
-        for (String folderKey : ancestorFolderKeys(job)) {
-            buffersByFolder.computeIfAbsent(folderKey, k -> new FolderRingBuffer(maxRunsPerFolder)).upsert(ref);
+        upsertEntry(ref, ancestorFolderKeys(job), extractUpstreamKey(run));
+    }
+
+    private void upsertEntry(RunRef ref, List<String> folderKeys, String upstreamKey) {
+        for (String folderKey : folderKeys) {
+            buffersByFolder.computeIfAbsent(folderKey, k -> new FolderRingBuffer(this::resolveFolderCapacity)).upsert(ref);
+        }
+        if (upstreamKey != null) {
+            synchronized (downstreamByUpstream) {
+                List<RunRef> list = downstreamByUpstream.computeIfAbsent(upstreamKey, k -> new ArrayList<>());
+                list.removeIf(r -> ref.getKey().equals(r.getKey()));
+                list.add(ref);
+                if (list.size() > MAX_DOWNSTREAM_REFS_PER_PARENT) {
+                    list.remove(0);
+                }
+            }
+        }
+    }
+
+    private static String extractUpstreamKey(WorkflowRun run) {
+        Cause.UpstreamCause cause = run.getCause(Cause.UpstreamCause.class);
+        if (cause == null || cause.getUpstreamProject() == null) {
+            return null;
+        }
+        return cause.getUpstreamProject() + "#" + cause.getUpstreamBuild();
+    }
+
+    private static final class IndexedEntry {
+        private final RunRef ref;
+        private final List<String> folderKeys;
+        private final String upstreamKey;
+
+        private IndexedEntry(RunRef ref, List<String> folderKeys, String upstreamKey) {
+            this.ref = ref;
+            this.folderKeys = folderKeys;
+            this.upstreamKey = upstreamKey;
         }
     }
 

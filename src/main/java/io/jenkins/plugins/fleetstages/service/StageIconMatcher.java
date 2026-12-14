@@ -1,7 +1,10 @@
 package io.jenkins.plugins.fleetstages.service;
 
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
@@ -22,6 +25,11 @@ public final class StageIconMatcher {
             Pattern.compile("sca|security|sonar|audit", Pattern.CASE_INSENSITIVE);
     private static final Pattern DEFAULT_DOWNSTREAM_PATTERN =
             Pattern.compile("(?i).*(sca|argo\\s*deploy|deploy|security).*");
+
+    private static volatile String cachedCustomRaw;
+    private static volatile List<CustomRule> cachedCustomRules = Collections.emptyList();
+    private static volatile String cachedHubRaw;
+    private static volatile Pattern cachedHubPattern = DEFAULT_DOWNSTREAM_PATTERN;
 
     private static final Map<String, Pattern> BUILTIN_RULES = new LinkedHashMap<>();
 
@@ -106,11 +114,22 @@ public final class StageIconMatcher {
         if (regexPattern == null || regexPattern.isBlank()) {
             return DEFAULT_DOWNSTREAM_PATTERN.matcher(stageName).find();
         }
+        Pattern compiled = compileHubPattern(regexPattern);
+        return compiled.matcher(stageName).find();
+    }
+
+    private static Pattern compileHubPattern(String regexPattern) {
+        if (regexPattern.equals(cachedHubRaw)) {
+            return cachedHubPattern;
+        }
         try {
-            return Pattern.compile(regexPattern).matcher(stageName).find();
+            Pattern p = Pattern.compile(regexPattern);
+            cachedHubPattern = p;
+            cachedHubRaw = regexPattern;
+            return p;
         } catch (PatternSyntaxException ex) {
             LOGGER.log(Level.WARNING, "Invalid downstream stage regex pattern: {0}", regexPattern);
-            return DEFAULT_DOWNSTREAM_PATTERN.matcher(stageName).find();
+            return DEFAULT_DOWNSTREAM_PATTERN;
         }
     }
 
@@ -118,6 +137,19 @@ public final class StageIconMatcher {
         if (customMappings == null || customMappings.isBlank()) {
             return null;
         }
+        for (CustomRule rule : compileCustomRules(customMappings)) {
+            if (rule.pattern.matcher(stageName).find()) {
+                return rule.iconKey;
+            }
+        }
+        return null;
+    }
+
+    private static List<CustomRule> compileCustomRules(String customMappings) {
+        if (customMappings.equals(cachedCustomRaw)) {
+            return cachedCustomRules;
+        }
+        List<CustomRule> rules = new ArrayList<>();
         for (String rawLine : customMappings.split("\\r?\\n")) {
             String line = rawLine.trim();
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) {
@@ -133,13 +165,24 @@ public final class StageIconMatcher {
                 continue;
             }
             try {
-                if (Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(stageName).find()) {
-                    return iconKey;
-                }
+                rules.add(new CustomRule(Pattern.compile(regex, Pattern.CASE_INSENSITIVE), iconKey));
             } catch (PatternSyntaxException ex) {
                 LOGGER.log(Level.FINE, "Ignoring invalid custom icon regex: {0}", regex);
             }
         }
-        return null;
+        List<CustomRule> frozen = Collections.unmodifiableList(rules);
+        cachedCustomRules = frozen;
+        cachedCustomRaw = customMappings;
+        return frozen;
+    }
+
+    private static final class CustomRule {
+        private final Pattern pattern;
+        private final String iconKey;
+
+        private CustomRule(Pattern pattern, String iconKey) {
+            this.pattern = pattern;
+            this.iconKey = iconKey;
+        }
     }
 }

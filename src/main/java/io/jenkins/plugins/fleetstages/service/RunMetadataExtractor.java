@@ -68,8 +68,11 @@ final class RunMetadataExtractor {
             }
         }
 
+        EnvironmentAction envAction = run.getAction(EnvironmentAction.class);
         try {
-            EnvVars env = run.getEnvironment(TaskListener.NULL);
+            EnvVars env = envAction != null
+                    ? envAction.getEnvironment()
+                    : run.getEnvironment(TaskListener.NULL);
             if (env != null) {
                 if (branch == null) branch = cleanBranch(firstNonBlank(env.get("GIT_BRANCH"), env.get("BRANCH_NAME")));
                 if (commitShort == null) commitShort = shortenSha(env.get("GIT_COMMIT"));
@@ -81,28 +84,6 @@ final class RunMetadataExtractor {
             }
         } catch (IOException | InterruptedException | RuntimeException ignored) {
             if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
-        }
-
-        EnvironmentAction envAction = run.getAction(EnvironmentAction.class);
-        if (envAction != null) {
-            try {
-                EnvVars actionEnv = envAction.getEnvironment();
-                if (actionEnv != null) {
-                    String aCluster = cleanText(actionEnv.get("FLEET_ARGOCD_CLUSTER"));
-                    String aApp = cleanText(actionEnv.get("FLEET_ARGOCD_APP"));
-                    String aChildApps = cleanText(actionEnv.get("FLEET_ARGOCD_CHILD_APPS"));
-                    String aStage = cleanText(actionEnv.get("FLEET_ARGOCD_STAGE"));
-                    if (aCluster != null) clusterName = aCluster;
-                    if (aApp != null) argoAppName = aApp;
-                    if (aChildApps != null) argoChildApps = aChildApps;
-                    if (aStage != null) argoStageName = aStage;
-                    if (branch == null) branch = cleanBranch(firstNonBlank(actionEnv.get("GIT_BRANCH"), actionEnv.get("BRANCH_NAME")));
-                    if (commitShort == null) commitShort = shortenSha(actionEnv.get("GIT_COMMIT"));
-                    collectTagsFromMap(tags, actionEnv);
-                }
-            } catch (IOException | InterruptedException | RuntimeException ignored) {
-                if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
-            }
         }
 
         return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, argoChildApps, argoStageName, tags);

@@ -66,15 +66,26 @@ public final class DownstreamStageAssembler {
      */
     public static List<StageNodeDto> attachDownstream(
             WorkflowRun parentRun, List<StageNodeDto> stages, int maxDepth) {
-        List<StageNodeDto> cloned = DownstreamSupport.cloneStages(stages);
-        int clampedDepth = Math.max(0, Math.min(HARD_MAX_DEPTH, maxDepth));
-        if (parentRun == null || clampedDepth == 0 || cloned.isEmpty()) {
-            return cloned;
+        if (stages == null || stages.isEmpty()) {
+            return new ArrayList<>();
         }
+        int clampedDepth = Math.max(0, Math.min(HARD_MAX_DEPTH, maxDepth));
+        if (parentRun == null || clampedDepth == 0 || !hasDirectDownstream(parentRun)) {
+            return stages;
+        }
+        List<StageNodeDto> cloned = DownstreamSupport.cloneStages(stages);
         Set<String> visitedRuns = new HashSet<>();
         visitedRuns.add(FleetRunIndex.runKey(parentRun));
         attachRecursive(parentRun, cloned, 0, clampedDepth, visitedRuns);
         return cloned;
+    }
+
+    private static boolean hasDirectDownstream(WorkflowRun parentRun) {
+        DownstreamBuildAction action = parentRun.getAction(DownstreamBuildAction.class);
+        if (action != null && !action.getDownstreamBuilds().isEmpty()) {
+            return true;
+        }
+        return !FleetRunIndex.get().getDownstreamRefs(FleetRunIndex.runKey(parentRun)).isEmpty();
     }
 
     private static void attachRecursive(
@@ -154,29 +165,21 @@ public final class DownstreamStageAssembler {
         if (jenkins == null || parentRun.getParent() == null) {
             return map;
         }
-        String parentJob = parentRun.getParent().getFullName();
-        int parentNumber = parentRun.getNumber();
+        String parentKey = FleetRunIndex.runKey(parentRun);
+        List<RunRef> candidates = FleetRunIndex.get().getDownstreamRefs(parentKey);
+        if (candidates.isEmpty()) {
+            return map;
+        }
         FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
         String hubPattern = cfg != null ? cfg.getDownstreamStagePatterns() : null;
+        String stageId = findFallbackStageId(trunkStages, hubPattern);
 
-        for (RunRef ref : FleetRunIndex.get().getRecentRuns(null, null, null, null, 100)) {
-            if (parentJob.equals(ref.getJobFullName()) && parentNumber == ref.getBuildNumber()) {
+        for (RunRef ref : candidates) {
+            if (parentKey.equals(ref.getKey())) {
                 continue;
             }
-            WorkflowJob job = jenkins.getItemByFullName(ref.getJobFullName(), WorkflowJob.class);
-            WorkflowRun candidate = (job != null && job.hasPermission(Item.READ))
-                    ? job.getBuildByNumber(ref.getBuildNumber()) : null;
-            if (candidate == null) {
-                continue;
-            }
-            Cause.UpstreamCause cause = candidate.getCause(Cause.UpstreamCause.class);
-            if (cause != null
-                    && parentJob.equals(cause.getUpstreamProject())
-                    && parentNumber == cause.getUpstreamBuild()) {
-                String stageId = findFallbackStageId(trunkStages, hubPattern);
-                map.computeIfAbsent(stageId, k -> new ArrayList<>())
-                        .add(new DownstreamTarget(ref.getJobFullName(), ref.getBuildNumber()));
-            }
+            map.computeIfAbsent(stageId, k -> new ArrayList<>())
+                    .add(new DownstreamTarget(ref.getJobFullName(), ref.getBuildNumber()));
         }
         return map;
     }

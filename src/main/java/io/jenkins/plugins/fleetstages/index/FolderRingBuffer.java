@@ -4,21 +4,26 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntSupplier;
 
 /**
  * Thread-safe bounded ring buffer of {@link RunRef} keyed by run key for O(1) upsert and deletion.
  */
 final class FolderRingBuffer {
 
-    private final int capacity;
+    private final IntSupplier capacitySupplier;
     private final Map<String, RunRef> entries;
 
     FolderRingBuffer(int capacity) {
-        this.capacity = capacity;
+        this(() -> capacity);
+    }
+
+    FolderRingBuffer(IntSupplier capacitySupplier) {
+        this.capacitySupplier = capacitySupplier;
         this.entries = new LinkedHashMap<>(16, 0.75f, false) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, RunRef> eldest) {
-                return size() > FolderRingBuffer.this.capacity;
+                return size() > Math.max(1, FolderRingBuffer.this.capacitySupplier.getAsInt());
             }
         };
     }

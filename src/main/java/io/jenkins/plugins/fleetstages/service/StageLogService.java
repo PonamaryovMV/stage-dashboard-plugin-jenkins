@@ -6,6 +6,7 @@ import io.jenkins.plugins.fleetstages.model.StageLogSegmentDto;
 import io.jenkins.plugins.fleetstages.service.StageLogSegmentSupport.TrimResult;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -72,12 +73,13 @@ public final class StageLogService {
         List<FlowNode> allNodes = scanTopologically(execution);
         Map<String, BlockEndNode> endNodesByStartId = indexEndNodes(allNodes);
 
-        List<StageLogSegmentDto> rawSegments = new ArrayList<>();
+        List<StageLogSegmentDto> rawSegmentsReversed = new ArrayList<>();
         boolean truncated = false;
         long now = System.currentTimeMillis();
         boolean runBuilding = run.isBuilding();
+        int remainingBytes = effectiveMaxBytes;
 
-        for (int i = 0; i < allNodes.size(); i++) {
+        for (int i = allNodes.size() - 1; i >= 0; i--) {
             FlowNode node = allNodes.get(i);
             if (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId)) {
                 continue;
@@ -91,11 +93,16 @@ public final class StageLogService {
 
             List<String> stepLines;
             if (logAction != null) {
-                NodeReadResult result = readNodeLog(logAction.getLogText(), effectiveMaxBytes);
+                if (remainingBytes <= 0) {
+                    truncated = true;
+                    break;
+                }
+                NodeReadResult result = readNodeLog(logAction.getLogText(), remainingBytes);
                 if (result.truncated) {
                     truncated = true;
                 }
                 stepLines = result.lines;
+                remainingBytes -= estimateLinesBytes(stepLines);
             } else {
                 stepLines = syntheticMessageLines(errAction, warnAction);
             }
@@ -107,15 +114,24 @@ public final class StageLogService {
             long duration = StageLogSegmentSupport.computeStepDuration(
                     node, i, allNodes, endNodesByStartId, runBuilding, now);
 
-            rawSegments.add(new StageLogSegmentDto(
+            rawSegmentsReversed.add(new StageLogSegmentDto(
                     node.getId(), command, detail, status, duration, stepLines));
         }
 
+        Collections.reverse(rawSegmentsReversed);
         TrimResult trimmed = StageLogSegmentSupport.trimSegmentsToBudget(
-                rawSegments, effectiveMaxBytes, truncated);
+                rawSegmentsReversed, effectiveMaxBytes, truncated);
         return new StageLogDto(
                 jobFullName, buildNumber, nodeId, stageName,
                 trimmed.truncated, trimmed.lines, trimmed.segments);
+    }
+
+    private static int estimateLinesBytes(List<String> lines) {
+        int bytes = 0;
+        for (int i = 0; i < lines.size(); i++) {
+            bytes += lines.get(i).getBytes(StandardCharsets.UTF_8).length + (i > 0 ? 1 : 0);
+        }
+        return bytes;
     }
 
     private static FlowNode lookupNode(FlowExecution execution, String nodeId) {
