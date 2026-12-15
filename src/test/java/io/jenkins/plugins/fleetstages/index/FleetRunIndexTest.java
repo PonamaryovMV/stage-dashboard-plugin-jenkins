@@ -153,6 +153,11 @@ public class FleetRunIndexTest {
         assertEquals(2, latestOnly.size());
         assertEquals(2, latestOnly.stream().filter(r -> "orders-api".equals(r.getAppName())).findFirst().orElseThrow().getBuildNumber());
 
+        // latestPerJob + status filter: when latest build is SUCCESS, filtering FAILED with latestPerJob=true still finds prior FAILED build
+        List<RunRef> latestFailed = index.getRecentRuns(ac, null, "FAILED", null, 10, true);
+        assertEquals(1, latestFailed.size());
+        assertEquals("billing-worker", latestFailed.get(0).getAppName());
+
         // ReDoS protection: catastrophic regex terminates safely without hanging
         QueueRunCollector.SearchMatcher redos = QueueRunCollector.compileSearch("regex:(a+)+$");
         assertFalse(redos.matches("a".repeat(35) + "!", "fp", "AC/fp/app", 1, null, "SUCCESS"));

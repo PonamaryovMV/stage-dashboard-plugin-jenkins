@@ -233,38 +233,6 @@ export function applyI18nToShell(dom, i18n, state) {
   }
 }
 
-export function createSseController(eventsUrl, onUpdate, onFallbackChange) {
-  let es = null;
-  let debounce = null;
-  let connected = false;
-
-  function close() {
-    clearTimeout(debounce);
-    if (es) { es.close(); es = null; }
-    if (connected) { connected = false; onFallbackChange(false); }
-  }
-
-  function open() {
-    if (es || typeof window.EventSource !== 'function') return;
-    try {
-      es = new window.EventSource(eventsUrl, { withCredentials: true });
-      es.addEventListener('open', () => { connected = true; onFallbackChange(true); });
-      es.addEventListener('update', () => {
-        clearTimeout(debounce);
-        debounce = setTimeout(onUpdate, 400);
-      });
-      es.addEventListener('error', () => {
-        if (es && es.readyState === window.EventSource.CLOSED) close();
-        else { connected = false; onFallbackChange(false); }
-      });
-    } catch (_) {
-      close();
-    }
-  }
-
-  return { open, close, isConnected: () => connected };
-}
-
 export function readJobHiddenPref(jobFullName) {
   if (!jobFullName) return false;
   try { return window.localStorage.getItem(`jfs-hide-job:${jobFullName}`) === '1'; } catch (_) { return false; }

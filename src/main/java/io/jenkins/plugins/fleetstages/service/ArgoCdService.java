@@ -26,8 +26,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLHandshakeException;
@@ -45,6 +48,7 @@ import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 public final class ArgoCdService {
 
     public static final long DEFAULT_CACHE_TTL_MILLIS = 15_000L;
+    private static final long COLD_MISS_WAIT_MILLIS = 1_500L;
     private static final long CIRCUIT_OPEN_MILLIS = 30_000L;
     private static final int MAX_CACHE_ENTRIES = 500;
     private static final Logger LOGGER = Logger.getLogger(ArgoCdService.class.getName());
@@ -290,11 +294,20 @@ public final class ArgoCdService {
             return cached.value;
         }
 
-        // Cold cache miss: single-flight deduplication across concurrent requests.
+        // Cold cache miss: single-flight deduplication with bounded HTTP-thread wait.
         CompletableFuture<ArgoStatusDto> future = triggerRefreshAsync(
                 cacheKey, circuitKey, eventScope, cluster, rootApps, normalizedApps,
                 childAppFilter, hideOverLimit, maxChildResources, token);
-        return future.join();
+        try {
+            return future.get(COLD_MISS_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ex) {
+            return null;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException ex) {
+            return null;
+        }
     }
 
     private static CompletableFuture<ArgoStatusDto> triggerRefreshAsync(

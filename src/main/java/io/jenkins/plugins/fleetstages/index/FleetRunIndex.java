@@ -52,6 +52,7 @@ public class FleetRunIndex {
                 }
             });
     private final Set<String> warmedFolders = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, Object> folderWarmupLocks = new ConcurrentHashMap<>();
     private final Object warmupLock = new Object();
     private final AtomicBoolean warmedUp = new AtomicBoolean(false);
     private final AtomicBoolean warmupStarted = new AtomicBoolean(false);
@@ -135,7 +136,7 @@ public class FleetRunIndex {
         synchronized (warmupLock) {
             if (warmedUp.get()) return;
             try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
-                indexJobsLatestBuilds(jenkins.getAllItems(WorkflowJob.class));
+                indexJobsLatestBuilds(jenkins.getAllItems(WorkflowJob.class), 1);
                 warmedUp.set(true);
             }
         }
@@ -144,9 +145,10 @@ public class FleetRunIndex {
     public void warmupFromFolder(AbstractFolder<?> folder) {
         if (folder == null) return;
         String key = folder.getFullName();
-        synchronized (warmupLock) {
+        Object lock = folderWarmupLocks.computeIfAbsent(key, k -> new Object());
+        synchronized (lock) {
             if (warmedFolders.contains(key)) return;
-            indexJobsLatestBuilds(folder.getAllItems(WorkflowJob.class));
+            indexJobsLatestBuilds(folder.getAllItems(WorkflowJob.class), WARMUP_BUILDS_PER_JOB);
             warmedFolders.add(key);
         }
     }
@@ -237,7 +239,7 @@ public class FleetRunIndex {
                 if (normStatus != null && !normStatus.equalsIgnoreCase(ref.getStatus())) continue;
                 if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, ref.getStatus())) continue;
             }
-            if (seenJobs != null && !seenJobs.add(ref.getJobFullName())) continue;
+            if (seenJobs != null && seenJobs.contains(ref.getJobFullName())) continue;
 
             WorkflowJob job = resolveReadableJob(jenkins, readableJobs, ref.getJobFullName());
             WorkflowRun run = job != null ? job.getBuildByNumber(ref.getBuildNumber()) : null;
@@ -249,10 +251,12 @@ public class FleetRunIndex {
                 if (!liveBuilding) needsResort = true;
                 if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
                 if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
+                if (seenJobs != null) seenJobs.add(ref.getJobFullName());
                 matched.add(new RunRef(
                         ref.getKey(), ref.getJobFullName(), ref.getAppName(),
                         ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
             } else {
+                if (seenJobs != null) seenJobs.add(ref.getJobFullName());
                 matched.add(ref);
                 if (matched.size() >= maxResults) {
                     break;
@@ -358,15 +362,25 @@ public class FleetRunIndex {
         return names;
     }
 
-    private void indexJobsLatestBuilds(List<WorkflowJob> jobs) {
+    private void indexJobsLatestBuilds(List<WorkflowJob> jobs, int maxPerJob) {
         List<IndexedEntry> entries = new ArrayList<>();
         for (WorkflowJob job : jobs) {
             List<String> folderKeys = ancestorFolderKeys(job);
-            for (WorkflowRun run : job.getBuilds().limit(WARMUP_BUILDS_PER_JOB)) {
-                RunRef ref = new RunRef(
-                        runKey(run), job.getFullName(), job.getName(),
-                        run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run));
-                entries.add(new IndexedEntry(ref, folderKeys, extractUpstreamKey(run)));
+            if (maxPerJob <= 1) {
+                WorkflowRun last = job.getLastBuild();
+                if (last != null) {
+                    RunRef ref = new RunRef(
+                            runKey(last), job.getFullName(), job.getName(),
+                            last.getNumber(), last.getStartTimeInMillis(), last.isBuilding(), resolveRunStatus(last));
+                    entries.add(new IndexedEntry(ref, folderKeys, extractUpstreamKey(last)));
+                }
+            } else {
+                for (WorkflowRun run : job.getBuilds().limit(maxPerJob)) {
+                    RunRef ref = new RunRef(
+                            runKey(run), job.getFullName(), job.getName(),
+                            run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run));
+                    entries.add(new IndexedEntry(ref, folderKeys, extractUpstreamKey(run)));
+                }
             }
         }
         entries.sort(Comparator
