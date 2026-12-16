@@ -17,4 +17,7 @@
             progress="Testing..."
             method="testConnection"
             with="serverUrl,credentialsId,ignoreTls"/>
+    <div align="right">
+        <f:repeatableDeleteButton/>
+    </div>
 </j:jelly>

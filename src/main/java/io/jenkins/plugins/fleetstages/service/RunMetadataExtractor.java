@@ -53,10 +53,14 @@ final class RunMetadataExtractor {
         String argoAppName = null;
         String argoChildApps = null;
         String argoStageName = null;
+        String overrideBranch = null;
+        String overrideCommit = null;
         Map<String, String> tags = new TreeMap<>();
 
         ParametersAction params = run.getAction(ParametersAction.class);
         if (params != null) {
+            overrideBranch = cleanBranch(readParamString(params, "FLEET_GIT_BRANCH"));
+            overrideCommit = shortenSha(readParamString(params, "FLEET_GIT_COMMIT"));
             clusterName = readParamString(params, "FLEET_ARGOCD_CLUSTER");
             argoAppName = readParamString(params, "FLEET_ARGOCD_APP");
             argoChildApps = readParamString(params, "FLEET_ARGOCD_CHILD_APPS");
@@ -74,6 +78,10 @@ final class RunMetadataExtractor {
                     ? envAction.getEnvironment()
                     : run.getEnvironment(TaskListener.NULL);
             if (env != null) {
+                String envBranch = cleanBranch(env.get("FLEET_GIT_BRANCH"));
+                String envCommit = shortenSha(env.get("FLEET_GIT_COMMIT"));
+                if (envBranch != null) overrideBranch = envBranch;
+                if (envCommit != null) overrideCommit = envCommit;
                 if (branch == null) branch = cleanBranch(firstNonBlank(env.get("GIT_BRANCH"), env.get("BRANCH_NAME")));
                 if (commitShort == null) commitShort = shortenSha(env.get("GIT_COMMIT"));
                 if (clusterName == null) clusterName = cleanText(env.get("FLEET_ARGOCD_CLUSTER"));
@@ -85,6 +93,9 @@ final class RunMetadataExtractor {
         } catch (IOException | InterruptedException | RuntimeException ignored) {
             if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
         }
+
+        if (overrideBranch != null) branch = overrideBranch;
+        if (overrideCommit != null) commitShort = overrideCommit;
 
         return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, argoChildApps, argoStageName, tags);
     }

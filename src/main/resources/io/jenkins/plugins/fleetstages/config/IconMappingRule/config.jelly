@@ -1,0 +1,23 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
+    <div class="jfs-icon-rule-row">
+        <div class="jfs-icon-rule-match">
+            <f:select field="matchType"/>
+        </div>
+        <div class="jfs-icon-rule-pattern">
+            <f:textbox field="pattern"/>
+        </div>
+        <div class="jfs-icon-picker-wrap">
+            <span class="jfs-icon-picker-input"><f:textbox field="iconKey"/></span>
+            <button type="button" class="jenkins-button jfs-icon-picker-btn" data-icon-picker-btn="1">
+                <span class="jfs-icon-picker-preview" data-icon-preview="1"></span>
+                <span class="jfs-icon-picker-label" data-icon-label="1"></span>
+                <span class="jfs-icon-picker-caret">▾</span>
+            </button>
+            <div class="jfs-icon-palette" data-icon-palette="1"></div>
+        </div>
+        <div class="jfs-icon-rule-del">
+            <f:repeatableDeleteButton/>
+        </div>
+    </div>
+</j:jelly>

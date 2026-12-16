@@ -96,15 +96,22 @@ public class FleetStagesRestApi {
             @QueryParameter String tagMode,
             @QueryParameter boolean mine,
             @QueryParameter boolean latestPerJob,
+            @QueryParameter boolean hideQueued,
             @QueryParameter(fixEmpty = true) Long sinceRev,
             @QueryParameter String includeI18n,
             @QueryParameter(fixEmpty = true) Integer limit,
-            @QueryParameter(fixEmpty = true) Integer maxDepth) {
+            @QueryParameter(fixEmpty = true) Long beforeStartTime,
+            @QueryParameter(fixEmpty = true) Integer offset,
+            @QueryParameter(fixEmpty = true) Integer maxDepth,
+            @QueryParameter(fixEmpty = true) Integer maxUpstreamDepth) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
 
+        int effectiveOffset = (offset != null && offset > 0) ? Math.min(offset, 10_000) : 0;
+        boolean isPaginated = (beforeStartTime != null && beforeStartTime > 0L) || effectiveOffset > 0;
         long currentRev = FleetEventBus.get().currentRevision();
-        if (sinceRev != null && sinceRev.longValue() == currentRev && jenkins.getQueue().getItems().length == 0) {
+        if (!isPaginated && sinceRev != null && sinceRev.longValue() == currentRev
+                && jenkins.getQueue().getItems().length == 0) {
             return FleetPresetSupport.notModifiedResponse();
         }
 
@@ -113,6 +120,9 @@ public class FleetStagesRestApi {
         int defaultDepth = cfg != null ? cfg.getMaxDownstreamDepth() : DownstreamStageAssembler.DEFAULT_MAX_DEPTH;
         int effectiveLimit = clamp((limit != null && limit > 0) ? limit : defaultLimit, 1, 100);
         int effectiveMaxDepth = clamp(maxDepth != null ? maxDepth : defaultDepth, 0, 3);
+        int effectiveMaxUpstreamDepth = clamp(
+                maxUpstreamDepth != null ? maxUpstreamDepth : DownstreamStageAssembler.DEFAULT_MAX_UPSTREAM_DEPTH,
+                0, DownstreamStageAssembler.HARD_MAX_UPSTREAM_DEPTH);
         StaplerRequest req = Stapler.getCurrentRequest();
         List<String> tagTokens = FleetPresetSupport.parseTagTokens(tag, req != null ? req.getParameterValues("tag") : null);
         List<String> queryExcludedTags = FleetPresetSupport.extractExcludedTagTokensFromQuery(q);
@@ -123,9 +133,10 @@ public class FleetStagesRestApi {
             User currentUser = User.current();
             mineUserId = currentUser != null ? currentUser.getId() : "";
         }
-        int fetchLimit = (hasTagFilter || hasQueryTagExclusions || mine)
-                ? Math.max(effectiveLimit, cfg != null ? cfg.getMaxRunsPerFolder() : 300)
-                : effectiveLimit;
+        boolean needsPostFilter = hasTagFilter || hasQueryTagExclusions || mine;
+        int fetchLimit = needsPostFilter
+                ? Math.max(effectiveLimit + effectiveOffset + 1, cfg != null ? cfg.getMaxRunsPerFolder() : 300)
+                : effectiveLimit + 1;
 
         FleetRunIndex index = FleetRunIndex.get();
         String rootFolderFullName = folder != null ? folder.getFullName() : "";
@@ -140,28 +151,33 @@ public class FleetStagesRestApi {
             if (job != null && job.hasPermission(Item.READ)) {
                 String expectedUid = StageTreeExtractor.computeUid(
                         "", job.getFullName(), job.getName(), runScope.getNumber());
-                RunGraphDto scoped = assembleScopedRun(runScope, job, "", effectiveMaxDepth, "", expectedUid);
+                RunGraphDto scoped = assembleScopedRun(
+                        runScope, job, "", effectiveMaxDepth, effectiveMaxUpstreamDepth, "", expectedUid);
                 if (scoped != null) {
                     FleetPresetSupport.collectAvailableTags(scoped, availableTags);
                     runs.add(scoped);
                 }
             }
         } else {
+            int indexOffset = needsPostFilter ? 0 : effectiveOffset;
             List<RunRef> refs = jobScope != null
-                    ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit)
-                    : index.getRecentRuns(folder, fp, status, q, fetchLimit, latestPerJob);
-            for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix(), mineUserId)) {
-                FleetPresetSupport.collectAvailableTags(qRun, availableTags);
-                if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(qRun, tagTokens, tagMode)) {
-                    continue;
+                    ? index.getRecentRunsForJob(jobScope, status, q, fetchLimit, beforeStartTime, indexOffset)
+                    : index.getRecentRuns(folder, fp, status, q, fetchLimit, latestPerJob, beforeStartTime, indexOffset);
+            if (!hideQueued && !isPaginated) {
+                for (RunGraphDto qRun : index.getQueuedRuns(folder, jobScope, fp, status, q, resolveContextPrefix(), mineUserId)) {
+                    FleetPresetSupport.collectAvailableTags(qRun, availableTags);
+                    if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(qRun, tagTokens, tagMode)) {
+                        continue;
+                    }
+                    if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(qRun, queryExcludedTags, "or")) {
+                        continue;
+                    }
+                    runs.add(qRun);
                 }
-                if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(qRun, queryExcludedTags, "or")) {
-                    continue;
-                }
-                runs.add(qRun);
             }
 
             Map<String, WorkflowJob> readableJobs = new HashMap<>();
+            int skippedPostFilter = 0;
             for (RunRef ref : refs) {
                 WorkflowJob job = resolveReadableJob(jenkins, readableJobs, ref.getJobFullName());
                 WorkflowRun run = job != null ? job.getBuildByNumber(ref.getBuildNumber()) : null;
@@ -180,14 +196,19 @@ public class FleetStagesRestApi {
                     if (hasTagFilter && !FleetPresetSupport.matchesTagFilter(base, tagTokens, tagMode)) continue;
                     if (hasQueryTagExclusions && !FleetPresetSupport.matchesTagFilter(base, queryExcludedTags, "or")) continue;
                 }
+                if (needsPostFilter && skippedPostFilter < effectiveOffset) {
+                    skippedPostFilter++;
+                    continue;
+                }
 
-                RunGraphDto scoped = assembleScopedRun(run, job, rootFolderFullName, effectiveMaxDepth, expectedFp, expectedUid);
+                RunGraphDto scoped = assembleScopedRun(
+                        run, job, rootFolderFullName, effectiveMaxDepth, effectiveMaxUpstreamDepth, expectedFp, expectedUid);
                 if (scoped == null) continue;
                 if (!hasTagFilter && !hasQueryTagExclusions) {
                     FleetPresetSupport.collectAvailableTags(scoped, availableTags);
                 }
                 runs.add(scoped);
-                if (runs.size() >= effectiveLimit) {
+                if (runs.size() > effectiveLimit) {
                     break;
                 }
             }
@@ -198,8 +219,19 @@ public class FleetStagesRestApi {
                 .thenComparing(RunGraphDto::isQueued, Comparator.reverseOrder())
                 .thenComparing(Comparator.comparingLong(RunGraphDto::getStartTimeMillis).reversed())
                 .thenComparing(Comparator.comparingInt(RunGraphDto::getBuildNumber).reversed()));
-        if (runs.size() > effectiveLimit) {
+        boolean hasMore = runs.size() > effectiveLimit;
+        if (hasMore) {
             runs = new ArrayList<>(runs.subList(0, effectiveLimit));
+        }
+        Long nextBeforeStartTime = null;
+        if (hasMore) {
+            for (int i = runs.size() - 1; i >= 0; i--) {
+                RunGraphDto tail = runs.get(i);
+                if (!tail.isQueued() && tail.getStartTimeMillis() > 0L) {
+                    nextBeforeStartTime = tail.getStartTimeMillis();
+                    break;
+                }
+            }
         }
 
         boolean hasRunning = runs.stream().anyMatch(r -> r.isBuilding() || r.isQueued());
@@ -211,6 +243,8 @@ public class FleetStagesRestApi {
                 System.currentTimeMillis(), hasRunning, folders,
                 new ArrayList<>(availableTags), clusters, runs);
         response.setRev(currentRev);
+        response.setHasMore(hasMore);
+        response.setNextBeforeStartTime(nextBeforeStartTime);
         if (!"false".equalsIgnoreCase(includeI18n) && !"0".equals(includeI18n)) {
             Locale locale = req != null ? req.getLocale() : Locale.ENGLISH;
             response.setI18n(FleetI18nService.messagesFor(locale));
@@ -282,9 +316,29 @@ public class FleetStagesRestApi {
         return FleetPresetSupport.okJson(false);
     }
 
+    @GET
+    @WebMethod(name = "rebuild-params")
+    public HttpResponse doRebuildParams(@QueryParameter String job, @QueryParameter int build) {
+        Jenkins jenkins = Jenkins.get();
+        checkRootPermission(jenkins);
+        if (job == null || job.isBlank() || build <= 0) {
+            return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing job or build");
+        }
+        WorkflowJob wfJob = jenkins.getItemByFullName(job, WorkflowJob.class);
+        if (wfJob == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Job not found or access denied");
+        wfJob.checkPermission(Item.READ);
+        wfJob.checkPermission(Item.BUILD);
+        WorkflowRun run = wfJob.getBuildByNumber(build);
+        if (run == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
+        return FleetRebuildSupport.getRebuildParamsResponse(wfJob, run);
+    }
+
     @POST
     @WebMethod(name = "rebuild")
-    public HttpResponse doRebuild(@QueryParameter String job, @QueryParameter int build) {
+    public HttpResponse doRebuild(
+            @QueryParameter String job,
+            @QueryParameter int build,
+            @QueryParameter String paramsJson) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
         if (job == null || job.isBlank() || build <= 0) {
@@ -296,6 +350,10 @@ public class FleetStagesRestApi {
         if (!wfJob.isBuildable()) return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Job is disabled");
         WorkflowRun run = wfJob.getBuildByNumber(build);
         if (run == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
+
+        if (paramsJson != null && !paramsJson.isBlank()) {
+            return FleetRebuildSupport.rebuildWithParameters(wfJob, run, paramsJson);
+        }
 
         ReplayAction replay = run.getAction(ReplayAction.class);
         if (replay != null && (replay.isRebuildEnabled() || replay.isEnabled()) && replay.getOriginalScript() != null) {
@@ -313,7 +371,7 @@ public class FleetStagesRestApi {
     @POST
     @WebMethod(name = "replay")
     public HttpResponse doReplay(@QueryParameter String job, @QueryParameter int build) {
-        return doRebuild(job, build);
+        return doRebuild(job, build, null);
     }
 
     @GET
@@ -342,13 +400,15 @@ public class FleetStagesRestApi {
             WorkflowJob job,
             String rootFolderFullName,
             int maxDepth,
+            int maxUpstreamDepth,
             String expectedFp,
             String expectedUid) {
-        RunGraphDto graph = DownstreamStageAssembler.assembleRunGraph(run, rootFolderFullName, maxDepth);
+        RunGraphDto graph = DownstreamStageAssembler.assembleRunGraph(run, rootFolderFullName, maxDepth, maxUpstreamDepth);
         if (graph == null) return null;
         boolean canAbort = run.isBuilding() && job.hasPermission(Item.CANCEL);
         boolean canRebuild = !run.isBuilding() && job.hasPermission(Item.BUILD) && job.isBuildable();
         RunGraphDto scoped = graph.withScopeAndPermissions(expectedUid, expectedFp, canAbort, canRebuild);
+        scoped.setHasParams(canRebuild && FleetRebuildSupport.hasOverridableParameters(job));
         ArgoCdService.enrichRun(run, scoped);
         return scoped;
     }

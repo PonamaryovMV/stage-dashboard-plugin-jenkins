@@ -205,6 +205,15 @@ public class FleetRunIndex {
     public List<RunRef> getRecentRuns(
             AbstractFolder<?> folder, String fpFilter, String statusFilter, String searchQuery,
             int limit, boolean latestPerJob) {
+        return getRecentRuns(folder, fpFilter, statusFilter, searchQuery, limit, latestPerJob, null, 0);
+    }
+
+    /**
+     * Returns recent runs inside {@code folder} with optional cursor ({@code beforeStartTime}) and {@code offset}.
+     */
+    public List<RunRef> getRecentRuns(
+            AbstractFolder<?> folder, String fpFilter, String statusFilter, String searchQuery,
+            int limit, boolean latestPerJob, Long beforeStartTime, int offset) {
         String folderKey = folder != null ? folder.getFullName() : "";
         if (!warmedUp.get() && !warmedFolders.contains(folderKey) && !buffersByFolder.containsKey(folderKey)) {
             if (folder != null) {
@@ -222,6 +231,8 @@ public class FleetRunIndex {
         String normStatus = normalizeFilter(statusFilter);
         SearchMatcher matcher = QueueRunCollector.compileSearch(searchQuery);
         int maxResults = Math.max(1, limit);
+        int effectiveOffset = Math.max(0, offset);
+        long cursor = (beforeStartTime != null && beforeStartTime > 0L) ? beforeStartTime : 0L;
 
         List<RunRef> snapshot = buffer.snapshot();
         snapshot.sort(RUN_REF_ORDER);
@@ -229,9 +240,11 @@ public class FleetRunIndex {
         Map<String, WorkflowJob> readableJobs = new HashMap<>();
         Set<String> seenJobs = latestPerJob ? new HashSet<>() : null;
         List<RunRef> matched = new ArrayList<>(Math.min(maxResults, snapshot.size()));
+        int skipped = 0;
         boolean needsResort = false;
 
         for (RunRef ref : snapshot) {
+            if (cursor > 0L && (ref.isBuilding() || ref.getStartTimeMillis() >= cursor)) continue;
             String fp = extractFp(folderKey, ref.getJobFullName());
             if (normFp != null && !normFp.equals(fp)) continue;
 
@@ -252,11 +265,19 @@ public class FleetRunIndex {
                 if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
                 if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
                 if (seenJobs != null) seenJobs.add(ref.getJobFullName());
+                if (skipped < effectiveOffset) {
+                    skipped++;
+                    continue;
+                }
                 matched.add(new RunRef(
                         ref.getKey(), ref.getJobFullName(), ref.getAppName(),
                         ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
             } else {
                 if (seenJobs != null) seenJobs.add(ref.getJobFullName());
+                if (skipped < effectiveOffset) {
+                    skipped++;
+                    continue;
+                }
                 matched.add(ref);
                 if (matched.size() >= maxResults) {
                     break;
@@ -275,22 +296,42 @@ public class FleetRunIndex {
      */
     public List<RunRef> getRecentRunsForJob(
             WorkflowJob job, String statusFilter, String searchQuery, int limit) {
+        return getRecentRunsForJob(job, statusFilter, searchQuery, limit, null, 0);
+    }
+
+    /**
+     * Returns recent runs for a single {@link WorkflowJob} with optional cursor and offset pagination.
+     */
+    public List<RunRef> getRecentRunsForJob(
+            WorkflowJob job, String statusFilter, String searchQuery, int limit,
+            Long beforeStartTime, int offset) {
         if (job == null || !job.hasPermission(Item.READ)) {
             return Collections.emptyList();
         }
         String normStatus = normalizeFilter(statusFilter);
         SearchMatcher matcher = QueueRunCollector.compileSearch(searchQuery);
         int maxResults = Math.max(1, limit);
+        int effectiveOffset = Math.max(0, offset);
+        long cursor = (beforeStartTime != null && beforeStartTime > 0L) ? beforeStartTime : 0L;
 
+        // shortcut: cap per-job scan at 1000 builds to bound disk reads; switch to build-number cursor if deeper history is needed
+        int scanCap = Math.min(1000, Math.max((effectiveOffset + maxResults) * 2 + 20, 100));
         List<RunRef> matched = new ArrayList<>();
-        for (WorkflowRun run : job.getBuilds().limit(Math.max(maxResults * 2, 50))) {
+        int skipped = 0;
+        for (WorkflowRun run : job.getBuilds().limit(scanCap)) {
             boolean liveBuilding = run.isBuilding();
+            long startMs = run.getStartTimeInMillis();
+            if (cursor > 0L && (liveBuilding || startMs >= cursor)) continue;
             String liveStatus = resolveRunStatus(run);
             if (normStatus != null && !normStatus.equalsIgnoreCase(liveStatus)) continue;
             RunRef ref = new RunRef(
                     runKey(run), job.getFullName(), job.getName(),
-                    run.getNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus);
+                    run.getNumber(), startMs, liveBuilding, liveStatus);
             if (matcher != null && !matcher.matches(ref.getAppName(), "", ref.getJobFullName(), ref.getBuildNumber(), null, liveStatus)) continue;
+            if (skipped < effectiveOffset) {
+                skipped++;
+                continue;
+            }
             matched.add(ref);
             if (matched.size() >= maxResults && !liveBuilding) break;
         }

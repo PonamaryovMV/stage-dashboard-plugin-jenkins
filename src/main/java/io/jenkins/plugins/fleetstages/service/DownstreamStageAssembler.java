@@ -38,6 +38,8 @@ public final class DownstreamStageAssembler {
 
     public static final int DEFAULT_MAX_DEPTH = 2;
     public static final int HARD_MAX_DEPTH = 3;
+    public static final int DEFAULT_MAX_UPSTREAM_DEPTH = 2;
+    public static final int HARD_MAX_UPSTREAM_DEPTH = 5;
     public static final int MAX_DOWNSTREAM_PER_STAGE = 10;
 
     private DownstreamStageAssembler() {
@@ -47,6 +49,14 @@ public final class DownstreamStageAssembler {
      * Builds a complete {@link RunGraphDto} with downstream branches attached up to {@code maxDepth}.
      */
     public static RunGraphDto assembleRunGraph(WorkflowRun run, String rootFolderFullName, int maxDepth) {
+        return assembleRunGraph(run, rootFolderFullName, maxDepth, DEFAULT_MAX_UPSTREAM_DEPTH);
+    }
+
+    /**
+     * Builds a complete {@link RunGraphDto} with downstream and upstream chains attached.
+     */
+    public static RunGraphDto assembleRunGraph(
+            WorkflowRun run, String rootFolderFullName, int maxDepth, int maxUpstreamDepth) {
         RunGraphDto base = GraphCache.get().getOrCompute(
                 FleetRunIndex.runKey(run),
                 run.isBuilding(),
@@ -55,9 +65,13 @@ public final class DownstreamStageAssembler {
             return null;
         }
         List<StageNodeDto> assembled = attachDownstream(run, base.getStages(), maxDepth);
+        DownstreamSupport.UpstreamChain upstreamChain =
+                DownstreamSupport.resolveUpstreamChain(run, maxUpstreamDepth);
         RunGraphDto result = base.withScopeAndPermissions(
                 base.getUid(), base.getFp(), base.isCanAbort(), base.isCanRebuild());
         result.setStages(assembled);
+        result.setUpstream(upstreamChain.items);
+        result.setUpstreamOverflowCount(upstreamChain.overflowCount);
         return result;
     }
 
@@ -265,15 +279,19 @@ public final class DownstreamStageAssembler {
                     visitedRuns.remove(childKey);
                 }
             }
-            return new DownstreamRunDto(
+            DownstreamRunDto dto = new DownstreamRunDto(
                     target.jobFullName, childJob.getDisplayName(), target.buildNumber,
                     buildUrl, status, durationMillis, false, childStages);
+            dto.setBuildDisplayName(childRun.getDisplayName());
+            return dto;
         }
 
-        return new DownstreamRunDto(
+        DownstreamRunDto dto = new DownstreamRunDto(
                 target.jobFullName, childJob.getDisplayName(), target.buildNumber,
                 buildUrl, DownstreamSupport.resolveGenericStatus(childRun),
                 durationMillis, false, Collections.emptyList());
+        dto.setBuildDisplayName(childRun.getDisplayName());
+        return dto;
     }
 
     private static final class DownstreamTarget {

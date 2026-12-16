@@ -218,4 +218,46 @@ public class FleetStagesRestApiTest {
             cfg.setEnableFailureClustering(true);
         }
     }
+
+    @Test
+    public void cursorAndOffsetPaginationReturnOlderRunsWithoutOverlap() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Page");
+        WorkflowJob job = ac.createProject(WorkflowJob.class, "paged-app");
+        job.setDefinition(new CpsFlowDefinition("stage('Build') { echo 'ok' }", true));
+        for (int i = 0; i < 4; i++) {
+            j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+            Thread.sleep(20);
+        }
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        Page page1 = wc.getPage(new URL(j.getURL(), "job/AC-Page/fleet-stages/api/runs?limit=2"));
+        assertEquals(200, page1.getWebResponse().getStatusCode());
+        JSONObject p1Json = JSONObject.fromObject(page1.getWebResponse().getContentAsString());
+        assertTrue(p1Json.getBoolean("hasMore"));
+        long cursor = p1Json.getLong("nextBeforeStartTime");
+        assertTrue(cursor > 0L);
+        JSONArray p1Runs = p1Json.getJSONArray("runs");
+        assertEquals(2, p1Runs.size());
+        assertEquals(4, p1Runs.getJSONObject(0).getInt("buildNumber"));
+        assertEquals(3, p1Runs.getJSONObject(1).getInt("buildNumber"));
+
+        Page page2Cursor = wc.getPage(
+                new URL(j.getURL(), "job/AC-Page/fleet-stages/api/runs?limit=2&beforeStartTime=" + cursor));
+        assertEquals(200, page2Cursor.getWebResponse().getStatusCode());
+        JSONObject p2Json = JSONObject.fromObject(page2Cursor.getWebResponse().getContentAsString());
+        assertFalse(p2Json.getBoolean("hasMore"));
+        JSONArray p2Runs = p2Json.getJSONArray("runs");
+        assertEquals(2, p2Runs.size());
+        assertEquals(2, p2Runs.getJSONObject(0).getInt("buildNumber"));
+        assertEquals(1, p2Runs.getJSONObject(1).getInt("buildNumber"));
+
+        Page page2Offset = wc.getPage(new URL(j.getURL(), "job/AC-Page/fleet-stages/api/runs?limit=2&offset=2"));
+        assertEquals(200, page2Offset.getWebResponse().getStatusCode());
+        JSONObject offJson = JSONObject.fromObject(page2Offset.getWebResponse().getContentAsString());
+        assertFalse(offJson.getBoolean("hasMore"));
+        JSONArray offRuns = offJson.getJSONArray("runs");
+        assertEquals(2, offRuns.size());
+        assertEquals(2, offRuns.getJSONObject(0).getInt("buildNumber"));
+        assertEquals(1, offRuns.getJSONObject(1).getInt("buildNumber"));
+    }
 }

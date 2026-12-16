@@ -16,6 +16,8 @@ public class FleetRunsResponse {
     private long generatedAt;
     private long rev;
     private boolean hasRunning;
+    private boolean hasMore;
+    private Long nextBeforeStartTime;
     private List<String> folders = new ArrayList<>();
     private List<String> availableTags = new ArrayList<>();
     private List<FailureClusterDto> clusters = new ArrayList<>();
@@ -57,6 +59,12 @@ public class FleetRunsResponse {
     public boolean isHasRunning() { return hasRunning; }
     public void setHasRunning(boolean hasRunning) { this.hasRunning = hasRunning; }
 
+    public boolean isHasMore() { return hasMore; }
+    public void setHasMore(boolean hasMore) { this.hasMore = hasMore; }
+
+    public Long getNextBeforeStartTime() { return nextBeforeStartTime; }
+    public void setNextBeforeStartTime(Long nextBeforeStartTime) { this.nextBeforeStartTime = nextBeforeStartTime; }
+
     public List<String> getFolders() { return Collections.unmodifiableList(folders); }
     public void setFolders(List<String> folders) {
         this.folders = folders != null ? new ArrayList<>(folders) : new ArrayList<>();
@@ -87,6 +95,8 @@ public class FleetRunsResponse {
         obj.put("generatedAt", generatedAt);
         obj.put("rev", rev);
         obj.put("hasRunning", hasRunning);
+        obj.put("hasMore", hasMore);
+        obj.put("nextBeforeStartTime", nextBeforeStartTime != null ? nextBeforeStartTime : net.sf.json.JSONNull.getInstance());
         JSONArray folderArray = new JSONArray();
         folderArray.addAll(folders);
         obj.put("folders", folderArray);

@@ -15,6 +15,7 @@ public class DownstreamRunDto {
     private String jobFullName;
     private String displayName;
     private int buildNumber;
+    private String buildDisplayName;
     private String buildUrl;
     private String status;
     private long durationMillis;
@@ -67,6 +68,14 @@ public class DownstreamRunDto {
         this.buildNumber = buildNumber;
     }
 
+    public String getBuildDisplayName() {
+        return buildDisplayName;
+    }
+
+    public void setBuildDisplayName(String buildDisplayName) {
+        this.buildDisplayName = buildDisplayName;
+    }
+
     public String getBuildUrl() {
         return buildUrl;
     }
@@ -112,6 +121,7 @@ public class DownstreamRunDto {
         obj.put("jobFullName", jobFullName != null ? jobFullName : JSONNull.getInstance());
         obj.put("displayName", displayName != null ? displayName : JSONNull.getInstance());
         obj.put("buildNumber", buildNumber);
+        obj.put("buildDisplayName", buildDisplayName != null ? buildDisplayName : JSONNull.getInstance());
         obj.put("buildUrl", buildUrl != null ? buildUrl : JSONNull.getInstance());
         obj.put("status", status != null ? status : JSONNull.getInstance());
         obj.put("durationMillis", durationMillis);

@@ -8,6 +8,8 @@ import com.cloudbees.hudson.plugins.folder.Folder;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
 import hudson.model.Item;
+import hudson.model.ParametersAction;
+import hudson.model.StringParameterValue;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +21,7 @@ import org.htmlunit.Page;
 import org.htmlunit.WebRequest;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.junit.Rule;
 import org.junit.Test;
 import org.jvnet.hudson.test.JenkinsRule;
@@ -223,6 +226,34 @@ public class TagsAndPresetsTest {
                         .getWebResponse().getContentAsString()).getJSONArray("runs");
         assertEquals(1, mineRuns.size());
         assertEquals("payments-api", mineRuns.getJSONObject(0).getString("app"));
+    }
+
+    @Test
+    public void overridesGitBranchAndCommitViaFleetEnvVarsAndParams() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-GIT");
+        WorkflowJob envJob = ac.createProject(WorkflowJob.class, "app-env");
+        envJob.setDefinition(new CpsFlowDefinition(
+                "env.GIT_BRANCH = 'origin/jenkinsfile-repo'\n"
+                        + "env.GIT_COMMIT = 'aaaaaaa1111111'\n"
+                        + "env.FLEET_GIT_BRANCH = 'origin/feature/app-code'\n"
+                        + "env.FLEET_GIT_COMMIT = '1234567890abcdef'\n"
+                        + "stage('Build') { echo 'ok' }\n",
+                true));
+        WorkflowRun envRun = j.assertBuildStatusSuccess(envJob.scheduleBuild2(0));
+        var envDto = StageTreeExtractor.extractRunGraph(envRun, "AC-GIT");
+        assertEquals("feature/app-code", envDto.getGitBranch());
+        assertEquals("1234567", envDto.getGitCommitShort());
+
+        WorkflowJob paramJob = ac.createProject(WorkflowJob.class, "app-param");
+        paramJob.setDefinition(new CpsFlowDefinition("stage('Build') { echo 'ok' }\n", true));
+        WorkflowRun paramRun = j.assertBuildStatusSuccess(paramJob.scheduleBuild2(
+                0,
+                new ParametersAction(
+                        new StringParameterValue("FLEET_GIT_BRANCH", "refs/remotes/origin/release/1.0"),
+                        new StringParameterValue("FLEET_GIT_COMMIT", "fedcba9876543210"))));
+        var paramDto = StageTreeExtractor.extractRunGraph(paramRun, "AC-GIT");
+        assertEquals("release/1.0", paramDto.getGitBranch());
+        assertEquals("fedcba9", paramDto.getGitCommitShort());
     }
 
     private Page postWithCrumb(JenkinsRule.WebClient wc, String relativeUrl) throws Exception {

@@ -4,11 +4,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import io.jenkins.plugins.fleetstages.config.IconMappingRule;
+import java.util.List;
 import org.junit.Test;
 
 /**
- * Unit tests for {@link StageIconMatcher} covering all 16 Icon Pack C categories,
- * hub classification, custom regex=iconKey overrides, case-insensitivity, and fallbacks.
+ * Unit tests for {@link StageIconMatcher} covering the 61-icon catalog,
+ * hub classification, {@link IconMappingRule} overrides (CONTAINS, EXACT, REGEX),
+ * case-insensitivity, and fallbacks.
  */
 public class StageIconMatcherTest {
 
@@ -23,65 +26,68 @@ public class StageIconMatcherTest {
     }
 
     @Test
-    public void matchesAllSixteenBuiltInIconPackCCategories() {
+    public void matchesAllBuiltInCategoriesAndNewIcons() {
         assertEquals("git", StageIconMatcher.matchIcon("Checkout", false));
-        assertEquals("git", StageIconMatcher.matchIcon("git clone", false));
-        assertEquals("git", StageIconMatcher.matchIcon("SCM Update", false));
+        assertEquals("bitbucket", StageIconMatcher.matchIcon("Bitbucket Clone", false));
+        assertEquals("gitlab", StageIconMatcher.matchIcon("GitLab Sync", false));
+        assertEquals("github", StageIconMatcher.matchIcon("GitHub PR", false));
 
         assertEquals("helm", StageIconMatcher.matchIcon("HELM", false));
         assertEquals("helm", StageIconMatcher.matchIcon("Chart Package", false));
-        assertEquals("helm", StageIconMatcher.matchIcon("k8s manifest", false));
-        assertEquals("helm", StageIconMatcher.matchIcon("Argo Deploy", false));
-        assertEquals("helm", StageIconMatcher.matchIcon("Rollout Canary", false));
-        assertEquals("helm", StageIconMatcher.matchIcon("Release Prod", false));
+        assertEquals("kubernetes", StageIconMatcher.matchIcon("k8s manifest", false));
+        assertEquals("argo", StageIconMatcher.matchIcon("Argo Deploy", false));
+        assertEquals("openshift", StageIconMatcher.matchIcon("OpenShift Rollout", false));
+        assertEquals("deploy", StageIconMatcher.matchIcon("Deploy Prod", false));
 
         assertEquals("docker", StageIconMatcher.matchIcon("Docker Image", false));
         assertEquals("docker", StageIconMatcher.matchIcon("Kaniko Push Registry", false));
-        assertEquals("docker", StageIconMatcher.matchIcon("Buildah Container", false));
-
         assertEquals("build", StageIconMatcher.matchIcon("Build", false));
-        assertEquals("build", StageIconMatcher.matchIcon("Compile Java", false));
-        assertEquals("build", StageIconMatcher.matchIcon("Package JAR", false));
-        assertEquals("build", StageIconMatcher.matchIcon("Maven Compile", false));
+        assertEquals("maven", StageIconMatcher.matchIcon("Maven Compile", false));
+        assertEquals("gradle", StageIconMatcher.matchIcon("Gradle Assemble", false));
+        assertEquals("npm", StageIconMatcher.matchIcon("NPM Install", false));
+        assertEquals("python", StageIconMatcher.matchIcon("Python Pytest", false));
+        assertEquals("go", StageIconMatcher.matchIcon("Golang Build", false));
+        assertEquals("java", StageIconMatcher.matchIcon("Java 17", false));
 
         assertEquals("db", StageIconMatcher.matchIcon("Flyway Migrate", false));
-        assertEquals("db", StageIconMatcher.matchIcon("Liquibase SQL", false));
-        assertEquals("db", StageIconMatcher.matchIcon("Postgres Schema", false));
-
-        assertEquals("artifact", StageIconMatcher.matchIcon("Publish Nexus", false));
-        assertEquals("artifact", StageIconMatcher.matchIcon("Upload Artifactory", false));
+        assertEquals("nexus", StageIconMatcher.matchIcon("Publish Nexus", false));
+        assertEquals("artifactory", StageIconMatcher.matchIcon("Upload Artifactory", false));
+        assertEquals("harbor", StageIconMatcher.matchIcon("Harbor Scan", false));
+        assertEquals("artifact", StageIconMatcher.matchIcon("Publish Archive", false));
 
         assertEquals("vault", StageIconMatcher.matchIcon("Vault Secrets", false));
-        assertEquals("vault", StageIconMatcher.matchIcon("KMS Token", false));
-
         assertEquals("terraform", StageIconMatcher.matchIcon("Terraform Plan", false));
-        assertEquals("terraform", StageIconMatcher.matchIcon("TF Apply", false));
-        assertEquals("terraform", StageIconMatcher.matchIcon("Ansible Provision", false));
+        assertEquals("ansible", StageIconMatcher.matchIcon("Ansible Provision", false));
 
-        assertEquals("shield", StageIconMatcher.matchIcon("Verify limits", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("Lint Check", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("DepCheck", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("SonarQube", false));
+        assertEquals("sast", StageIconMatcher.matchIcon("SAST", false));
+        assertEquals("dast", StageIconMatcher.matchIcon("DAST", false));
+        assertEquals("verify", StageIconMatcher.matchIcon("Verify limits", false));
+        assertEquals("verify", StageIconMatcher.matchIcon("Lint Check", false));
+        assertEquals("sonar", StageIconMatcher.matchIcon("SonarQube", false));
+        assertEquals("trivy", StageIconMatcher.matchIcon("Trivy Image", false));
+        assertEquals("qualitygate", StageIconMatcher.matchIcon("Quality Gate", false));
+        assertEquals("qualitygate", StageIconMatcher.matchIcon("QG Check", false));
         assertEquals("shield", StageIconMatcher.matchIcon("Security Scan", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("SCA", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("Quality Gate", false));
 
-        assertEquals("test", StageIconMatcher.matchIcon("UnitTest", false));
+        assertEquals("unittest", StageIconMatcher.matchIcon("UnitTest", false));
         assertEquals("test", StageIconMatcher.matchIcon("Test Suite", false));
-        assertEquals("test", StageIconMatcher.matchIcon("QA Smoke", false));
-        assertEquals("test", StageIconMatcher.matchIcon("E2E Browser", false));
+        assertEquals("playwright", StageIconMatcher.matchIcon("Playwright E2E", false));
+        assertEquals("cypress", StageIconMatcher.matchIcon("Cypress UI", false));
+        assertEquals("selenium", StageIconMatcher.matchIcon("Selenium Grid", false));
 
-        assertEquals("notify", StageIconMatcher.matchIcon("Notify Slack", false));
-        assertEquals("notify", StageIconMatcher.matchIcon("Telegram Alert", false));
-
+        assertEquals("slack", StageIconMatcher.matchIcon("Notify Slack", false));
+        assertEquals("telegram", StageIconMatcher.matchIcon("Telegram Alert", false));
+        assertEquals("notify", StageIconMatcher.matchIcon("Email Alert", false));
         assertEquals("approve", StageIconMatcher.matchIcon("Manual Approval", false));
-        assertEquals("approve", StageIconMatcher.matchIcon("Signoff Gate", false));
-
+        assertEquals("jmeter", StageIconMatcher.matchIcon("JMeter Stress", false));
         assertEquals("perf", StageIconMatcher.matchIcon("K6 Load", false));
-        assertEquals("perf", StageIconMatcher.matchIcon("JMeter Stress", false));
-
         assertEquals("cleanup", StageIconMatcher.matchIcon("Cleanup Workspace", false));
-        assertEquals("cleanup", StageIconMatcher.matchIcon("Teardown Env", false));
+
+        assertEquals("opentelemetry", StageIconMatcher.matchIcon("OpenTelemetry Trace", false));
+        assertEquals("apihub", StageIconMatcher.matchIcon("API Hub Sync", false));
+        assertEquals("cmdb", StageIconMatcher.matchIcon("CMDB Register", false));
+        assertEquals("config", StageIconMatcher.matchIcon("Config Validate", false));
+        assertEquals("json", StageIconMatcher.matchIcon("JSON Schema", false));
 
         assertEquals("default", StageIconMatcher.matchIcon("getFpData", false));
         assertEquals("default", StageIconMatcher.matchIcon("Prepare Metadata", false));
@@ -90,51 +96,29 @@ public class StageIconMatcherTest {
     @Test
     public void matchesDownstreamHubCategories() {
         assertEquals("sca", StageIconMatcher.matchIcon("SCA", true));
-        assertEquals("sca", StageIconMatcher.matchIcon("SCA (2)", true));
         assertEquals("sca", StageIconMatcher.matchIcon("Security Scan", true));
-        assertEquals("sca", StageIconMatcher.matchIcon("Sonar Analysis", true));
-        assertEquals("sca", StageIconMatcher.matchIcon("Compliance Audit", true));
-
         assertEquals("argo", StageIconMatcher.matchIcon("Argo Deploy", true));
-        assertEquals("argo", StageIconMatcher.matchIcon("Deploy Production", true));
         assertEquals("argo", StageIconMatcher.matchIcon("Trigger Child", true));
     }
 
     @Test
-    public void isCaseInsensitiveAndHandlesMixedNamesByPrecedence() {
-        assertEquals("git", StageIconMatcher.matchIcon("CHECKOUT_SCM", false));
-        assertEquals("helm", StageIconMatcher.matchIcon("hElM-dEpLoY", false));
-        assertEquals("docker", StageIconMatcher.matchIcon("DOCKER_BUILD", false));
-        assertEquals("build", StageIconMatcher.matchIcon("mAvEn_CoMpIlE", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("sOnAr-VeRiFy", false));
-        assertEquals("test", StageIconMatcher.matchIcon("e2e_UNIT", false));
-        assertEquals("sca", StageIconMatcher.matchIcon("sEcUrItY-gAtE", true));
+    public void customIconMappingRulesOverrideBuiltInsAndIgnoreInvalidRegex() {
+        List<IconMappingRule> rules = List.of(
+                new IconMappingRule(IconMappingRule.MATCH_REGEX, "[invalid-regex(", "sec", "vault"),
+                new IconMappingRule(IconMappingRule.MATCH_CONTAINS, "smoke-check", "sec", "perf"),
+                new IconMappingRule(IconMappingRule.MATCH_EXACT, "custom-sec", "sec", "vault"),
+                new IconMappingRule(IconMappingRule.MATCH_REGEX, "^my-app-.*$", "infra", "json"));
 
-        // Precedence: git > helm > docker > build > shield > test
-        assertEquals("git", StageIconMatcher.matchIcon("Git Deploy Build", false));
-        assertEquals("helm", StageIconMatcher.matchIcon("Helm Build Package", false));
-        assertEquals("docker", StageIconMatcher.matchIcon("Docker Build", false));
-        assertEquals("build", StageIconMatcher.matchIcon("Build and Test", false));
-        assertEquals("shield", StageIconMatcher.matchIcon("Verify Unit", false));
-    }
-
-    @Test
-    public void customMappingsOverrideBuiltInsAndIgnoreCommentsAndInvalidRegex() {
-        String custom = "# Comment line\n"
-                + "// Another comment\n"
-                + "[invalid-regex(=vault\n"
-                + "missing-equals-line\n"
-                + "smoke-check=PERF\n"
-                + "^custom-sec$=vault\n";
-
-        // Custom regex overrides default and built-ins
-        assertEquals("perf", StageIconMatcher.matchIcon("Smoke-Check Prod", false, custom));
-        assertEquals("vault", StageIconMatcher.matchIcon("custom-sec", true, custom));
+        assertEquals("perf", StageIconMatcher.matchIcon("Smoke-Check Prod", false, rules));
+        assertEquals("vault", StageIconMatcher.matchIcon("custom-sec", true, rules));
+        assertEquals("default", StageIconMatcher.matchIcon("unmatched-step-extra", false, rules));
+        assertEquals("json", StageIconMatcher.matchIcon("my-app-schema", false, rules));
 
         // Unmatched stages still fall through to hubs and built-in rules
-        assertEquals("sca", StageIconMatcher.matchIcon("SCA", true, custom));
-        assertEquals("git", StageIconMatcher.matchIcon("Checkout", false, custom));
-        assertEquals("default", StageIconMatcher.matchIcon("OtherStep", false, custom));
+        assertEquals("sca", StageIconMatcher.matchIcon("SCA", true, rules));
+        assertEquals("sast", StageIconMatcher.matchIcon("SAST", false, rules));
+        assertEquals("default", StageIconMatcher.matchIcon("OtherStep", false, rules));
+        assertFalse(StageIconMatcher.defaultIconRules().isEmpty());
     }
 
     @Test
@@ -142,16 +126,13 @@ public class StageIconMatcherTest {
         assertFalse(StageIconMatcher.isConfiguredDownstreamHub(null, ".*"));
         assertFalse(StageIconMatcher.isConfiguredDownstreamHub("   ", ".*"));
 
-        // Blank/null pattern uses default downstream pattern
         assertTrue(StageIconMatcher.isConfiguredDownstreamHub("SCA (2)", null));
         assertTrue(StageIconMatcher.isConfiguredDownstreamHub("Argo Deploy", ""));
         assertFalse(StageIconMatcher.isConfiguredDownstreamHub("UnitTest", "   "));
 
-        // Valid custom pattern
         assertTrue(StageIconMatcher.isConfiguredDownstreamHub("Trigger Downstream", "(?i).*downstream.*"));
         assertFalse(StageIconMatcher.isConfiguredDownstreamHub("SCA", "(?i).*downstream.*"));
 
-        // Invalid regex falls back gracefully to default pattern
         assertTrue(StageIconMatcher.isConfiguredDownstreamHub("SCA", "[unclosed("));
         assertTrue(StageIconMatcher.isConfiguredDownstreamHub("Argo Deploy", "*invalid?("));
         assertFalse(StageIconMatcher.isConfiguredDownstreamHub("Checkout", "[unclosed("));

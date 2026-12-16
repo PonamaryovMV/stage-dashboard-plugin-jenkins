@@ -11,9 +11,12 @@ import hudson.model.Item;
 import hudson.model.User;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import io.jenkins.plugins.fleetstages.config.ArgoClusterConfig;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.config.FleetStagesUserProperty;
+import io.jenkins.plugins.fleetstages.config.IconMappingRule;
 import java.net.URL;
+import java.util.List;
 import jenkins.model.Jenkins;
 import org.htmlunit.Page;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
@@ -119,6 +122,36 @@ public class FleetStagesAccessAndAppearanceTest {
         Page charlieJobRuns = charlieWc.getPage(
                 new URL(j.getURL(), "job/AC/job/FP-1/job/payments-api/fleet-stages/api/runs"));
         assertEquals(403, charlieJobRuns.getWebResponse().getStatusCode());
+    }
+
+    @Test
+    public void globalConfigurationRoundtripPreservesFields() throws Exception {
+        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+        assertNotNull(cfg);
+        cfg.setMaxRunsPerFolder(150);
+        cfg.setEnableJobPageView(false);
+        cfg.setEnableRunPageView(false);
+        cfg.setEnableFailureClustering(false);
+        cfg.setAllowAllAuthenticated(false);
+        cfg.setAllowedGroups("qa-team,devops");
+        cfg.setArgoClusters(List.of(new ArgoClusterConfig("prod-cluster", "https://argo.example.com", "argo-cred", true)));
+        cfg.setIconRules(List.of(new IconMappingRule(IconMappingRule.MATCH_CONTAINS, "smoke", "security", "verify")));
+        cfg.save();
+
+        j.configRoundtrip();
+
+        FleetStagesConfiguration reloaded = FleetStagesConfiguration.get();
+        assertEquals(150, reloaded.getMaxRunsPerFolder());
+        assertFalse(reloaded.isEnableJobPageView());
+        assertFalse(reloaded.isEnableRunPageView());
+        assertFalse(reloaded.isEnableFailureClustering());
+        assertFalse(reloaded.isAllowAllAuthenticated());
+        assertEquals("qa-team,devops", reloaded.getAllowedGroups());
+        assertEquals(1, reloaded.getArgoClusters().size());
+        assertEquals("prod-cluster", reloaded.getArgoClusters().get(0).getClusterName());
+        assertTrue(reloaded.getArgoClusters().get(0).isIgnoreTls());
+        assertFalse(reloaded.getIconRules().isEmpty());
+        assertEquals("verify", reloaded.getIconRules().get(0).getIconKey());
     }
 
     private JenkinsRule.WebClient newClient() {

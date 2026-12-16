@@ -7,13 +7,14 @@
 
 import {
   applyI18nToShell, applyZoom, attachPanHandlers, attachTooltipHandlers,
-  clampRunLimit, createDrawerManager, fetchPresets, nextZoomStep,
-  postRunAction, readLimitPref, readUrlFilters, writeLimitPref, writeUrlFilters,
+  clampRunLimit, createDrawerManager, fetchPresets, nextZoomStep, openRebuildModal,
+  postRunAction, readHideQueuedPref, readLimitPref, readTilesPref, readUrlFilters,
+  writeHideQueuedPref, writeLimitPref, writeTilesPref, writeUrlFilters,
   readJobHiddenPref, writeJobHiddenPref
 } from './fleet-actions.js';
 import {
   buildDashboardShell, buildRunCardElement, computeRunSignature,
-  renderClusterBanner, renderTagPicker, syncSelectOptions
+  renderCardGraphHtml, renderClusterBanner, renderTagPicker, syncSelectOptions
 } from './fleet-dom.js';
 import { makeSvgIcon } from './fleet-log-helpers.js';
 
@@ -32,7 +33,7 @@ function createApp() {
   const runPage = root.dataset.runPage === 'true';
   const jobFullName = root.dataset.jobFullName || '';
   const defaultLimit = clampRunLimit(root.dataset.limit) || 5;
-  const initFilters = compact ? { tagTokens: [], tagMode: 'or', mine: false, latestPerJob: false, status: '', q: '', limit: null } : readUrlFilters();
+  const initFilters = compact ? { tagTokens: [], tagMode: 'or', mine: false, latestPerJob: false, hideQueued: null, status: '', q: '', limit: null } : readUrlFilters();
   const initialLimit = initFilters.limit || readLimitPref(compact, jobFullName) || defaultLimit;
 
   const baseDir = window.location.pathname.endsWith('/') ? window.location.pathname : `${window.location.pathname}/`;
@@ -40,6 +41,7 @@ function createApp() {
   const stageLogEndpoint = new URL(`${apiBaseAttr}stage-log`, window.location.origin + baseDir);
   const abortEndpoint = new URL(`${apiBaseAttr}abort`, window.location.origin + baseDir);
   const rebuildEndpoint = new URL(`${apiBaseAttr}rebuild`, window.location.origin + baseDir);
+  const rebuildParamsEndpoint = new URL(`${apiBaseAttr}rebuild-params`, window.location.origin + baseDir);
   const presetsEndpoint = new URL(`${apiBaseAttr}presets`, window.location.origin + baseDir);
   const savePresetEndpoint = new URL(`${apiBaseAttr}save-preset`, window.location.origin + baseDir);
   const delPresetEndpoint = new URL(`${apiBaseAttr}delete-preset`, window.location.origin + baseDir);
@@ -51,10 +53,13 @@ function createApp() {
   const drawers = createDrawerManager(stageLogEndpoint, runsByUid);
   const initAdv = initFilters.tagMode === 'and' || initFilters.tagTokens.some((t) => t.startsWith('!'));
   const state = {
-    tagTokens: initFilters.tagTokens, tagMode: initFilters.tagMode, tagUiMode: initAdv ? 'advanced' : 'simple',
-    mine: initFilters.mine, latestPerJob: initFilters.latestPerJob, status: initFilters.status, q: initFilters.q, limit: initialLimit,
+    tagTokens: initFilters.tagTokens, tagMode: initFilters.tagMode, tagUiMode: initAdv ? 'advanced' : 'simple', tagSearch: '',
+    mine: initFilters.mine, latestPerJob: initFilters.latestPerJob,
+    hideQueued: initFilters.hideQueued !== null ? initFilters.hideQueued : readHideQueuedPref(),
+    status: initFilters.status, q: initFilters.q, limit: initialLimit,
+    extraRuns: [], hasMore: false, nextBeforeStartTime: null, loadingMore: false,
     paused: false, hasRunning: false, jobHidden: compact && !runPage && readJobHiddenPref(jobFullName),
-    densityCompact: false, tvMode: false, i18n: {}, lastRev: 0,
+    densityCompact: false, tvMode: false, tilesMode: readTilesPref(), i18n: {}, lastRev: 0,
     tags: [], presets: [], runsByUid, hubOverrides: new Map(), viewModes: new Map(),
     hubMode: 'auto', zoom: 1, pollTimer: null, searchTimer: null, abortCtrl: null, initialLoaded: false
   };
@@ -72,12 +77,19 @@ function createApp() {
     else { dom.liveText.textContent = 'Live 15s'; }
   }
   function updateHubButtons() { for (const [m, b] of dom.hubButtons.entries()) b.classList.toggle('is-active', state.hubMode === m); }
+  function updateTilesUi() {
+    root.classList.toggle('jfs-tiles-mode', state.tilesMode);
+    if (dom.tilesBtn) {
+      dom.tilesBtn.classList.toggle('is-active', state.tilesMode);
+      dom.tilesBtn.setAttribute('aria-pressed', state.tilesMode ? 'true' : 'false');
+    }
+  }
   function updateZoomUi() {
     const isFit = state.zoom === 'fit';
     dom.zoomFitBtn.classList.toggle('is-active', isFit); dom.zoomResetBtn.classList.toggle('is-active', !isFit);
     const lbl = dom.zoomResetBtn.querySelector('.jfs-btn-label');
     if (lbl) lbl.textContent = isFit ? '100%' : `${Math.round(Number(state.zoom) * 100)}%`;
-    applyZoom(dom.runsContainer, state.zoom);
+    applyZoom(dom.runsContainer, state.zoom, state.tilesMode);
   }
   function syncPresetsUi(nextPresets) {
     const synced = syncSelectOptions(dom.presetSelect, nextPresets, state.presets, state.i18n['presets.label'] || 'Пресеты');
@@ -85,15 +97,32 @@ function createApp() {
     dom.presetDelBtn.classList.toggle('jfs-hidden', !dom.presetSelect.value);
   }
 
+  function updateHideQueuedUi() {
+    if (!dom.hideQueuedBtn) return;
+    dom.hideQueuedBtn.classList.toggle('is-active', state.hideQueued);
+    dom.hideQueuedBtn.setAttribute('aria-pressed', state.hideQueued ? 'true' : 'false');
+  }
+  function updateLoadMoreUi() {
+    if (!dom.loadMoreWrap || !dom.loadMoreBtn) return;
+    const show = !runPage && !state.jobHidden && (state.hasMore || state.loadingMore);
+    dom.loadMoreWrap.classList.toggle('jfs-hidden', !show);
+    dom.loadMoreBtn.disabled = state.loadingMore;
+    const lbl = dom.loadMoreBtn.querySelector('.jfs-btn-label');
+    if (lbl) lbl.textContent = state.loadingMore ? (state.i18n['btn.loadingMore'] || 'Загрузка...') : (state.i18n['btn.loadMore'] || 'Загрузить ещё');
+  }
+
   function applyJobHiddenUi() {
     if (!dom.hideJobBtn) return;
     const hide = state.jobHidden;
     dom.hideJobBtn.querySelector('.jfs-btn-label').textContent = hide ? 'Показать' : 'Скрыть';
-    [dom.filtersRow, dom.runsContainer, dom.hubGroup, dom.zoomGroup, dom.pauseBtn, dom.refreshBtn]
+    [dom.filtersRow, dom.runsContainer, dom.hubGroup, dom.zoomGroup, dom.hideQueuedBtn, dom.pauseBtn, dom.refreshBtn, dom.loadMoreWrap]
+      .filter(Boolean)
       .forEach((node) => node.classList.toggle('jfs-hidden', hide));
     if (hide) {
       dom.errorBanner.classList.add('jfs-hidden'); dom.clusterBanner.classList.add('jfs-hidden'); dom.emptyBox.classList.add('jfs-hidden');
       clearTimeout(state.pollTimer); state.pollTimer = null;
+    } else {
+      updateLoadMoreUi();
     }
   }
 
@@ -101,8 +130,14 @@ function createApp() {
     const savedScrolls = new Map();
     for (const [uid, entry] of state.runsByUid.entries()) {
       const wrap = entry.el.querySelector('.jfs-graph-wrap');
-      if (wrap && (wrap.scrollLeft || wrap.scrollTop)) {
-        savedScrolls.set(uid, { left: wrap.scrollLeft, top: wrap.scrollTop });
+      const logUnified = entry.el.querySelector('.jfs-log-unified');
+      if ((wrap && (wrap.scrollLeft || wrap.scrollTop)) || (logUnified && (logUnified.scrollTop || logUnified.scrollLeft))) {
+        savedScrolls.set(uid, {
+          left: wrap ? wrap.scrollLeft : 0,
+          top: wrap ? wrap.scrollTop : 0,
+          logTop: logUnified ? logUnified.scrollTop : 0,
+          logLeft: logUnified ? logUnified.scrollLeft : 0
+        });
       }
     }
 
@@ -112,17 +147,27 @@ function createApp() {
     }
     runs.forEach((run, index) => {
       const vm = state.viewModes.get(run.uid) || 'subway';
-      const sig = computeRunSignature(run, state.hubOverrides, state.hubMode, vm, state.i18n);
+      const sig = computeRunSignature(run, state.hubOverrides, state.hubMode, vm, state.i18n, state.tilesMode);
       const existing = state.runsByUid.get(run.uid);
       let cardEl;
       if (existing && existing.sig === sig) {
         cardEl = existing.el; existing.run = run;
       } else {
-        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n, { runPage });
-        if (existing) existing.el.replaceWith(cardEl);
-        state.runsByUid.set(run.uid, { sig, el: cardEl, run });
+        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n, { runPage, tilesMode: state.tilesMode });
         const open = drawers.openDrawers.get(run.uid);
-        if (open) cardEl.append(open.drawer.el);
+        const drawerEl = open && open.drawer.el;
+        if (existing && drawerEl && drawerEl.parentElement === existing.el) {
+          // Keep existing card and drawer mounted so .jfs-log-unified scroll & input focus are never reset.
+          for (const child of Array.from(existing.el.children)) {
+            if (child !== drawerEl) child.remove();
+          }
+          while (cardEl.firstElementChild) existing.el.insertBefore(cardEl.firstElementChild, drawerEl);
+          cardEl = existing.el;
+        } else {
+          if (existing) existing.el.replaceWith(cardEl);
+          if (open) cardEl.append(drawerEl);
+        }
+        state.runsByUid.set(run.uid, { sig, el: cardEl, run });
       }
       if (dom.runsContainer.children[index] !== cardEl) {
         dom.runsContainer.insertBefore(cardEl, dom.runsContainer.children[index] || null);
@@ -137,16 +182,27 @@ function createApp() {
     } else {
       dom.emptyBox.classList.add('jfs-hidden');
     }
-    applyZoom(dom.runsContainer, state.zoom);
+    applyZoom(dom.runsContainer, state.zoom, state.tilesMode);
 
-    for (const [uid, pos] of savedScrolls.entries()) {
-      const entry = state.runsByUid.get(uid);
-      if (!entry) continue;
-      const wrap = entry.el.querySelector('.jfs-graph-wrap');
-      if (wrap) {
-        wrap.scrollLeft = pos.left;
-        wrap.scrollTop = pos.top;
+    const restoreSavedScrolls = () => {
+      for (const [uid, pos] of savedScrolls.entries()) {
+        const entry = state.runsByUid.get(uid);
+        if (!entry) continue;
+        const wrap = entry.el.querySelector('.jfs-graph-wrap');
+        if (wrap) {
+          wrap.scrollLeft = pos.left;
+          wrap.scrollTop = pos.top;
+        }
+        const logUnified = entry.el.querySelector('.jfs-log-unified');
+        if (logUnified && (pos.logTop || pos.logLeft)) {
+          logUnified.scrollTop = pos.logTop;
+          logUnified.scrollLeft = pos.logLeft;
+        }
       }
+    };
+    if (savedScrolls.size > 0) {
+      restoreSavedScrolls();
+      requestAnimationFrame(restoreSavedScrolls);
     }
   }
 
@@ -160,12 +216,7 @@ function createApp() {
     state.pollTimer = setTimeout(() => fetchRuns({ background: true }), delay);
   }
 
-  async function fetchRuns(opts = {}) {
-    if (state.jobHidden) return;
-    if (state.abortCtrl) state.abortCtrl.abort();
-    const ctrl = new AbortController();
-    state.abortCtrl = ctrl;
-
+  function buildRunsUrl({ background = false, beforeStartTime = null, offset = 0 } = {}) {
     const url = new URL(runsEndpoint.href);
     if (state.tagTokens.length > 0) {
       url.searchParams.set('tag', state.tagTokens.join(','));
@@ -173,13 +224,32 @@ function createApp() {
     }
     if (state.mine) url.searchParams.set('mine', 'true');
     if (state.latestPerJob) url.searchParams.set('latestPerJob', 'true');
+    if (state.hideQueued) url.searchParams.set('hideQueued', 'true');
     if (state.status) url.searchParams.set('status', state.status);
     if (state.q) url.searchParams.set('q', state.q);
     url.searchParams.set('limit', String(state.limit));
-    if (state.initialLoaded) url.searchParams.set('includeI18n', 'false');
-    if (opts.background && !state.hasRunning && state.lastRev > 0) {
+    if (beforeStartTime) url.searchParams.set('beforeStartTime', String(beforeStartTime));
+    if (offset > 0) url.searchParams.set('offset', String(offset));
+    if (state.initialLoaded || beforeStartTime || offset > 0) url.searchParams.set('includeI18n', 'false');
+    if (background && !beforeStartTime && offset === 0 && !state.hasRunning && state.lastRev > 0) {
       url.searchParams.set('sinceRev', String(state.lastRev));
     }
+    return url;
+  }
+
+  function mergePageAndExtra(page1Runs) {
+    if (state.extraRuns.length === 0) return page1Runs;
+    const seen = new Set(page1Runs.map((r) => r.uid));
+    return [...page1Runs, ...state.extraRuns.filter((r) => !seen.has(r.uid))];
+  }
+
+  async function fetchRuns(opts = {}) {
+    if (state.jobHidden) return;
+    if (state.abortCtrl) state.abortCtrl.abort();
+    const ctrl = new AbortController();
+    state.abortCtrl = ctrl;
+
+    const url = buildRunsUrl({ background: opts.background });
 
     try {
       const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
@@ -190,16 +260,25 @@ function createApp() {
       if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`.trim());
       const data = await resp.json();
       state.initialLoaded = true;
-      state.hasRunning = Boolean(data.hasRunning);
+      const page1Runs = Array.isArray(data.runs) ? data.runs : [];
+      if (state.extraRuns.length === 0) {
+        state.hasMore = Boolean(data.hasMore);
+        state.nextBeforeStartTime = data.nextBeforeStartTime || null;
+      }
+      const mergedRuns = mergePageAndExtra(page1Runs);
+      state.hasRunning = Boolean(data.hasRunning) || state.extraRuns.some((r) => r.building);
       if (Number.isFinite(Number(data.rev))) state.lastRev = Number(data.rev);
       if (data.i18n && Object.keys(data.i18n).length > 0) { state.i18n = data.i18n; applyI18nToShell(dom, state.i18n, state); }
       dom.errorBanner.classList.add('jfs-hidden');
-      if (!compact) {
+      if (!runPage) {
         state.tags = Array.isArray(data.availableTags) ? data.availableTags : [];
         renderTagPicker(dom, state);
+      }
+      if (!compact) {
         renderClusterBanner(dom.clusterBanner, data.clusters, state.q);
       }
-      reconcileRuns(Array.isArray(data.runs) ? data.runs : []);
+      reconcileRuns(mergedRuns);
+      updateLoadMoreUi();
       updateLiveBadge();
       drawers.liveTail();
     } catch (err) {
@@ -212,8 +291,54 @@ function createApp() {
     }
   }
 
+  async function loadMoreRuns() {
+    if (state.loadingMore || !state.hasMore || state.jobHidden) return;
+    state.loadingMore = true;
+    updateLoadMoreUi();
+    const curRuns = Array.from(state.runsByUid.values(), (v) => v.run);
+    const nonQueuedCount = curRuns.filter((r) => !r.queued).length;
+    const url = state.nextBeforeStartTime
+      ? buildRunsUrl({ beforeStartTime: state.nextBeforeStartTime })
+      : buildRunsUrl({ offset: nonQueuedCount });
+    try {
+      const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`.trim());
+      const data = await resp.json();
+      const nextBatch = Array.isArray(data.runs) ? data.runs : [];
+      const seen = new Set(curRuns.map((r) => r.uid));
+      const added = nextBatch.filter((r) => !seen.has(r.uid));
+      state.extraRuns = [...state.extraRuns, ...added];
+      state.hasMore = Boolean(data.hasMore) && added.length > 0;
+      state.nextBeforeStartTime = data.nextBeforeStartTime || null;
+      reconcileRuns([...curRuns, ...added]);
+    } catch (err) {
+      dom.errorText.textContent = `Failed to load more runs: ${err.message || 'Network error'}`;
+      dom.errorBanner.classList.remove('jfs-hidden');
+    } finally {
+      state.loadingMore = false;
+      updateLoadMoreUi();
+    }
+  }
+
   async function triggerRunAction(btn) {
-    const action = btn.dataset.action, endpoint = action === 'abort' ? abortEndpoint.href : rebuildEndpoint.href;
+    const action = btn.dataset.action;
+    if (action === 'rebuild' && btn.dataset.hasParams === '1') {
+      await openRebuildModal({
+        paramsEndpoint: rebuildParamsEndpoint.href,
+        rebuildEndpoint: rebuildEndpoint.href,
+        job: btn.dataset.job,
+        build: btn.dataset.build,
+        rootUrl,
+        i18n: state.i18n,
+        onSuccess: () => fetchRuns(),
+        onError: (err) => {
+          dom.errorText.textContent = `Action rebuild failed: ${err.message || 'Request failed'}`;
+          dom.errorBanner.classList.remove('jfs-hidden');
+        }
+      });
+      return;
+    }
+    const endpoint = action === 'abort' ? abortEndpoint.href : rebuildEndpoint.href;
     const lbl = btn.querySelector('.jfs-btn-label') || btn, origText = lbl.textContent;
     btn.disabled = true; lbl.textContent = action === 'abort' ? 'Остановка…' : 'Запуск…';
     try {
@@ -232,7 +357,13 @@ function createApp() {
       b.setAttribute('aria-pressed', id === state.status ? 'true' : 'false');
     }
   };
-  const onFiltersChanged = () => { if (!compact) writeUrlFilters({ ...state, defaultLimit }); fetchRuns(); };
+  const onFiltersChanged = () => {
+    state.extraRuns = [];
+    state.hasMore = false;
+    state.nextBeforeStartTime = null;
+    if (!compact) writeUrlFilters({ ...state, defaultLimit });
+    fetchRuns();
+  };
 
   function handleActivate(target) {
     const viewBtn = target.closest('[data-view-mode]');
@@ -246,9 +377,38 @@ function createApp() {
     const hubEl = target.closest('[data-hub-id]');
     if (hubEl) {
       const hubId = hubEl.dataset.hubId, cardEl = hubEl.closest('[data-run-uid]');
-      if (!hubId || !cardEl || !state.runsByUid.has(cardEl.dataset.runUid)) return;
+      const uid = cardEl && cardEl.dataset.runUid;
+      const entry = uid ? state.runsByUid.get(uid) : null;
+      if (!hubId || !entry) return;
+      const wrap = entry.el.querySelector('.jfs-graph-wrap');
+      const prevScrollLeft = wrap ? wrap.scrollLeft : 0;
+      const prevScrollTop = wrap ? wrap.scrollTop : 0;
+      const hubOffsetX = wrap ? (hubEl.getBoundingClientRect().left - wrap.getBoundingClientRect().left) : null;
+
       state.hubOverrides.set(hubId, hubEl.getAttribute('aria-expanded') !== 'true');
-      reconcileRuns(Array.from(state.runsByUid.values(), (v) => v.run));
+      const vm = state.viewModes.get(uid) || 'subway';
+      if (wrap) {
+        wrap.innerHTML = renderCardGraphHtml(entry.run, state.hubOverrides, rootUrl, state.hubMode, vm, state.tilesMode);
+        entry.sig = computeRunSignature(entry.run, state.hubOverrides, state.hubMode, vm, state.i18n, state.tilesMode);
+        applyZoom(entry.el, state.zoom, state.tilesMode);
+        const restoreHubScroll = () => {
+          if (!wrap.isConnected) return;
+          let targetLeft = prevScrollLeft;
+          if (hubOffsetX !== null) {
+            const newHub = Array.from(wrap.querySelectorAll('[data-hub-id]')).find((el) => el.dataset.hubId === hubId);
+            if (newHub) {
+              const curOffsetX = newHub.getBoundingClientRect().left - wrap.getBoundingClientRect().left;
+              targetLeft = Math.max(0, wrap.scrollLeft + (curOffsetX - hubOffsetX));
+            }
+          }
+          wrap.scrollLeft = targetLeft;
+          wrap.scrollTop = prevScrollTop;
+        };
+        restoreHubScroll();
+        requestAnimationFrame(restoreHubScroll);
+      } else {
+        reconcileRuns(Array.from(state.runsByUid.values(), (v) => v.run));
+      }
       return;
     }
     const stageEl = target.closest('[data-stage-node]');
@@ -263,6 +423,14 @@ function createApp() {
     reconcileRuns(Array.from(state.runsByUid.values(), (v) => v.run));
   });
   dom.zoomGroup.addEventListener('click', (e) => {
+    const tilesToggle = e.target.closest('[data-a11y-tiles]');
+    if (tilesToggle) {
+      state.tilesMode = !state.tilesMode;
+      writeTilesPref(state.tilesMode);
+      updateTilesUi();
+      reconcileRuns(Array.from(state.runsByUid.values(), (v) => v.run));
+      return;
+    }
     const btn = e.target.closest('[data-zoom]');
     if (!btn) return;
     const z = btn.dataset.zoom;
@@ -275,11 +443,18 @@ function createApp() {
     root.classList.toggle('jfs-density-compact', state.densityCompact);
     dom.compactBtn.classList.toggle('is-active', state.densityCompact);
   });
+  if (dom.hideQueuedBtn) dom.hideQueuedBtn.addEventListener('click', () => {
+    state.hideQueued = !state.hideQueued;
+    writeHideQueuedPref(state.hideQueued);
+    updateHideQueuedUi();
+    onFiltersChanged();
+  });
+  if (dom.loadMoreBtn) dom.loadMoreBtn.addEventListener('click', () => loadMoreRuns());
   if (dom.tvBtn) dom.tvBtn.addEventListener('click', () => {
     state.tvMode = !state.tvMode;
     root.classList.toggle('jfs-kiosk-mode', state.tvMode);
     dom.tvBtn.classList.toggle('is-active', state.tvMode);
-    if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom);
+    if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom, state.tilesMode);
   });
 
   const updateMineUi = () => {
@@ -308,7 +483,16 @@ function createApp() {
     e.stopPropagation();
     const hidden = dom.tagPopover.classList.toggle('jfs-hidden');
     dom.tagTriggerBtn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    if (!hidden && dom.tagSearchInput) {
+      requestAnimationFrame(() => dom.tagSearchInput.focus());
+    }
   });
+  if (dom.tagSearchInput) {
+    dom.tagSearchInput.addEventListener('input', () => {
+      state.tagSearch = dom.tagSearchInput.value.trim().toLowerCase();
+      renderTagPicker(dom, state);
+    });
+  }
   dom.tagPopover.addEventListener('click', (e) => e.stopPropagation());
   document.addEventListener('click', (e) => {
     if (!dom.tagPicker.contains(e.target)) closeTagPopover();
@@ -402,7 +586,8 @@ function createApp() {
   dom.refreshBtn.addEventListener('click', () => fetchRuns());
   dom.retryBtn.addEventListener('click', () => fetchRuns());
   dom.resetBtn.addEventListener('click', () => {
-    state.tagTokens = []; state.tagMode = 'or'; state.mine = false; state.latestPerJob = false; state.q = '';
+    state.tagTokens = []; state.tagMode = 'or'; state.tagSearch = ''; state.mine = false; state.latestPerJob = false; state.q = '';
+    if (dom.tagSearchInput) dom.tagSearchInput.value = '';
     dom.searchInput.value = ''; dom.presetSelect.value = '';
     dom.presetDelBtn.classList.add('jfs-hidden');
     renderTagPicker(dom, state); updateMineUi(); updateLatestUi(); setStatusFilter(''); onFiltersChanged();
@@ -418,7 +603,7 @@ function createApp() {
   attachPanHandlers(dom.runsContainer);
   attachTooltipHandlers(root, dom.tipEl);
 
-  window.addEventListener('resize', () => { if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom); });
+  window.addEventListener('resize', () => { if (state.zoom === 'fit') applyZoom(dom.runsContainer, state.zoom, state.tilesMode); });
   document.addEventListener('visibilitychange', () => {
     updateLiveBadge();
     if (document.hidden) { clearTimeout(state.pollTimer); state.pollTimer = null; }
@@ -447,9 +632,12 @@ function createApp() {
   setStatusFilter(state.status);
   updateMineUi();
   updateLatestUi();
+  updateHideQueuedUi();
+  updateLoadMoreUi();
   renderTagPicker(dom, state);
   updateLiveBadge();
   updateHubButtons();
+  updateTilesUi();
   updateZoomUi();
   applyJobHiddenUi();
   if (!compact) fetchPresets(presetsEndpoint.href).then(syncPresetsUi);

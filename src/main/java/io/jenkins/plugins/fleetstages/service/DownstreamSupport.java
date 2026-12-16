@@ -1,20 +1,25 @@
 package io.jenkins.plugins.fleetstages.service;
 
+import hudson.model.Cause;
 import hudson.model.Item;
 import hudson.model.Job;
 import hudson.model.Result;
 import hudson.model.Run;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
+import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
 import io.jenkins.plugins.fleetstages.model.DownstreamRunDto;
 import io.jenkins.plugins.fleetstages.model.ParallelBranchDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
+import io.jenkins.plugins.fleetstages.model.UpstreamRunDto;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import jenkins.model.Jenkins;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.kohsuke.stapler.Stapler;
 import org.kohsuke.stapler.StaplerRequest;
 
@@ -94,5 +99,98 @@ final class DownstreamSupport {
         if (req == null) return "";
         String ctx = req.getContextPath();
         return (ctx == null || "/".equals(ctx)) ? "" : ctx;
+    }
+
+    static UpstreamChain resolveUpstreamChain(WorkflowRun run, int maxDepth) {
+        int clamped = Math.max(0, Math.min(DownstreamStageAssembler.HARD_MAX_UPSTREAM_DEPTH, maxDepth));
+        Jenkins jenkins = Jenkins.getInstanceOrNull();
+        if (run == null || clamped == 0 || jenkins == null) {
+            return UpstreamChain.EMPTY;
+        }
+        Set<String> visited = new HashSet<>();
+        visited.add(FleetRunIndex.runKey(run));
+        List<UpstreamRunDto> chain = new ArrayList<>();
+        int overflow = 0;
+
+        Cause.UpstreamCause cause = firstUpstreamCause(run.getCauses());
+        while (cause != null) {
+            String key = cause.getUpstreamProject() + "#" + cause.getUpstreamBuild();
+            if (!visited.add(key)) {
+                break;
+            }
+            if (chain.size() >= clamped) {
+                overflow++;
+                Cause.UpstreamCause extra = firstUpstreamCause(cause.getUpstreamCauses());
+                while (extra != null && overflow < 20) {
+                    String extraKey = extra.getUpstreamProject() + "#" + extra.getUpstreamBuild();
+                    if (!visited.add(extraKey)) break;
+                    overflow++;
+                    extra = firstUpstreamCause(extra.getUpstreamCauses());
+                }
+                break;
+            }
+
+            Job<?, ?> upJob = jenkins.getItemByFullName(cause.getUpstreamProject(), Job.class);
+            Cause.UpstreamCause nextCause = firstUpstreamCause(cause.getUpstreamCauses());
+            if (upJob == null) {
+                if (existsUnderSystem(jenkins, cause.getUpstreamProject())) {
+                    chain.add(UpstreamRunDto.restrictedDto());
+                } else {
+                    break;
+                }
+            } else if (!upJob.hasPermission(Item.READ)) {
+                chain.add(UpstreamRunDto.restrictedDto());
+            } else {
+                Run<?, ?> upRun = upJob.getBuildByNumber(cause.getUpstreamBuild());
+                if (upRun != null) {
+                    Cause.UpstreamCause fromRun = firstUpstreamCause(upRun.getCauses());
+                    if (fromRun != null) {
+                        nextCause = fromRun;
+                    }
+                    boolean building = upRun.isBuilding();
+                    long dur = building
+                            ? Math.max(0L, System.currentTimeMillis() - upRun.getStartTimeInMillis())
+                            : upRun.getDuration();
+                    String status = (upRun instanceof WorkflowRun)
+                            ? FleetRunIndex.resolveRunStatus((WorkflowRun) upRun)
+                            : resolveGenericStatus(upRun);
+                    String url = resolveContextPrefix() + "/" + upRun.getUrl();
+                    chain.add(new UpstreamRunDto(
+                            upJob.getFullName(), upJob.getDisplayName(), upRun.getNumber(),
+                            upRun.getDisplayName(), url, status, dur, false));
+                } else {
+                    chain.add(new UpstreamRunDto(
+                            upJob.getFullName(), upJob.getDisplayName(), cause.getUpstreamBuild(),
+                            null, null, "UNKNOWN", 0L, false));
+                }
+            }
+            cause = nextCause;
+        }
+        Collections.reverse(chain);
+        return new UpstreamChain(chain, overflow);
+    }
+
+    private static Cause.UpstreamCause firstUpstreamCause(List<? extends Cause> causes) {
+        if (causes == null) return null;
+        for (Cause c : causes) {
+            if (c instanceof Cause.UpstreamCause) {
+                Cause.UpstreamCause uc = (Cause.UpstreamCause) c;
+                if (uc.getUpstreamProject() != null && !uc.getUpstreamProject().isBlank()) {
+                    return uc;
+                }
+            }
+        }
+        return null;
+    }
+
+    static final class UpstreamChain {
+        static final UpstreamChain EMPTY = new UpstreamChain(Collections.emptyList(), 0);
+        final List<UpstreamRunDto> items;
+        final int overflowCount;
+
+        private UpstreamChain(List<UpstreamRunDto> items, int overflowCount) {
+            this.items = items;
+            this.overflowCount = overflowCount;
+        }
     }
 }

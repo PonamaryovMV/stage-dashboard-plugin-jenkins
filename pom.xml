@@ -13,7 +13,7 @@
 
     <groupId>io.jenkins.plugins</groupId>
     <artifactId>fleet-stages</artifactId>
-    <version>0.3.0-rc3</version>
+    <version>0.3.0</version>
     <packaging>hpi</packaging>
 
     <name>Jenkins Fleet Stages Plugin</name>

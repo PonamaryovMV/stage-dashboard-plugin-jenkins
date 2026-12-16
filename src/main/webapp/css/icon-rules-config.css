@@ -1,0 +1,156 @@
+/* Styles for Stage Icon Mapping Rules in Manage Jenkins -> System */
+
+.jfs-icon-rules-details {
+  margin: 4px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--input-border, #3a414c);
+  border-radius: 6px;
+}
+
+.jfs-icon-rules-details,
+.jfs-icon-rules-details *,
+.jfs-icon-rules-details *::before,
+.jfs-icon-rules-details *::after {
+  box-sizing: border-box;
+}
+
+.jfs-icon-rules-details > summary {
+  cursor: pointer;
+  font-weight: 600;
+  user-select: none;
+}
+
+.jfs-icon-rules-details__body {
+  margin-top: 10px;
+}
+
+.jfs-icon-rules-details div[name="iconRules"].repeated-chunk {
+  gap: 0;
+  margin-bottom: 8px;
+}
+
+.jfs-icon-rules-details div[name="iconRules"].repeated-chunk > .repeated-chunk__header:empty {
+  display: none;
+  min-height: 0;
+}
+
+.jfs-icon-rules-details div[name="iconRules"].repeated-chunk > .jenkins-repeated-chunk__content {
+  padding: 8px 12px;
+}
+
+.jfs-icon-rules-details div[name="iconRules"].repeated-chunk.is-palette-open,
+.jfs-icon-rules-details div[name="iconRules"].repeated-chunk:has([data-icon-palette].is-open) {
+  z-index: 80;
+}
+
+.jfs-icon-rule-row {
+  display: grid;
+  grid-template-columns: 190px minmax(220px, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.jfs-icon-rule-match,
+.jfs-icon-rule-pattern {
+  min-width: 0;
+}
+
+.jfs-icon-rule-row .jenkins-select,
+.jfs-icon-rule-row .jenkins-select__input,
+.jfs-icon-rule-row .jenkins-input {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0;
+  min-height: 38px;
+  margin: 0;
+}
+
+.jfs-icon-rule-pattern .jenkins-input {
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+}
+
+.jfs-icon-picker-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.jfs-icon-picker-input {
+  display: none;
+}
+
+.jfs-icon-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 152px;
+  min-height: 38px;
+  height: 38px;
+  padding: 2px 10px;
+}
+
+.jfs-icon-picker-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.jfs-icon-picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jfs-icon-picker-caret {
+  opacity: 0.7;
+  margin-left: auto;
+}
+
+.jfs-icon-palette {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 1000;
+  width: 420px;
+  max-width: min(420px, 85vw);
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--input-border, #3a414c);
+  background: var(--card-background, var(--background, #1b2028));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.jfs-icon-palette.is-open {
+  display: block;
+}
+
+.jfs-icon-rule-del {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.jfs-icon-rules-details div.repeated-chunk .jfs-icon-rule-del .repeatable-delete {
+  position: relative;
+  top: auto;
+  right: auto;
+  margin-left: 0;
+}
+
+@media (max-width: 760px) {
+  .jfs-icon-rule-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .jfs-icon-palette {
+    left: 0;
+    right: auto;
+  }
+}

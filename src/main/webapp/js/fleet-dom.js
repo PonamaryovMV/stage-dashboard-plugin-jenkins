@@ -4,6 +4,7 @@
 
 import { normalizeStatus } from './icon-pack-c.js';
 import { formatDuration, isArgoExpanded, isHubExpanded, renderSubwaySvg } from './subway-renderer.js';
+import { renderTilesHtml } from './tiles-renderer.js';
 import { renderTimelineSvg } from './timeline-renderer.js';
 import { el, makeSvgIcon } from './fleet-log-helpers.js';
 
@@ -41,18 +42,19 @@ function stageSig(s, runUid, idxKey, hubOverrides, hubMode, depth = 0) {
   if (!pbs.length && !ds.length) return base;
   const exp = isHubExpanded(runUid, s, idxKey, hubOverrides, hubMode, depth) ? '1' : '0';
   const pbSig = pbs.map((pb, pIdx) => `${pb.name || ''}:${pb.status || ''}[${(pb.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:${pIdx}:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
-  const dsSig = ds.map((d) => `${d.buildNumber}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:d:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
+  const dsSig = ds.map((d) => `${d.buildNumber}:${d.buildDisplayName || ''}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:d:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
   return `${base}:${exp}(${pbSig})(${dsSig})`;
 }
 
-export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMode = 'subway', i18n = {}) {
+export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMode = 'subway', i18n = {}, tilesMode = false) {
   const stages = Array.isArray(run.stages) ? run.stages : [];
   const stagePart = stages.map((st, idx) => stageSig(st, run.uid, idx, hubOverrides, hubMode, 0)).join('|');
   const argo = run.argoCd
     ? `${isArgoExpanded(run.uid, hubOverrides, hubMode) ? '1' : '0'}:${run.argoStageName || ''}:${run.argoCd.appName || ''}:${run.argoCd.syncStatus || ''}:${run.argoCd.healthStatus || ''}:${run.argoCd.resourcesHidden ? `1:${run.argoCd.hiddenResourceCount}:${run.argoCd.resourceLimit}` : '0'}:${run.argoCd.error || ''}:${(run.argoCd.resources || []).map((r) => `${r.kind}:${r.name}:${r.syncStatus || ''}:${r.healthStatus || ''}:${r.message || ''}`).join(',')}` : '';
   const tags = run.tags ? Object.entries(run.tags).sort().map(([k, v]) => `${k}=${v}`).join(',') : '';
+  const upSig = `${run.upstreamOverflowCount || 0}:${(run.upstream || []).map((u) => `${u.jobFullName || ''}:${u.buildNumber || 0}:${u.buildDisplayName || ''}:${u.status || ''}:${u.restricted ? 1 : 0}`).join(',')}`;
   const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}`;
-  return `${viewMode}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${tags}|${argo}|${stagePart}`;
+  return `${viewMode}|${tilesMode ? 1 : 0}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${tags}|${upSig}|${argo}|${stagePart}`;
 }
 
 function mkBtn(text, cls, dataset = {}, iconName = null, tip = null) {
@@ -99,21 +101,26 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   const zoomResetBtn = mkBtn('100%', 'jfs-btn jfs-btn-sm is-active', { zoom: 'reset' }, null, 'Сбросить масштаб до 100%');
   const zoomInBtn = mkBtn('Zoom +', 'jfs-btn jfs-btn-sm', { zoom: 'in' }, 'zoomIn', 'Увеличить масштаб графа');
   const zoomFitBtn = mkBtn('Fit', 'jfs-btn jfs-btn-sm', { zoom: 'fit' }, 'fit', 'Вписать граф по ширине контейнера');
-  zoomGroup.append(zoomOutBtn, zoomResetBtn, zoomInBtn, zoomFitBtn);
+  const tilesBtn = mkBtn('Плитки', 'jfs-btn jfs-btn-sm jfs-tiles-btn', { a11yTiles: 'toggle' }, 'eye', 'Версия для слабовидящих: крупные плитки');
+  tilesBtn.setAttribute('aria-pressed', 'false');
+  zoomGroup.append(zoomOutBtn, zoomResetBtn, zoomInBtn, zoomFitBtn, tilesBtn);
 
   const compactBtn = !compact ? mkBtn('Compact', 'jfs-btn jfs-btn-sm', {}, null, 'Компактная плотность карточек') : null;
   const tvBtn = !compact ? mkBtn('TV Mode', 'jfs-btn jfs-btn-sm', {}, 'fit', 'Полноэкранный режим киоска / TV (Esc — выход)') : null;
+  const hideQueuedBtn = !runPage ? mkBtn('Скрыть очередь', 'jfs-btn jfs-btn-sm', {}, 'clock', 'Скрыть или показать сборки в очереди') : null;
+  if (hideQueuedBtn) hideQueuedBtn.setAttribute('aria-pressed', 'false');
   const pauseBtn = mkBtn('Pause', 'jfs-btn', {}, 'pause', 'Приостановить или возобновить автообновление');
   const refreshBtn = mkBtn('Refresh', 'jfs-btn', {}, 'refresh', 'Обновить список запусков сейчас');
   const hideJobBtn = (compact && !runPage) ? mkBtn('Скрыть', 'jfs-btn jfs-btn-sm', {}, null, 'Скрыть или показать панель Fleet Stages для этой джобы') : null;
   actions.append(hubGroup, zoomGroup);
+  if (hideQueuedBtn) actions.append(hideQueuedBtn);
   if (compactBtn) actions.append(compactBtn, tvBtn);
   actions.append(pauseBtn, refreshBtn);
   if (hideJobBtn) actions.append(hideJobBtn);
   headerRow.append(titleWrap, actions);
 
   const filtersRow = el('div', `jfs-filters-row${runPage ? ' jfs-hidden' : ''}`);
-  const tagPicker = el('div', `jfs-tag-picker${compact ? ' jfs-hidden' : ''}`);
+  const tagPicker = el('div', `jfs-tag-picker${runPage ? ' jfs-hidden' : ''}`);
   const tagTriggerBtn = mkBtn('Все теги', 'jfs-btn jfs-tag-trigger', {}, null, 'Фильтр по тегам (простой мультивыбор / расширенный AND, OR, !tag)');
   tagTriggerBtn.setAttribute('aria-expanded', 'false');
   tagTriggerBtn.append(el('span', 'jfs-tag-caret', '▾'));
@@ -128,11 +135,15 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   const tagAndBtn = mkBtn('AND', 'jfs-btn jfs-btn-sm', { tagMode: 'and' }, null, 'Все выбранные теги одновременно');
   tagLogicGroup.append(tagOrBtn, tagAndBtn);
   tagPopHead.append(tagUiModes, tagLogicGroup);
+  const tagSearchInput = el('input', 'jfs-search jfs-tag-search');
+  tagSearchInput.type = 'search';
+  tagSearchInput.placeholder = 'Поиск тега...';
+  tagSearchInput.setAttribute('aria-label', 'Поиск тега');
   const tagListEl = el('div', 'jfs-tag-list');
   const tagPopFoot = el('div', 'jfs-tag-pop-foot');
   const tagClearBtn = mkBtn('Сбросить', 'jfs-btn jfs-btn-sm');
   tagPopFoot.append(tagClearBtn);
-  tagPopover.append(tagPopHead, tagListEl, tagPopFoot);
+  tagPopover.append(tagPopHead, tagSearchInput, tagListEl, tagPopFoot);
   tagPicker.append(tagTriggerBtn, tagPopover);
 
   const pillsWrap = el('div', 'jfs-pills');
@@ -192,6 +203,9 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
 
   const clusterBanner = el('div', 'jfs-cluster-banner jfs-hidden');
   const runsContainer = el('div', 'jfs-runs');
+  const loadMoreWrap = !runPage ? el('div', 'jfs-load-more-wrap jfs-hidden') : null;
+  const loadMoreBtn = loadMoreWrap ? mkBtn('Загрузить ещё', 'jfs-btn', {}, 'down') : null;
+  if (loadMoreWrap && loadMoreBtn) loadMoreWrap.append(loadMoreBtn);
   const emptyBox = el('div', 'jfs-empty');
   const emptyText = el('span', null, 'Loading Fleet Stages...');
   const resetBtn = mkBtn('Reset filters', 'jfs-btn jfs-hidden');
@@ -199,17 +213,19 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
 
   const tipEl = el('div', 'jfs-tip jfs-hidden');
   tipEl.setAttribute('role', 'tooltip');
-  root.append(toolbar, errorBanner, clusterBanner, emptyBox, runsContainer, tipEl);
+  root.append(toolbar, errorBanner, clusterBanner, emptyBox, runsContainer);
+  if (loadMoreWrap) root.append(loadMoreWrap);
+  root.append(tipEl);
 
   return {
-    liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn,
-    compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow,
-    tagPicker, tagTriggerBtn, tagPopover, tagSimpleBtn, tagAdvBtn, tagLogicGroup, tagOrBtn, tagAndBtn, tagListEl, tagClearBtn,
+    liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn, tilesBtn,
+    hideQueuedBtn, compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow,
+    tagPicker, tagTriggerBtn, tagPopover, tagSimpleBtn, tagAdvBtn, tagLogicGroup, tagOrBtn, tagAndBtn, tagSearchInput, tagListEl, tagClearBtn,
     pillsWrap, pillButtons, mineBtn, latestBtn, searchInput,
     limitWrap, limitLabel, limitSelect,
     presetSelect, presetSaveOpenBtn, presetDelBtn, presetEditor, presetNameInput, presetPatInput,
     presetConfirmBtn, presetCancelBtn, clusterBanner, errorBanner, errorText, retryBtn,
-    runsContainer, emptyBox, emptyText, resetBtn, tipEl
+    runsContainer, loadMoreWrap, loadMoreBtn, emptyBox, emptyText, resetBtn, tipEl
   };
 }
 
@@ -238,12 +254,20 @@ export function renderTagPicker(dom, state) {
     else posSet.add(t);
   }
   const allOptions = Array.from(new Set([...tags, ...posSet, ...negSet]));
+  const searchNeedle = (state.tagSearch || '').trim().toLowerCase();
+  const visibleOptions = searchNeedle
+    ? allOptions.filter((tag) => tag.toLowerCase().includes(searchNeedle))
+    : allOptions;
   dom.tagListEl.textContent = '';
   if (allOptions.length === 0) {
     dom.tagListEl.append(el('div', 'jfs-tag-empty', i18n['tags.empty'] || 'Теги не найдены'));
     return;
   }
-  for (const tag of allOptions) {
+  if (visibleOptions.length === 0) {
+    dom.tagListEl.append(el('div', 'jfs-tag-empty', i18n['tags.noMatch'] || 'Совпадений не найдено'));
+    return;
+  }
+  for (const tag of visibleOptions) {
     const isPos = posSet.has(tag);
     const isNeg = negSet.has(tag);
     const row = el('div', `jfs-tag-item${isNeg ? ' is-excluded' : ''}`);
@@ -330,8 +354,15 @@ export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
   bannerEl.classList.remove('jfs-hidden');
 }
 
+export function renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode = 'auto', viewMode = 'subway', tilesMode = false) {
+  const safeFn = (u) => safeJenkinsUrl(u, rootUrl);
+  if (viewMode === 'timeline') return renderTimelineSvg(run, safeFn);
+  if (tilesMode) return renderTilesHtml(run, safeFn);
+  return renderSubwaySvg(run, hubOverrides, safeFn, hubMode);
+}
+
 export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto', viewMode = 'subway', i18n = {}, opts = {}) {
-  const { runPage = false } = opts;
+  const { runPage = false, tilesMode = false } = opts;
   const card = el('article', runPage ? 'jfs-run-card jfs-run-card-graph-only' : 'jfs-run-card');
   card.dataset.runUid = run.uid;
 
@@ -344,10 +375,7 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
 
   if (runPage) {
     const graphWrap = el('div', 'jfs-graph-wrap');
-    const safeFn = (u) => safeJenkinsUrl(u, rootUrl);
-    graphWrap.innerHTML = viewMode === 'timeline'
-      ? renderTimelineSvg(run, safeFn)
-      : renderSubwaySvg(run, hubOverrides, safeFn, hubMode);
+    graphWrap.innerHTML = renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode, viewMode, tilesMode);
     const bar = el('div', 'jfs-run-page-bar');
     bar.append(viewSwitch);
     card.append(bar, graphWrap);
@@ -431,8 +459,11 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
     }
     if (run.canRebuild) {
       actRow.append(mkBtn(i18n['action.rebuild'] || 'Rebuild', 'jfs-btn jfs-btn-sm', {
-        action: 'rebuild', job: run.jobFullName || '', build: String(run.buildNumber ?? 0)
-      }, 'refresh', 'Перезапустить билд в 1 клик с теми же параметрами'));
+        action: 'rebuild', job: run.jobFullName || '', build: String(run.buildNumber ?? 0),
+        hasParams: run.hasParams ? '1' : ''
+      }, 'refresh', run.hasParams
+        ? 'Перезапустить билд с выбором параметров'
+        : 'Перезапустить билд в 1 клик с теми же параметрами'));
       if (safeBuildUrl) {
         const replayLink = el('a', 'jfs-btn jfs-btn-sm jfs-btn-link');
         replayLink.href = `${safeBuildUrl.replace(/\/+$/, '')}/replay/`;
@@ -448,10 +479,7 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
 
   const mainRow = el('div', 'jfs-run-main');
   const graphWrap = el('div', 'jfs-graph-wrap');
-  const safeFn = (u) => safeJenkinsUrl(u, rootUrl);
-  graphWrap.innerHTML = viewMode === 'timeline'
-    ? renderTimelineSvg(run, safeFn)
-    : renderSubwaySvg(run, hubOverrides, safeFn, hubMode);
+  graphWrap.innerHTML = renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode, viewMode, tilesMode);
   mainRow.append(meta, graphWrap);
   card.append(mainRow);
   return card;

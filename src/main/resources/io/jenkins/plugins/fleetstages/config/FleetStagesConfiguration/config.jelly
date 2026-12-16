@@ -1,6 +1,7 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
     <f:section title="Fleet Stages Plugin">
+        <link rel="stylesheet" href="${resURL}/plugin/fleet-stages/css/icon-rules-config.css" type="text/css"/>
         <f:entry title="Max Runs Buffered Per Root Folder" field="maxRunsPerFolder">
             <f:number default="300"/>
         </f:entry>
@@ -22,9 +23,23 @@
         <f:entry title="Enable Mass Failure Clustering Banner" field="enableFailureClustering">
             <f:checkbox default="true"/>
         </f:entry>
-        <f:entry title="Custom Stage Icon Mappings (regex=iconKey per line)" field="customIconMappings">
-            <f:textarea/>
+        <f:entry title="Stage Icon Mapping Rules">
+            <details class="jfs-icon-rules-details">
+                <summary>
+                    Stage Icon Mapping Rules (expand / collapse)
+                </summary>
+                <div class="jfs-icon-rules-details__body">
+                    <f:entry field="iconRules">
+                        <f:repeatableProperty field="iconRules" add="Add Icon Rule"/>
+                    </f:entry>
+                    <f:validateButton
+                            title="Reset Icon Rules to Defaults"
+                            progress="Resetting..."
+                            method="resetIconRules"/>
+                </div>
+            </details>
         </f:entry>
+        <script type="module" src="${resURL}/plugin/fleet-stages/js/icon-rules-config.js"></script>
         <f:entry title="Allow All Authenticated Users (with Item.READ)" field="allowAllAuthenticated">
             <f:checkbox default="true"/>
         </f:entry>
@@ -38,7 +53,7 @@
             <f:number default="50"/>
         </f:entry>
         <f:entry title="Argo CD Clusters" field="argoClusters">
-            <f:repeatableProperty field="argoClusters" add="Add Argo CD Cluster"/>
+            <f:repeatableProperty field="argoClusters" header="Argo CD Cluster" add="Add Argo CD Cluster"/>
         </f:entry>
     </f:section>
 </j:jelly>

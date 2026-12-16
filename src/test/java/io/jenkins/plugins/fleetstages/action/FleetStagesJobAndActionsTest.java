@@ -7,11 +7,17 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.hudson.plugins.folder.Folder;
+import hudson.model.BooleanParameterDefinition;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
+import hudson.model.ChoiceParameterDefinition;
 import hudson.model.Item;
+import hudson.model.ParametersAction;
+import hudson.model.ParametersDefinitionProperty;
+import hudson.model.PasswordParameterDefinition;
 import hudson.model.Queue;
 import hudson.model.Result;
+import hudson.model.StringParameterDefinition;
 import hudson.model.User;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
@@ -152,6 +158,16 @@ public class FleetStagesJobAndActionsTest {
         assertEquals("slow-app", acRuns.getJSONObject(1).getString("app"));
         assertEquals("RUNNING", acRuns.getJSONObject(1).getString("status"));
 
+        // #47: hideQueued=true hides QUEUED items
+        Page hideQueuedApi = readerWc.getPage(new URL(j.getURL(), "job/AC/fleet-stages/api/runs?hideQueued=true"));
+        assertEquals(200, hideQueuedApi.getWebResponse().getStatusCode());
+        JSONArray hideQueuedRuns = JSONObject.fromObject(hideQueuedApi.getWebResponse().getContentAsString())
+                .getJSONArray("runs");
+        assertEquals(2, hideQueuedRuns.size());
+        for (int i = 0; i < hideQueuedRuns.size(); i++) {
+            assertFalse(hideQueuedRuns.getJSONObject(i).getBoolean("queued"));
+        }
+
         // FR-20: read-only user receives HTTP 403 on POST api/rebuild and POST api/abort
         Page readerRebuild = postWithCrumb(
                 readerWc, "job/AC/fleet-stages/api/rebuild?job=AC/FP-1/payments-api&build=1");
@@ -245,6 +261,98 @@ public class FleetStagesJobAndActionsTest {
         Page statusPageDisabled = wc.goTo("job/AC/job/FP-1/job/dast/1/");
         assertEquals(200, statusPageDisabled.getWebResponse().getStatusCode());
         assertFalse(statusPageDisabled.getWebResponse().getContentAsString().contains("data-run-page=\"true\""));
+    }
+
+    @Test
+    public void parameterizedRebuildExposesParamsMasksPasswordsAndSubmitsOverrides() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Params");
+        WorkflowJob plainJob = ac.createProject(WorkflowJob.class, "plain-svc");
+        plainJob.setDefinition(new CpsFlowDefinition("stage('Build') { echo 'plain' }", true));
+
+        WorkflowJob paramJob = ac.createProject(WorkflowJob.class, "param-svc");
+        paramJob.addProperty(new ParametersDefinitionProperty(
+                new StringParameterDefinition("BRANCH", "main", "Git branch"),
+                new BooleanParameterDefinition("SKIP_TESTS", false, "Skip tests"),
+                new ChoiceParameterDefinition("ENV", new String[] { "dev", "stage", "prod" }, "Target env"),
+                new PasswordParameterDefinition("API_TOKEN", "initial-secret", "Secret token")));
+        paramJob.setDefinition(new CpsFlowDefinition(
+                "stage('Build') { echo \"branch=${params.BRANCH} env=${params.ENV} skip=${params.SKIP_TESTS}\" }",
+                true));
+
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+        auth.grant(Jenkins.READ).everywhere().to("reader", "operator");
+        auth.grant(Item.READ).onFolders(ac).to("reader", "operator");
+        auth.grant(Item.BUILD).onFolders(ac).to("operator");
+        j.jenkins.setAuthorizationStrategy(auth);
+
+        j.assertBuildStatusSuccess(plainJob.scheduleBuild2(0));
+        j.assertBuildStatusSuccess(paramJob.scheduleBuild2(0));
+
+        JenkinsRule.WebClient opWc = newClient();
+        opWc.login("operator", "operator");
+        JenkinsRule.WebClient readerWc = newClient();
+        readerWc.login("reader", "reader");
+
+        // hasParams is true only for paramJob
+        Page runsPage = opWc.getPage(new URL(j.getURL(), "job/AC-Params/fleet-stages/api/runs"));
+        JSONArray runs = JSONObject.fromObject(runsPage.getWebResponse().getContentAsString()).getJSONArray("runs");
+        boolean sawPlain = false;
+        boolean sawParam = false;
+        for (int i = 0; i < runs.size(); i++) {
+            JSONObject r = runs.getJSONObject(i);
+            if ("plain-svc".equals(r.getString("app"))) {
+                assertFalse(r.getBoolean("hasParams"));
+                sawPlain = true;
+            } else if ("param-svc".equals(r.getString("app"))) {
+                assertTrue(r.getBoolean("hasParams"));
+                sawParam = true;
+            }
+        }
+        assertTrue(sawPlain && sawParam);
+
+        // reader without Item.BUILD gets 403 on rebuild-params
+        Page readerParams = readerWc.getPage(
+                new URL(j.getURL(), "job/AC-Params/fleet-stages/api/rebuild-params?job=AC-Params/param-svc&build=1"));
+        assertEquals(403, readerParams.getWebResponse().getStatusCode());
+
+        // operator gets 200 and password is never leaked
+        Page opParams = opWc.getPage(
+                new URL(j.getURL(), "job/AC-Params/fleet-stages/api/rebuild-params?job=AC-Params/param-svc&build=1"));
+        assertEquals(200, opParams.getWebResponse().getStatusCode());
+        String paramsBody = opParams.getWebResponse().getContentAsString();
+        assertFalse(paramsBody.contains("initial-secret"));
+        JSONArray paramsArr = JSONObject.fromObject(paramsBody).getJSONArray("params");
+        assertEquals(4, paramsArr.size());
+        assertEquals("main", paramsArr.getJSONObject(0).getString("value"));
+        assertEquals("", paramsArr.getJSONObject(3).getString("value"));
+        assertTrue(paramsArr.getJSONObject(3).getBoolean("hasPrevious"));
+
+        // Invalid choice rejected with 400
+        String badJson = java.net.URLEncoder.encode(
+                "{\"ENV\":\"invalid\"}", java.nio.charset.StandardCharsets.UTF_8);
+        Page badResp = postWithCrumb(
+                opWc, "job/AC-Params/fleet-stages/api/rebuild?job=AC-Params/param-svc&build=1&paramsJson=" + badJson);
+        assertEquals(400, badResp.getWebResponse().getStatusCode());
+
+        // Valid overrides trigger build #2 with new values and preserved password
+        String goodJson = java.net.URLEncoder.encode(
+                "{\"BRANCH\":\"release/v2\",\"SKIP_TESTS\":true,\"ENV\":\"prod\",\"API_TOKEN\":\"\"}",
+                java.nio.charset.StandardCharsets.UTF_8);
+        Page okResp = postWithCrumb(
+                opWc, "job/AC-Params/fleet-stages/api/rebuild?job=AC-Params/param-svc&build=1&paramsJson=" + goodJson);
+        assertEquals(200, okResp.getWebResponse().getStatusCode());
+        assertTrue(JSONObject.fromObject(okResp.getWebResponse().getContentAsString()).getBoolean("ok"));
+
+        j.waitUntilNoActivity();
+        WorkflowRun build2 = paramJob.getBuildByNumber(2);
+        assertNotNull(build2);
+        j.assertBuildStatusSuccess(build2);
+        ParametersAction b2Params = build2.getAction(ParametersAction.class);
+        assertNotNull(b2Params);
+        assertEquals("release/v2", b2Params.getParameter("BRANCH").getValue());
+        assertEquals(Boolean.TRUE, b2Params.getParameter("SKIP_TESTS").getValue());
+        assertEquals("prod", b2Params.getParameter("ENV").getValue());
     }
 
     private JenkinsRule.WebClient newClient() {

@@ -5,7 +5,7 @@
  */
 
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
-import { formatDuration, shortJobName } from './subway-geometry.js';
+import { formatDownstreamLabel, formatDuration } from './subway-geometry.js';
 
 function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver) {
   const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
@@ -60,8 +60,7 @@ function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver)
     });
     if (maxDs > maxChildDur) maxChildDur = maxDs;
     for (const { ds, dur } of dsInfo) {
-      const base = ds.displayName || shortJobName(ds.jobFullName);
-      const label = ds.restricted ? '↳ Restricted' : `↳ ${base}${ds.buildNumber ? ` #${ds.buildNumber}` : ''} ↗`;
+      const label = ds.restricted ? '↳ Restricted' : `↳ ${formatDownstreamLabel(ds)} ↗`;
       childRows.push({
         label,
         startMs: stageStart,

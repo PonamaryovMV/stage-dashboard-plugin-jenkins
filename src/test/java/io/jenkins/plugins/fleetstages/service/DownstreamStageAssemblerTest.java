@@ -14,6 +14,7 @@ import hudson.security.ACLContext;
 import io.jenkins.plugins.fleetstages.model.DownstreamRunDto;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
+import io.jenkins.plugins.fleetstages.model.UpstreamRunDto;
 import java.net.URL;
 import java.util.List;
 import java.util.Map;
@@ -50,7 +51,8 @@ public class DownstreamStageAssemblerTest {
 
         WorkflowJob scaScanner = j.createProject(WorkflowJob.class, "sca-scanner");
         scaScanner.setDefinition(new CpsFlowDefinition(
-                "stage('Sonar Scan') { echo 'scanning' }\n"
+                "currentBuild.displayName = '#1 release-2.5'\n"
+                        + "stage('Sonar Scan') { echo 'scanning' }\n"
                         + "stage('Quality Gate') { echo 'passed' }\n",
                 true));
 
@@ -85,6 +87,7 @@ public class DownstreamStageAssemblerTest {
         DownstreamRunDto child = sca.getDownstream().get(0);
         assertEquals("sca-scanner", child.getJobFullName());
         assertEquals(1, child.getBuildNumber());
+        assertEquals("#1 release-2.5", child.getBuildDisplayName());
         assertFalse(child.isRestricted());
         assertEquals("SUCCESS", child.getStatus());
         assertEquals(
@@ -120,6 +123,7 @@ public class DownstreamStageAssemblerTest {
             DownstreamRunDto restrictedChild = bobSca.getDownstream().get(0);
             assertTrue(restrictedChild.isRestricted());
             assertNull(restrictedChild.getJobFullName());
+            assertNull(restrictedChild.getBuildDisplayName());
             assertEquals("Restricted", restrictedChild.getDisplayName());
             assertTrue(restrictedChild.getStages().isEmpty());
         }
@@ -152,5 +156,56 @@ public class DownstreamStageAssemblerTest {
         assertEquals(1, bobDownstream.size());
         assertTrue(bobDownstream.getJSONObject(0).getBoolean("restricted"));
         assertTrue(bobDownstream.getJSONObject(0).getJSONArray("stages").isEmpty());
+    }
+
+    @Test
+    public void resolvesUpstreamChainWithDepthLimitAndMasksRestrictedUpstream() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Up");
+        WorkflowJob child = ac.createProject(WorkflowJob.class, "child-svc");
+        child.setDefinition(new CpsFlowDefinition("stage('Deploy') { echo 'deployed' }", true));
+
+        WorkflowJob parent = ac.createProject(WorkflowJob.class, "parent-orch");
+        parent.setDefinition(new CpsFlowDefinition(
+                "stage('TriggerChild') { build job: 'child-svc' }", true));
+
+        WorkflowJob grandparent = j.createProject(WorkflowJob.class, "secret-grandparent");
+        grandparent.setDefinition(new CpsFlowDefinition(
+                "stage('Start') { build job: 'AC-Up/parent-orch' }", true));
+
+        j.assertBuildStatusSuccess(grandparent.scheduleBuild2(0));
+        WorkflowRun childRun = child.getLastBuild();
+        assertNotNull(childRun);
+
+        // Full depth=2 sees [secret-grandparent, parent-orch] oldest-first
+        RunGraphDto depth2 = DownstreamStageAssembler.assembleRunGraph(childRun, "AC-Up", 2, 2);
+        assertEquals(2, depth2.getUpstream().size());
+        assertEquals(0, depth2.getUpstreamOverflowCount());
+        assertEquals("secret-grandparent", depth2.getUpstream().get(0).getJobFullName());
+        assertEquals("AC-Up/parent-orch", depth2.getUpstream().get(1).getJobFullName());
+        assertEquals("SUCCESS", depth2.getUpstream().get(1).getStatus());
+
+        // Depth=1 shows only immediate parent and records overflowCount=1
+        RunGraphDto depth1 = DownstreamStageAssembler.assembleRunGraph(childRun, "AC-Up", 2, 1);
+        assertEquals(1, depth1.getUpstream().size());
+        assertEquals(1, depth1.getUpstreamOverflowCount());
+        assertEquals("AC-Up/parent-orch", depth1.getUpstream().get(0).getJobFullName());
+
+        // RBAC: reader can READ parent + child, but NOT secret-grandparent
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+        auth.grant(Jenkins.READ).everywhere().to("reader");
+        auth.grant(Item.READ).onItems(ac, child, parent).to("reader");
+        j.jenkins.setAuthorizationStrategy(auth);
+
+        try (ACLContext ignored = ACL.as(User.getById("reader", true))) {
+            RunGraphDto rbacGraph = DownstreamStageAssembler.assembleRunGraph(childRun, "AC-Up", 2, 2);
+            assertEquals(2, rbacGraph.getUpstream().size());
+            UpstreamRunDto maskedGrand = rbacGraph.getUpstream().get(0);
+            assertTrue(maskedGrand.isRestricted());
+            assertNull(maskedGrand.getJobFullName());
+            assertEquals("Restricted", maskedGrand.getDisplayName());
+            assertFalse(rbacGraph.getUpstream().get(1).isRestricted());
+            assertFalse(rbacGraph.toJson().toString().contains("secret-grandparent"));
+        }
     }
 }

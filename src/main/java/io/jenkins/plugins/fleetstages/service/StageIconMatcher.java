@@ -1,11 +1,11 @@
 package io.jenkins.plugins.fleetstages.service;
 
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
+import io.jenkins.plugins.fleetstages.config.IconMappingRule;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -14,8 +14,9 @@ import java.util.regex.PatternSyntaxException;
 import jenkins.model.Jenkins;
 
 /**
- * Classifies pipeline stage names into 16 Icon Pack C semantic hints, downstream hubs,
- * and user-defined custom regex mappings from {@link FleetStagesConfiguration}.
+ * Classifies pipeline stage names into 61 Semantic Icons using configurable
+ * {@link IconMappingRule} entries from {@link FleetStagesConfiguration},
+ * downstream hubs, and built-in fallback rules.
  */
 public final class StageIconMatcher {
 
@@ -26,71 +27,127 @@ public final class StageIconMatcher {
     private static final Pattern DEFAULT_DOWNSTREAM_PATTERN =
             Pattern.compile("(?i).*(sca|argo\\s*deploy|deploy|security).*");
 
-    private static volatile String cachedCustomRaw;
-    private static volatile List<CustomRule> cachedCustomRules = Collections.emptyList();
     private static volatile String cachedHubRaw;
     private static volatile Pattern cachedHubPattern = DEFAULT_DOWNSTREAM_PATTERN;
 
     private static final Map<String, Pattern> BUILTIN_RULES = new LinkedHashMap<>();
 
     static {
+        BUILTIN_RULES.put("sast", Pattern.compile("\\bsast\\b|semgrep|bandit|gosec|checkmarx|fortify", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("dast", Pattern.compile("\\bdast\\b|owasp|burp|nuclei|arachni|\\bzap\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("qualitygate", Pattern.compile("quality\\s*gate|\\bqg\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("verify", Pattern.compile("verify|lint|depcheck", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("sonar", Pattern.compile("sonar", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("trivy", Pattern.compile("trivy", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("unittest", Pattern.compile("unit\\s*test", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("playwright", Pattern.compile("playwright", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("cypress", Pattern.compile("cypress", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("selenium", Pattern.compile("selenium", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("jmeter", Pattern.compile("jmeter", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("perf", Pattern.compile("perf|\\bload\\b|bench|stress|\\bk6\\b|gatling", Pattern.CASE_INSENSITIVE));
+
+        BUILTIN_RULES.put("argo", Pattern.compile("argo", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("kubernetes", Pattern.compile("kubernetes|\\bk8s\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("openshift", Pattern.compile("openshift|\\bocp\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("helm", Pattern.compile("helm|chart|manifest|rollout|release", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("deploy", Pattern.compile("deploy", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("docker", Pattern.compile("docker|container|kaniko|buildah|registry|image", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("ansible", Pattern.compile("ansible", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("terraform", Pattern.compile("terraform|\\btf\\b|iac|pulumi|infra|provision", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("approve", Pattern.compile("approve|approval|input|manual|gate|confirm|signoff", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("cleanup", Pattern.compile("clean|cleanup|purge|prune|destroy|teardown|\\bgc\\b", Pattern.CASE_INSENSITIVE));
+
+        BUILTIN_RULES.put("bitbucket", Pattern.compile("bitbucket", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("gitlab", Pattern.compile("gitlab", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("github", Pattern.compile("github", Pattern.CASE_INSENSITIVE));
         BUILTIN_RULES.put("git", Pattern.compile("checkout|git|clone|scm", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("helm", Pattern.compile(
-                "helm|chart|k8s|manifest|argo|deploy|rollout|release", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("docker", Pattern.compile(
-                "docker|container|kaniko|buildah|registry|image", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("build", Pattern.compile(
-                "build|compile|maven|gradle|npm|yarn|package", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("db", Pattern.compile(
-                "db|sql|flyway|liquibase|migrat|postgres|mysql|mongo|schema", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("artifact", Pattern.compile(
-                "artifact|nexus|artifactory|publish|upload|jar|wheel|archive", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("vault", Pattern.compile(
-                "vault|secret|kms|cert|certificate|key|token|cred", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("terraform", Pattern.compile(
-                "terraform|\\btf\\b|iac|ansible|pulumi|infra|provision", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("shield", Pattern.compile(
-                "verify|lint|depcheck|sonar|sec|sca|quality", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("test", Pattern.compile("test|unit|qa|e2e", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("notify", Pattern.compile(
-                "notify|slack|telegram|email|mail|alert|webhook|teams", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("approve", Pattern.compile(
-                "approve|approval|input|manual|gate|confirm|signoff", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("perf", Pattern.compile(
-                "perf|load|bench|stress|jmeter|k6|gatling", Pattern.CASE_INSENSITIVE));
-        BUILTIN_RULES.put("cleanup", Pattern.compile(
-                "clean|cleanup|purge|prune|destroy|teardown|\\bgc\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("jira", Pattern.compile("jira", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("confluence", Pattern.compile("confluence", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("slack", Pattern.compile("slack", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("telegram", Pattern.compile("telegram", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("notify", Pattern.compile("notify|email|mail|alert|webhook|teams", Pattern.CASE_INSENSITIVE));
+
+        BUILTIN_RULES.put("opentelemetry", Pattern.compile("opentelemetry|\\botel\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("prometheus", Pattern.compile("prometheus", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("grafana", Pattern.compile("grafana", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("apihub", Pattern.compile("apihub|api\\s*hub", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("cmdb", Pattern.compile("\\bcmdb\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("config", Pattern.compile("config", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("json", Pattern.compile("\\bjson\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("db", Pattern.compile("\\bdb\\b|sql|flyway|liquibase|migrat|postgres|mysql|mongo|schema", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("kafka", Pattern.compile("kafka", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("redis", Pattern.compile("redis", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("nginx", Pattern.compile("nginx", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("nexus", Pattern.compile("nexus", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("artifactory", Pattern.compile("artifactory", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("harbor", Pattern.compile("harbor", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("artifact", Pattern.compile("artifact|publish|upload|jar|wheel|archive", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("vault", Pattern.compile("vault|secret|kms|cert|certificate|key|token|cred", Pattern.CASE_INSENSITIVE));
+
+        BUILTIN_RULES.put("maven", Pattern.compile("maven|\\bmvn\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("gradle", Pattern.compile("gradle", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("npm", Pattern.compile("\\bnpm\\b|yarn|pnpm", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("nodejs", Pattern.compile("node\\.?js", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("python", Pattern.compile("python|pytest|pip", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("go", Pattern.compile("golang|\\bgo\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("dotnet", Pattern.compile("dotnet|\\.net|msbuild", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("rust", Pattern.compile("\\brust\\b|cargo", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("cpp", Pattern.compile("c\\+\\+|\\bcpp\\b|cmake", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("java", Pattern.compile("\\bjava\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("build", Pattern.compile("build|compile|package", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("sca", Pattern.compile("\\bsca\\b", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("shield", Pattern.compile("sec|quality", Pattern.CASE_INSENSITIVE));
+        BUILTIN_RULES.put("test", Pattern.compile("test|unit|\\bqa\\b|e2e", Pattern.CASE_INSENSITIVE));
     }
 
     private StageIconMatcher() {
     }
 
     /**
-     * Maps a stage name and downstream presence to an Icon Pack C hint,
-     * applying custom regex mappings from {@link FleetStagesConfiguration} first.
+     * Returns the default ordered list of {@link IconMappingRule} entries used to
+     * pre-populate {@link FleetStagesConfiguration} on first start or reset.
      */
-    public static String matchIcon(String stageName, boolean hasDownstream) {
-        String customMappings = null;
-        if (Jenkins.getInstanceOrNull() != null) {
-            FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
-            if (cfg != null) {
-                customMappings = cfg.getCustomIconMappings();
-            }
+    public static List<IconMappingRule> defaultIconRules() {
+        List<IconMappingRule> defaults = new ArrayList<>(BUILTIN_RULES.size());
+        for (Map.Entry<String, Pattern> entry : BUILTIN_RULES.entrySet()) {
+            String key = entry.getKey();
+            defaults.add(new IconMappingRule(
+                    IconMappingRule.MATCH_REGEX,
+                    entry.getValue().pattern(),
+                    IconMappingRule.IconCatalog.categoryForIcon(key),
+                    key));
         }
-        return matchIcon(stageName, hasDownstream, customMappings);
+        return Collections.unmodifiableList(defaults);
     }
 
     /**
-     * Maps a stage name and downstream presence to an Icon Pack C hint using explicit {@code customMappings}
-     * ({@code regex=iconKey} lines).
+     * Maps a stage name and downstream presence to a Semantic Icon key,
+     * reading configured {@link IconMappingRule} entries from {@link FleetStagesConfiguration}.
      */
-    public static String matchIcon(String stageName, boolean hasDownstream, String customMappings) {
+    public static String matchIcon(String stageName, boolean hasDownstream) {
+        List<IconMappingRule> rules = null;
+        if (Jenkins.getInstanceOrNull() != null) {
+            FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+            if (cfg != null) {
+                rules = cfg.getIconRules();
+            }
+        }
+        return matchIcon(stageName, hasDownstream, rules);
+    }
+
+    /**
+     * Maps a stage name and downstream presence to a Semantic Icon key using explicit {@code rules}.
+     */
+    public static String matchIcon(String stageName, boolean hasDownstream, List<IconMappingRule> rules) {
         if (stageName == null || stageName.isBlank()) {
             return "default";
         }
-        String custom = matchCustomMappings(stageName, customMappings);
-        if (custom != null) {
-            return custom;
+        if (rules != null) {
+            for (IconMappingRule rule : rules) {
+                if (rule != null && rule.matches(stageName)) {
+                    return rule.getIconKey();
+                }
+            }
         }
         if (hasDownstream) {
             return HUB_SCA_PATTERN.matcher(stageName).find() ? "sca" : "argo";
@@ -130,59 +187,6 @@ public final class StageIconMatcher {
         } catch (PatternSyntaxException ex) {
             LOGGER.log(Level.WARNING, "Invalid downstream stage regex pattern: {0}", regexPattern);
             return DEFAULT_DOWNSTREAM_PATTERN;
-        }
-    }
-
-    private static String matchCustomMappings(String stageName, String customMappings) {
-        if (customMappings == null || customMappings.isBlank()) {
-            return null;
-        }
-        for (CustomRule rule : compileCustomRules(customMappings)) {
-            if (rule.pattern.matcher(stageName).find()) {
-                return rule.iconKey;
-            }
-        }
-        return null;
-    }
-
-    private static List<CustomRule> compileCustomRules(String customMappings) {
-        if (customMappings.equals(cachedCustomRaw)) {
-            return cachedCustomRules;
-        }
-        List<CustomRule> rules = new ArrayList<>();
-        for (String rawLine : customMappings.split("\\r?\\n")) {
-            String line = rawLine.trim();
-            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) {
-                continue;
-            }
-            int eq = line.lastIndexOf('=');
-            if (eq <= 0 || eq >= line.length() - 1) {
-                continue;
-            }
-            String regex = line.substring(0, eq).trim();
-            String iconKey = line.substring(eq + 1).trim().toLowerCase(Locale.ROOT);
-            if (regex.isEmpty() || iconKey.isEmpty()) {
-                continue;
-            }
-            try {
-                rules.add(new CustomRule(Pattern.compile(regex, Pattern.CASE_INSENSITIVE), iconKey));
-            } catch (PatternSyntaxException ex) {
-                LOGGER.log(Level.FINE, "Ignoring invalid custom icon regex: {0}", regex);
-            }
-        }
-        List<CustomRule> frozen = Collections.unmodifiableList(rules);
-        cachedCustomRules = frozen;
-        cachedCustomRaw = customMappings;
-        return frozen;
-    }
-
-    private static final class CustomRule {
-        private final Pattern pattern;
-        private final String iconKey;
-
-        private CustomRule(Pattern pattern, String iconKey) {
-            this.pattern = pattern;
-            this.iconKey = iconKey;
         }
     }
 }

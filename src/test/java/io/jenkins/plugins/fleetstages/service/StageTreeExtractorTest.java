@@ -65,7 +65,7 @@ public class StageTreeExtractorTest {
                 List.of("Checkout", "HELM", "Build", "Verify limits", "UnitTest", "Post Actions"),
                 stages.stream().map(StageNodeDto::getName).collect(Collectors.toList()));
         assertEquals(
-                List.of("git", "helm", "build", "shield", "test", "default"),
+                List.of("git", "helm", "build", "verify", "unittest", "default"),
                 stages.stream().map(StageNodeDto::getIconHint).collect(Collectors.toList()));
         for (StageNodeDto stage : stages) {
             assertEquals("SUCCESS", stage.getStatus());
@@ -206,12 +206,12 @@ public class StageTreeExtractorTest {
         StageNodeDto unitStage = branchByName.get("UnitTest").getStages().get(0);
         assertEquals("UnitTest", unitStage.getName());
         assertEquals("SUCCESS", unitStage.getStatus());
-        assertEquals("test", unitStage.getIconHint());
+        assertEquals("unittest", unitStage.getIconHint());
 
         StageNodeDto lintStage = branchByName.get("Lint").getStages().get(0);
         assertEquals("Lint", lintStage.getName());
         assertEquals("SUCCESS", lintStage.getStatus());
-        assertEquals("shield", lintStage.getIconHint());
+        assertEquals("verify", lintStage.getIconHint());
 
         assertEquals(2, parallelChecks.toJson().getJSONArray("parallelBranches").size());
     }

@@ -3,8 +3,11 @@
  * for Fleet Stages (FR-18, FR-20).
  */
 
+import { el } from './fleet-log-helpers.js';
 import { createLogDrawer } from './fleet-log.js';
+import { openRebuildModal as openRebuildModalImpl } from './fleet-rebuild-modal.js';
 import { normalizeStatus } from './icon-pack-c.js';
+import { formatDuration } from './subway-renderer.js';
 
 export const ZOOM_STEPS = [0.6, 0.75, 0.9, 1, 1.15, 1.35, 1.6];
 
@@ -20,10 +23,18 @@ export function nextZoomStep(current, delta) {
   return ZOOM_STEPS[nextIdx];
 }
 
-export function applyZoom(runsContainer, zoomMode) {
+export function applyZoom(runsContainer, zoomMode, tilesMode = false) {
   const wraps = runsContainer.querySelectorAll('.jfs-graph-wrap');
-  const updates = [];
+  const svgUpdates = [];
+  const tileUpdates = [];
   for (const wrap of wraps) {
+    const tilesWrap = wrap.querySelector('.jfs-tiles-wrap');
+    if (tilesMode && tilesWrap) {
+      const isFit = zoomMode === 'fit';
+      const scale = isFit ? 1 : (Number(zoomMode) || 1);
+      tileUpdates.push({ tilesWrap, scale, isFit });
+      continue;
+    }
     const svg = wrap.querySelector('svg');
     if (!svg) continue;
     let natW = Number(svg.dataset.naturalW);
@@ -37,11 +48,15 @@ export function applyZoom(runsContainer, zoomMode) {
     const scale = zoomMode === 'fit'
       ? Math.min(1, Math.max(0.35, (wrap.clientWidth - 4) / natW))
       : Number(zoomMode) || 1;
-    updates.push({ svg, w: Math.round(natW * scale), h: Math.round(natH * scale) });
+    svgUpdates.push({ svg, w: Math.round(natW * scale), h: Math.round(natH * scale) });
   }
-  for (const u of updates) {
+  for (const u of svgUpdates) {
     u.svg.style.width = `${u.w}px`;
     u.svg.style.height = `${u.h}px`;
+  }
+  for (const t of tileUpdates) {
+    t.tilesWrap.style.setProperty('--jfs-tile-scale', String(t.scale));
+    t.tilesWrap.classList.toggle('is-fit', t.isFit);
   }
 }
 
@@ -158,24 +173,27 @@ export function readUrlFilters() {
   const tagMode = (p.get('tagMode') || '').toLowerCase() === 'and' ? 'and' : 'or';
   const mine = p.get('mine') === '1' || p.get('mine') === 'true';
   const latestPerJob = p.get('latest') === '1' || p.get('latest') === 'true';
+  const hideQueued = p.has('hideQueued') ? (p.get('hideQueued') === '1' || p.get('hideQueued') === 'true') : null;
   return {
     tagTokens,
     tagMode,
     mine,
     latestPerJob,
+    hideQueued,
     status: VALID_STATUSES.has(st) ? st : '',
     q: p.get('q') || '',
     limit: clampRunLimit(p.get('limit'))
   };
 }
 
-export function writeUrlFilters({ tagTokens = [], tagMode = 'or', mine = false, latestPerJob = false, status, q, limit, defaultLimit = 5 }) {
+export function writeUrlFilters({ tagTokens = [], tagMode = 'or', mine = false, latestPerJob = false, hideQueued = false, status, q, limit, defaultLimit = 5 }) {
   if (!window.history || !window.history.replaceState) return;
   const url = new URL(window.location.href);
   if (tagTokens.length > 0) url.searchParams.set('tag', tagTokens.join(',')); else url.searchParams.delete('tag');
   if (tagTokens.length > 0 && tagMode === 'and') url.searchParams.set('tagMode', 'and'); else url.searchParams.delete('tagMode');
   if (mine) url.searchParams.set('mine', '1'); else url.searchParams.delete('mine');
   if (latestPerJob) url.searchParams.set('latest', '1'); else url.searchParams.delete('latest');
+  if (hideQueued) url.searchParams.set('hideQueued', '1'); else url.searchParams.delete('hideQueued');
   if (status) url.searchParams.set('status', status); else url.searchParams.delete('status');
   if (q) url.searchParams.set('q', q); else url.searchParams.delete('q');
   if (limit && limit !== defaultLimit) url.searchParams.set('limit', String(limit)); else url.searchParams.delete('limit');
@@ -216,15 +234,24 @@ export function applyI18nToShell(dom, i18n, state) {
   setLbl(dom.hubButtons.get('none'), 'btn.collapseAll');
   setLbl(dom.hubButtons.get('failed'), 'btn.onlyFailed');
   setLbl(dom.zoomFitBtn, 'btn.fit');
+  setLbl(dom.tilesBtn, 'btn.tiles');
+  if (dom.tilesBtn && i18n['btn.tilesTip']) dom.tilesBtn.dataset.tip = i18n['btn.tilesTip'];
   setLbl(dom.refreshBtn, 'btn.refresh');
   setLbl(dom.compactBtn, 'btn.compact');
   setLbl(dom.tvBtn, 'btn.tvMode');
+  setLbl(dom.hideQueuedBtn, 'btn.hideQueued');
+  if (dom.hideQueuedBtn && i18n['btn.hideQueuedTip']) dom.hideQueuedBtn.dataset.tip = i18n['btn.hideQueuedTip'];
+  setLbl(dom.loadMoreBtn, state.loadingMore ? 'btn.loadingMore' : 'btn.loadMore');
   setLbl(dom.pauseBtn, state.paused ? 'btn.resume' : 'btn.pause');
   setLbl(dom.mineBtn, 'btn.myRuns');
   setLbl(dom.latestBtn, 'btn.latestPerJob');
   setLbl(dom.tagSimpleBtn, 'tags.simple');
   setLbl(dom.tagAdvBtn, 'tags.advanced');
   setLbl(dom.tagClearBtn, 'tags.clear');
+  if (dom.tagSearchInput && i18n['tags.searchPlaceholder']) {
+    dom.tagSearchInput.placeholder = i18n['tags.searchPlaceholder'];
+    dom.tagSearchInput.setAttribute('aria-label', i18n['tags.searchPlaceholder']);
+  }
   if (dom.presetSelect.firstChild && i18n['presets.label']) dom.presetSelect.firstChild.textContent = i18n['presets.label'];
   if (dom.limitLabel && i18n['limit.label']) dom.limitLabel.textContent = i18n['limit.label'];
   if (dom.limitWrap && i18n['limit.tip']) {
@@ -241,6 +268,26 @@ export function readJobHiddenPref(jobFullName) {
 export function writeJobHiddenPref(jobFullName, hidden) {
   if (!jobFullName) return;
   try { window.localStorage.setItem(`jfs-hide-job:${jobFullName}`, hidden ? '1' : '0'); } catch (_) {}
+}
+
+export function readTilesPref() {
+  try { return window.localStorage.getItem('jfs-tiles-mode') === '1'; } catch (_) { return false; }
+}
+
+export function writeTilesPref(enabled) {
+  try { window.localStorage.setItem('jfs-tiles-mode', enabled ? '1' : '0'); } catch (_) {}
+}
+
+export function readHideQueuedPref() {
+  try { return window.localStorage.getItem('jfs-hide-queued') === '1'; } catch (_) { return false; }
+}
+
+export function writeHideQueuedPref(hidden) {
+  try { window.localStorage.setItem('jfs-hide-queued', hidden ? '1' : '0'); } catch (_) {}
+}
+
+export function openRebuildModal(opts) {
+  return openRebuildModalImpl({ ...opts, postRunAction });
 }
 
 export function createDrawerManager(stageLogEndpoint, runsByUid) {
@@ -310,10 +357,43 @@ export function createDrawerManager(stageLogEndpoint, runsByUid) {
     fetchDrawerLog(runUid, false);
   }
 
+  function findStageInTree(stages, targetNodeId, targetJob, targetBuild, curJob, curBuild) {
+    if (!Array.isArray(stages)) return null;
+    const sameRun = (!targetJob || targetJob === curJob) && (!targetBuild || String(targetBuild) === String(curBuild ?? ''));
+    for (const s of stages) {
+      if (sameRun && s.nodeId === targetNodeId) return s;
+      if (Array.isArray(s.parallelBranches)) {
+        for (const pb of s.parallelBranches) {
+          const hit = findStageInTree(pb.stages, targetNodeId, targetJob, targetBuild, curJob, curBuild);
+          if (hit) return hit;
+        }
+      }
+      if (Array.isArray(s.downstream)) {
+        for (const d of s.downstream) {
+          const hit = findStageInTree(d.stages, targetNodeId, targetJob, targetBuild, d.jobFullName, d.buildNumber);
+          if (hit) return hit;
+        }
+      }
+    }
+    return null;
+  }
+
   function liveTail() {
     for (const [uid, entry] of openDrawers.entries()) {
       const run = runsByUid.get(uid)?.run;
-      if (normalizeStatus(entry.drawer.state.stageInfo.stageStatus) === 'RUNNING' || (run && run.building)) {
+      const info = entry.drawer.state.stageInfo;
+      const wasRunning = normalizeStatus(info.stageStatus) === 'RUNNING';
+      const fresh = run ? findStageInTree(run.stages, info.nodeId, info.job, info.build, run.jobFullName, run.buildNumber) : null;
+      if (fresh) {
+        entry.drawer.syncStageInfo({
+          stageStatus: fresh.status || info.stageStatus,
+          durationText: fresh.durationMillis ? formatDuration(fresh.durationMillis) : info.durationText,
+          errorSummary: fresh.errorSummary || info.errorSummary
+        });
+      } else if (run && !run.building && wasRunning) {
+        entry.drawer.syncStageInfo({ stageStatus: run.status || 'UNKNOWN' });
+      }
+      if (wasRunning) {
         fetchDrawerLog(uid, entry.drawer.state.fullLoaded);
       }
     }

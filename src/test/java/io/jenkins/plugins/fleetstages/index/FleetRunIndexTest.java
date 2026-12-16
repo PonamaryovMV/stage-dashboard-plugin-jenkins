@@ -7,7 +7,13 @@ import static org.junit.Assert.assertTrue;
 import com.cloudbees.hudson.plugins.folder.Folder;
 import hudson.model.Executor;
 import hudson.model.Result;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
@@ -161,5 +167,44 @@ public class FleetRunIndexTest {
         // ReDoS protection: catastrophic regex terminates safely without hanging
         QueueRunCollector.SearchMatcher redos = QueueRunCollector.compileSearch("regex:(a+)+$");
         assertFalse(redos.matches("a".repeat(35) + "!", "fp", "AC/fp/app", 1, null, "SUCCESS"));
+    }
+
+    @Test
+    public void concurrentReadsWritesAndClearDoNotThrowOrDeadlock() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Race");
+        Folder fp1 = ac.createProject(Folder.class, "FP1");
+        WorkflowJob app = fp1.createProject(WorkflowJob.class, "race-app");
+        app.setDefinition(new CpsFlowDefinition("echo 'ok'", true));
+        WorkflowRun run1 = j.assertBuildStatusSuccess(app.scheduleBuild2(0));
+        WorkflowRun run2 = j.assertBuildStatusSuccess(app.scheduleBuild2(0));
+
+        FleetRunIndex concurrentIndex = new FleetRunIndex(25);
+        ExecutorService pool = Executors.newFixedThreadPool(6);
+        try {
+            List<Callable<Void>> tasks = new ArrayList<>();
+            for (int t = 0; t < 6; t++) {
+                final int threadId = t;
+                tasks.add(() -> {
+                    for (int i = 0; i < 40; i++) {
+                        if (threadId % 3 == 0) {
+                            concurrentIndex.onRunCompleted((i % 2 == 0) ? run1 : run2);
+                        } else if (threadId % 3 == 1) {
+                            List<RunRef> res = concurrentIndex.getRecentRuns(ac, null, null, null, 10);
+                            assertTrue(res.size() <= 10);
+                        } else {
+                            concurrentIndex.getRecentRuns(fp1, null, "SUCCESS", "race", 5, true);
+                        }
+                    }
+                    return null;
+                });
+            }
+            List<Future<Void>> futures = pool.invokeAll(tasks, 15, TimeUnit.SECONDS);
+            for (Future<Void> f : futures) {
+                assertFalse("Task timed out", f.isCancelled());
+                f.get();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

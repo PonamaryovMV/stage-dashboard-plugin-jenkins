@@ -145,6 +145,7 @@
 .jfs-select option { background: var(--jfs-card); color: var(--jfs-fg); }
 .jfs-search::placeholder { color: var(--jfs-muted); }
 .jfs-select { min-width: 150px; }
+.jfs-search { flex: 1 1 200px; min-width: 170px; max-width: 280px; }
 .jfs-tag-picker { position: relative; display: inline-block; }
 .jfs-tag-trigger { min-width: 130px; max-width: 220px; justify-content: space-between; }
 .jfs-tag-trigger .jfs-btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -158,7 +159,8 @@
   display: flex; flex-direction: column; gap: 6px;
 }
 .jfs-tag-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--jfs-border); }
-.jfs-tag-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.jfs-tag-search { width: 100%; min-width: 0; max-width: none; flex: none; height: 26px; padding: 0 8px; font-size: 12px; }
+.jfs-tag-list { max-height: 220px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; display: flex; flex-direction: column; gap: 2px; }
 .jfs-tag-item {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 3px 6px; border-radius: var(--jfs-radius-sm); font-size: 12px;
@@ -179,7 +181,6 @@
 .jfs-limit-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .jfs-limit-label { font-size: 12px; color: var(--jfs-muted); white-space: nowrap; }
 .jfs-limit-select { min-width: 68px; }
-.jfs-search { flex: 1 1 200px; min-width: 170px; max-width: 280px; }
 .jfs-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 
 .jfs-btn, .jfs-pill {
@@ -420,3 +421,232 @@ a.jfs-btn-link, a.jfs-btn-link:hover { text-decoration: none; }
   display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
 .jfs-error { border-color: var(--jfs-err); color: var(--jfs-err); }
+
+/* Accessible Tile View (Variant B) */
+.jfs-root.jfs-tiles-mode .jfs-run-meta {
+  width: 245px;
+  font-size: 1.06em;
+}
+.jfs-root.jfs-tiles-mode .jfs-app-link,
+.jfs-root.jfs-tiles-mode .jfs-build-link {
+  font-size: 1.06em;
+  font-weight: 700;
+}
+.jfs-tiles-wrap {
+  --jfs-tile-scale: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  font-size: calc(14px * var(--jfs-tile-scale));
+  line-height: 1.35;
+}
+.jfs-tiles-wrap.is-fit {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+.jfs-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.48em;
+  min-width: 12.8em;
+  max-width: 17.5em;
+  padding: 0.78em 0.92em;
+  border-radius: 10px;
+  border: 2.5px solid var(--tile-col, var(--jfs-border));
+  background: color-mix(in srgb, var(--tile-col, var(--jfs-muted)) 12%, var(--jfs-card));
+  color: var(--jfs-fg);
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.jfs-tile.is-compact {
+  min-width: 11.8em;
+  padding: 0.65em 0.8em;
+}
+.jfs-tile.is-clickable {
+  cursor: pointer;
+}
+.jfs-tile.is-clickable:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.16);
+}
+.jfs-tile:focus-visible {
+  outline: 3px solid var(--jfs-primary);
+  outline-offset: 2px;
+}
+.jfs-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65em;
+}
+.jfs-tile-ico {
+  flex-shrink: 0;
+}
+@keyframes jfsTilePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+.jfs-tile-ico.is-running {
+  animation: jfsTilePulse 1.4s ease-in-out infinite;
+}
+.jfs-tile-dur {
+  font-family: var(--jfs-font-mono);
+  font-size: 1.28em;
+  font-weight: 800;
+  color: var(--jfs-fg);
+  white-space: nowrap;
+}
+.jfs-tile-name {
+  font-size: 1.06em;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--jfs-fg);
+  word-break: break-word;
+}
+.jfs-tile-note,
+.jfs-tile-argo,
+.jfs-tile-err {
+  font-size: 0.8em;
+  font-weight: 600;
+  padding: 0.25em 0.48em;
+  border-radius: 5px;
+  background: var(--jfs-card);
+  border: 1px solid var(--jfs-border);
+  color: var(--jfs-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-decoration: none;
+}
+.jfs-tile-argo {
+  border-color: var(--jfs-primary);
+  color: var(--jfs-primary);
+}
+.jfs-tile-err {
+  border-color: var(--tile-col, var(--jfs-err));
+  color: var(--tile-col, var(--jfs-err));
+}
+.jfs-tile-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--tile-col, var(--jfs-muted));
+  opacity: 0.85;
+}
+.jfs-tile-parallel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  padding: 0.65em;
+  border-radius: 10px;
+  background: var(--jfs-surface-subtle);
+  border: 2px solid var(--jfs-border);
+  flex-shrink: 0;
+}
+.jfs-tile-parallel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7em;
+  padding: 0 0.2em;
+}
+.jfs-tile-parallel-title {
+  font-size: 0.86em;
+  font-weight: 800;
+  color: var(--jfs-fg);
+}
+.jfs-tile-parallel-dur {
+  font-family: var(--jfs-font-mono);
+  font-size: 1em;
+  font-weight: 800;
+  color: var(--jfs-fg);
+}
+.jfs-tile-parallel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+}
+.jfs-tile-overflow {
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--jfs-muted);
+  padding: 0 0.35em;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jfs-tile { transition: none !important; }
+  .jfs-tile-ico.is-running { animation: none; }
+}
+
+/* Load More & Rebuild With Parameters Modal (#13, #15) */
+.jfs-load-more-wrap { display: flex; justify-content: center; padding: 6px 0 4px; }
+.jfs-modal-backdrop {
+  position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.55);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.jfs-modal-backdrop, .jfs-modal-backdrop *, .jfs-modal-backdrop *::before, .jfs-modal-backdrop *::after {
+  box-sizing: border-box;
+}
+.jfs-modal {
+  width: 100%; max-width: 480px; max-height: 85vh; display: flex; flex-direction: column;
+  background: var(--card-background, #ffffff); color: var(--text-color, #14141f);
+  border: 1px solid var(--card-border-color, rgba(128, 128, 128, 0.32));
+  border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); overflow: hidden;
+  --jfs-btn-bg: var(--button-background, rgba(127, 127, 127, 0.1));
+  --jfs-btn-bg-hover: var(--button-background--hover, rgba(127, 127, 127, 0.2));
+  --jfs-btn-fg: var(--text-color, #14141f);
+  --jfs-btn-border: var(--card-border-color, rgba(128, 128, 128, 0.32));
+  --jfs-primary: var(--accent-color, var(--blue, #0b6aa2));
+  --jfs-primary-fg: #ffffff;
+  --jfs-card: var(--card-background, #ffffff);
+  --jfs-border: var(--card-border-color, rgba(128, 128, 128, 0.32));
+  --jfs-fg: var(--text-color, #14141f);
+  --jfs-muted: var(--text-color-secondary, #5c6470);
+  --jfs-err: var(--error-color, var(--red, #d92d20));
+  --jfs-input-bg: var(--input-background, var(--background, #ffffff));
+  --jfs-radius-sm: 6px;
+}
+:is(html[data-theme="dark"], html[data-theme="dark-system"]) .jfs-modal {
+  background: var(--card-background, #1e2128);
+  color: var(--text-color, #e6edf3);
+  --jfs-card: var(--card-background, #1e2128);
+  --jfs-fg: var(--text-color, #e6edf3);
+  --jfs-muted: var(--text-color-secondary, #9da7b3);
+  --jfs-btn-fg: var(--text-color, #e6edf3);
+  --jfs-input-bg: var(--input-background, #16181d);
+}
+.jfs-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-bottom: 1px solid var(--jfs-border);
+}
+.jfs-modal-title {
+  margin: 0; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.jfs-modal-form { display: flex; flex-direction: column; min-height: 0; }
+.jfs-modal-body {
+  padding: 14px 16px; overflow-y: auto; max-height: 58vh; display: flex; flex-direction: column; gap: 12px;
+}
+.jfs-param-row { display: flex; flex-direction: column; gap: 4px; }
+.jfs-param-label { font-size: 12px; font-weight: 600; font-family: ui-monospace, monospace; }
+.jfs-param-desc { font-size: 11px; color: var(--jfs-muted); }
+.jfs-param-input { width: 100%; max-width: none; min-width: 0; flex: none; }
+.jfs-param-textarea {
+  width: 100%; max-width: none; min-width: 0; flex: none; height: auto; min-height: 64px;
+  padding: 6px 10px; font-family: ui-monospace, monospace; resize: vertical;
+}
+.jfs-param-check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.jfs-modal-error {
+  margin: 0 16px 8px; padding: 8px 10px; border-radius: 6px; font-size: 12px;
+  color: var(--jfs-err); border: 1px solid var(--jfs-err);
+}
+.jfs-modal-foot {
+  display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--jfs-border);
+}

@@ -1,6 +1,9 @@
 package io.jenkins.plugins.fleetstages.config;
 
 import hudson.Extension;
+import hudson.util.FormValidation;
+import io.jenkins.plugins.fleetstages.index.GraphCache;
+import io.jenkins.plugins.fleetstages.service.StageIconMatcher;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -10,6 +13,7 @@ import jenkins.model.GlobalConfiguration;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONObject;
 import org.kohsuke.stapler.StaplerRequest;
+import org.kohsuke.stapler.verb.POST;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 
@@ -26,7 +30,8 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     private boolean enableJobPageView = true;
     private boolean enableRunPageView = true;
     private boolean enableFailureClustering = true;
-    private String customIconMappings = "";
+    private List<IconMappingRule> iconRules = new ArrayList<>();
+    private boolean iconRulesInitialized = false;
     private boolean allowAllAuthenticated = true;
     private String allowedGroups = "";
     private List<ArgoClusterConfig> argoClusters = new ArrayList<>();
@@ -35,6 +40,19 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
 
     public FleetStagesConfiguration() {
         load();
+        ensureDefaultIconRules();
+    }
+
+    private Object readResolve() {
+        ensureDefaultIconRules();
+        return this;
+    }
+
+    private void ensureDefaultIconRules() {
+        if (!iconRulesInitialized) {
+            this.iconRules = new ArrayList<>(StageIconMatcher.defaultIconRules());
+            this.iconRulesInitialized = true;
+        }
     }
 
     public static FleetStagesConfiguration get() {
@@ -104,13 +122,26 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
         save();
     }
 
-    public String getCustomIconMappings() {
-        return customIconMappings;
+    public List<IconMappingRule> getIconRules() {
+        ensureDefaultIconRules();
+        return iconRules != null ? iconRules : new ArrayList<>();
     }
 
-    public void setCustomIconMappings(String customIconMappings) {
-        this.customIconMappings = customIconMappings != null ? customIconMappings : "";
+    public void setIconRules(List<IconMappingRule> iconRules) {
+        this.iconRules = iconRules != null ? new ArrayList<>(iconRules) : new ArrayList<>();
+        this.iconRulesInitialized = true;
         save();
+        GraphCache.get().clear();
+    }
+
+    @POST
+    public FormValidation doResetIconRules() {
+        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
+        this.iconRules = new ArrayList<>(StageIconMatcher.defaultIconRules());
+        this.iconRulesInitialized = true;
+        save();
+        GraphCache.get().clear();
+        return FormValidation.ok("Default icon rules restored. Reload this page to view them.");
     }
 
     public boolean isAllowAllAuthenticated() {
@@ -228,8 +259,13 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
         if (!json.has("argoClusters")) {
             this.argoClusters = new ArrayList<>();
         }
+        if (!json.has("iconRules")) {
+            this.iconRules = new ArrayList<>();
+        }
+        this.iconRulesInitialized = true;
         req.bindJSON(this, json);
         save();
+        GraphCache.get().clear();
         return true;
     }
 }

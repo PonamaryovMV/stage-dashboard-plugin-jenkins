@@ -51,6 +51,17 @@ export function shortJobName(jobFullName) {
   return parts.length ? parts[parts.length - 1] : String(jobFullName);
 }
 
+export function formatDownstreamLabel(ds) {
+  if (!ds || ds.restricted) return 'Restricted';
+  const base = ds.displayName || shortJobName(ds.jobFullName);
+  const raw = ds.buildDisplayName ? String(ds.buildDisplayName).trim() : '';
+  const defaultNum = ds.buildNumber ? `#${ds.buildNumber}` : '';
+  if (raw && raw !== defaultNum) {
+    return raw.includes(base) ? raw : `${base} ${raw}`;
+  }
+  return `${base}${defaultNum ? ` ${defaultNum}` : ''}`;
+}
+
 export function buildTip(name, status, durText, extra) {
   const parts = [name || 'Stage', normalizeStatus(status)];
   if (durText && durText !== '—') parts.push(durText);
@@ -70,7 +81,7 @@ export function worstStatus(items) {
 
 export function parallelOffsets(count) {
   if (count <= 0) return [];
-  if (count === 1) return [DELTA_DOWNSTREAM];
+  if (count === 1) return [0];
   if (count === 2) return [-50, 50];
   const out = [];
   for (let i = 0; i < count; i += 1) {
@@ -200,10 +211,9 @@ export function buildParallelTrackDescriptors(run, parallelBranches) {
 export function buildDownstreamTrackDescriptors(downstream) {
   const dsList = Array.isArray(downstream) ? downstream : [];
   return dsList.map((ds) => {
-    const baseName = ds.displayName || shortJobName(ds.jobFullName);
     const label = ds.restricted
       ? 'Restricted'
-      : `↳ ${baseName}${ds.buildNumber ? ` #${ds.buildNumber}` : ''} ↗`;
+      : `↳ ${formatDownstreamLabel(ds)} ↗`;
     return {
       kind: 'downstream',
       label,
@@ -224,10 +234,6 @@ export function stackTrackOffsets(measuredTracks, isTopLevel = false) {
   if (n === 0) return { dys: [], above: HALF_ROW, below: HALF_ROW };
   if (n === 1) {
     const t = measuredTracks[0];
-    if (isTopLevel && t.kind !== 'downstream') {
-      const dy = Math.max(DELTA_DOWNSTREAM, t.above + 12);
-      return { dys: [dy], above: HALF_ROW, below: dy + t.below };
-    }
     return { dys: [0], above: t.above, below: t.below };
   }
   if (n === 2 && measuredTracks[0].below <= 50 && measuredTracks[1].above <= 50) {

@@ -36,12 +36,15 @@ public class RunGraphDto {
     private String queueWhy;
     private boolean canAbort;
     private boolean canRebuild;
+    private boolean hasParams;
     private String argoClusterName;
     private String argoAppName;
     private String argoChildApps;
     private String argoStageName;
     private ArgoStatusDto argoCd;
     private Map<String, String> tags = new LinkedHashMap<>();
+    private List<UpstreamRunDto> upstream = new ArrayList<>();
+    private int upstreamOverflowCount;
     private List<StageNodeDto> stages = new ArrayList<>();
 
     public RunGraphDto() {
@@ -134,6 +137,9 @@ public class RunGraphDto {
     public boolean isCanRebuild() { return canRebuild; }
     public void setCanRebuild(boolean canRebuild) { this.canRebuild = canRebuild; }
 
+    public boolean isHasParams() { return hasParams; }
+    public void setHasParams(boolean hasParams) { this.hasParams = hasParams; }
+
     public String getArgoClusterName() { return argoClusterName; }
     public void setArgoClusterName(String argoClusterName) { this.argoClusterName = argoClusterName; }
 
@@ -152,6 +158,16 @@ public class RunGraphDto {
     public Map<String, String> getTags() { return Collections.unmodifiableMap(tags); }
     public void setTags(Map<String, String> tags) {
         this.tags = tags != null ? new LinkedHashMap<>(tags) : new LinkedHashMap<>();
+    }
+
+    public List<UpstreamRunDto> getUpstream() { return Collections.unmodifiableList(upstream); }
+    public void setUpstream(List<UpstreamRunDto> upstream) {
+        this.upstream = upstream != null ? new ArrayList<>(upstream) : new ArrayList<>();
+    }
+
+    public int getUpstreamOverflowCount() { return upstreamOverflowCount; }
+    public void setUpstreamOverflowCount(int upstreamOverflowCount) {
+        this.upstreamOverflowCount = Math.max(0, upstreamOverflowCount);
     }
 
     public List<StageNodeDto> getStages() { return Collections.unmodifiableList(stages); }
@@ -177,12 +193,15 @@ public class RunGraphDto {
         copy.setQueueWhy(queueWhy);
         copy.setCanAbort(abortAllowed);
         copy.setCanRebuild(rebuildAllowed);
+        copy.setHasParams(hasParams);
         copy.setArgoClusterName(argoClusterName);
         copy.setArgoAppName(argoAppName);
         copy.setArgoChildApps(argoChildApps);
         copy.setArgoStageName(argoStageName);
         copy.setArgoCd(argoCd);
         copy.setTags(tags);
+        copy.setUpstream(upstream);
+        copy.setUpstreamOverflowCount(upstreamOverflowCount);
         return copy;
     }
 
@@ -210,6 +229,7 @@ public class RunGraphDto {
         obj.put("queueWhy", orNull(queueWhy));
         obj.put("canAbort", canAbort);
         obj.put("canRebuild", canRebuild);
+        obj.put("hasParams", hasParams);
         obj.put("argoStageName", orNull(argoStageName));
         obj.put("argoCd", argoCd != null ? argoCd.toJson() : JSONNull.getInstance());
         JSONObject tagsObj = new JSONObject();
@@ -217,6 +237,12 @@ public class RunGraphDto {
             tagsObj.put(entry.getKey(), entry.getValue());
         }
         obj.put("tags", tagsObj);
+        JSONArray upstreamArray = new JSONArray();
+        for (UpstreamRunDto up : upstream) {
+            upstreamArray.add(up.toJson());
+        }
+        obj.put("upstream", upstreamArray);
+        obj.put("upstreamOverflowCount", upstreamOverflowCount);
         JSONArray stagesArray = new JSONArray();
         for (StageNodeDto stage : stages) {
             stagesArray.add(stage.toJson());

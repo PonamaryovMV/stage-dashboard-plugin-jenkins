@@ -8,7 +8,7 @@ import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode
 import { computeArgoTailSize, renderArgoInlineTail } from './subway-argo.js';
 import {
   R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, HALF_ROW,
-  formatDuration, stageLabelSpan, stepBetweenNames,
+  formatDuration, formatDownstreamLabel, stageLabelSpan, stepBetweenNames,
   buildTip, worstStatus, isHubExpanded, isArgoExpanded,
   buildBranchPath, computeBranchColumns,
   buildParallelTrackDescriptors, buildDownstreamTrackDescriptors, measureTrackGroup
@@ -195,7 +195,7 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
         const pbLen = hasParallel ? cs.parallelBranches.length : 0;
         const dsLen = Array.isArray(cs.downstream) ? cs.downstream.length : 0;
         const count = pbLen + dsLen;
-        const hubType = cs.iconHint === 'sca' ? 'sca' : cs.iconHint === 'argo' ? 'argo' : (hasParallel ? 'parallel' : 'argo');
+        const hubType = (cs.iconHint && cs.iconHint !== 'default') ? cs.iconHint : (hasParallel ? 'parallel' : 'argo');
         const unit = hasParallel && dsLen === 0 ? 'branch' : 'build job';
         const tip = buildTip(`${cs.name} (${count} ${unit}${count > 1 ? (unit === 'branch' ? 'es' : 's') : ''})`, cs.status, durText, 'click to toggle branches');
         const hubId = `${ctx.run.uid}::${cs.nodeId || `${depth}:${i}:${c}`}`;
@@ -294,6 +294,46 @@ function resolveArgoAnchorIndex(stages, argoStageName) {
   return stages.length - 1;
 }
 
+function renderUpstreamPrefix(run, yMain, safeUrlResolver) {
+  const list = Array.isArray(run && run.upstream) ? run.upstream : [];
+  if (list.length === 0) return { svg: '', startX: 24 };
+  let x = 12;
+  let svg = '';
+  const overflow = Number(run.upstreamOverflowCount) || 0;
+  if (overflow > 0) {
+    const w = 34;
+    svg += `<g data-tip="${escapeXml(`+${overflow} more upstream`)}">
+      <rect x="${x}" y="${yMain - 11}" width="${w}" height="22" rx="11" fill="var(--jfs-bg)" stroke="var(--jfs-border)" stroke-width="1.3" stroke-dasharray="3 2"/>
+      <text x="${x + w / 2}" y="${yMain + 3.5}" text-anchor="middle" fill="var(--jfs-muted)" font-size="10" font-family="var(--jfs-font-mono)" font-weight="600">+${overflow}</text>
+    </g>
+    <line x1="${x + w}" y1="${yMain}" x2="${x + w + 12}" y2="${yMain}" stroke="var(--jfs-border)" stroke-width="2" stroke-dasharray="4 3"/>`;
+    x += w + 12;
+  }
+  for (const up of list) {
+    const st = normalizeStatus(up.status);
+    const col = statusColor(st);
+    const { stroke, text } = up.restricted
+      ? { stroke: 'var(--jfs-border)', text: 'var(--jfs-muted)' }
+      : downstreamBadgeColors(st);
+    const rawLbl = up.restricted ? 'Restricted' : formatDownstreamLabel(up);
+    const shown = rawLbl.length > 22 ? `${rawLbl.slice(0, 21)}…` : rawLbl;
+    const w = Math.max(76, Math.min(168, Math.round(shown.length * 6.2 + 24)));
+    const tip = up.restricted
+      ? 'Restricted upstream job (no READ permission)'
+      : buildTip(up.jobFullName || rawLbl, st, formatDuration(up.durationMillis), 'upstream build');
+    const safeHref = !up.restricted && up.buildUrl && safeUrlResolver ? safeUrlResolver(up.buildUrl) : null;
+    const pill = `<g data-tip="${escapeXml(tip)}">
+      <rect x="${x}" y="${yMain - 11}" width="${w}" height="22" rx="11" fill="var(--jfs-bg)" stroke="${stroke}" stroke-opacity="0.75" stroke-width="1.4" stroke-dasharray="4 2"/>
+      <circle cx="${x + 10}" cy="${yMain}" r="3.5" fill="${col}"/>
+      <text x="${x + 18}" y="${yMain + 3.5}" fill="${text}" font-size="10" font-family="var(--jfs-font-mono)" font-weight="600">${escapeXml(shown)}</text>
+    </g>`;
+    svg += safeHref ? `<a href="${escapeXml(safeHref)}" target="_blank" rel="noopener noreferrer">${pill}</a>` : pill;
+    svg += `<line x1="${x + w}" y1="${yMain}" x2="${x + w + 14}" y2="${yMain}" stroke="var(--jfs-border)" stroke-width="2" stroke-dasharray="4 3"/>`;
+    x += w + 14;
+  }
+  return { svg, startX: x + R_TERMINAL + 2 };
+}
+
 export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto') {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   if (stages.length === 0) {
@@ -335,11 +375,12 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
   const argoExpanded = run && run.argoCd ? isArgoExpanded(run.uid, hubOverrides, hubMode) : true;
   const argoHalfH = run && run.argoCd ? computeArgoTailSize(run.argoCd, argoExpanded).halfH : 0;
   const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58, argoHalfH + 20);
-  const startX = 24;
+  const upPrefix = renderUpstreamPrefix(run, yMain, safeUrlResolver);
+  const startX = upPrefix.startX;
   const firstRadius = stageMeta[0].isHub ? R_HUB : R_REGULAR;
-  let curX = Math.max(startX + R_TERMINAL + firstRadius + 28, Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
+  let curX = Math.max(startX + R_TERMINAL + firstRadius + 28, startX + Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
   let maxX = curX, lastRightEdge = curX, argoRightX = 0, argoBottomY = 0;
-  let trunkSvg = renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain);
+  let trunkSvg = upPrefix.svg + renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain);
   let branchesSvg = '', nodesSvg = renderTerminalNode(startX, yMain, 'Start', 'start'), argoSvg = '';
   const argoAnchorIndex = (run && run.argoCd) ? resolveArgoAnchorIndex(stages, run.argoStageName) : -1;
 
@@ -355,7 +396,7 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       const tracks = buildStageTracks(yMain, trackGroup);
       const hasParallel = Array.isArray(stage.parallelBranches) && stage.parallelBranches.length > 0;
       const totalCount = (hasParallel ? stage.parallelBranches.length : 0) + (Array.isArray(stage.downstream) ? stage.downstream.length : 0);
-      const hubType = stage.iconHint === 'sca' ? 'sca' : stage.iconHint === 'argo' ? 'argo' : (hasParallel ? 'parallel' : 'argo');
+      const hubType = (stage.iconHint && stage.iconHint !== 'default') ? stage.iconHint : (hasParallel ? 'parallel' : 'argo');
       const unit = hasParallel && (!stage.downstream || !stage.downstream.length) ? 'branch' : 'build job';
       const tip = buildTip(`${stage.name} (${totalCount} ${unit}${totalCount > 1 ? (unit === 'branch' ? 'es' : 's') : ''})`, stage.status, durText, 'click to toggle branches');
 

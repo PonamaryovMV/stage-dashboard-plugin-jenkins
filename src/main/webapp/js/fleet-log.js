@@ -73,12 +73,35 @@ export function createLogDrawer(opts) {
   drawer.append(header, subbar, unified);
 
   const state = {
-    stageInfo, data: null, errorMsg: '', loading: true, fullLoaded: false,
+    stageInfo, data: null, dataSig: '', errorMsg: '', loading: true, fullLoaded: false,
     onlyErrors: false, showTimestamps: true, cmdSearch: '', logSearch: '',
     selectedStepId: null, expandedNoise: new Set(),
     plainLinesCache: [], stepLinesMap: new Map(), marks: [], activeMarkIdx: -1,
     autoFollow: true, initialDataApplied: false
   };
+  let suppressScroll = false;
+
+  function setUnifiedScroll(top) {
+    suppressScroll = true;
+    unified.scrollTop = top;
+    requestAnimationFrame(() => { suppressScroll = false; });
+  }
+
+  function dataSig(d) {
+    if (!d) return '';
+    const segs = Array.isArray(d.segments) ? d.segments : [];
+    const lines = Array.isArray(d.lines) ? d.lines : [];
+    const lastSeg = segs[segs.length - 1];
+    const lastSegLines = lastSeg && Array.isArray(lastSeg.lines) ? lastSeg.lines : [];
+    return `${d.truncated ? 1 : 0}|${lines.length}|${lines[lines.length - 1] || ''}|${segs.map((s) => `${s.stepId}:${s.status}:${(s.lines || []).length}`).join(',')}|${lastSegLines[lastSegLines.length - 1] || ''}`;
+  }
+
+  function updateHeaderMeta() {
+    const s = state.stageInfo;
+    titleEl.textContent = `${s.job ? `${s.job} #${s.build} → ` : ''}${s.stageName} (${s.stageStatus || 'UNKNOWN'})`;
+    durBadge.textContent = s.durationText || '';
+    durBadge.classList.toggle('jfs-hidden', !s.durationText);
+  }
 
   function scrollInsideUnified(target, center = false) {
     if (!target || !unified.clientHeight) return;
@@ -149,11 +172,11 @@ export function createLogDrawer(opts) {
 
   function renderBody() {
     const s = state.stageInfo;
-    titleEl.textContent = `${s.job ? `${s.job} #${s.build} → ` : ''}${s.stageName} (${s.stageStatus || 'UNKNOWN'})`;
-    durBadge.textContent = s.durationText || '';
-    durBadge.classList.toggle('jfs-hidden', !s.durationText);
+    updateHeaderMeta();
 
+    suppressScroll = true;
     unified.textContent = '';
+    requestAnimationFrame(() => { suppressScroll = false; });
     unified.classList.toggle('jfs-hide-ts', !state.showTimestamps);
     state.plainLinesCache = [];
     state.stepLinesMap.clear();
@@ -259,8 +282,10 @@ export function createLogDrawer(opts) {
     }
     const noiseBtn = e.target.closest('[data-noise-key]');
     if (noiseBtn) {
+      const prevScroll = unified.scrollTop;
       state.expandedNoise.add(noiseBtn.dataset.noiseKey);
       renderBody();
+      setUnifiedScroll(prevScroll);
       return;
     }
     const stepBtn = e.target.closest('[data-step-id]');
@@ -268,7 +293,7 @@ export function createLogDrawer(opts) {
   });
 
   unified.addEventListener('scroll', () => {
-    if (normalizeStatus(state.stageInfo.stageStatus) !== 'RUNNING') return;
+    if (suppressScroll || normalizeStatus(state.stageInfo.stageStatus) !== 'RUNNING') return;
     const atBottom = unified.scrollHeight - unified.scrollTop - unified.clientHeight < 28;
     state.autoFollow = atBottom;
     newLinesBtn.classList.toggle('jfs-hidden', atBottom);
@@ -292,7 +317,7 @@ export function createLogDrawer(opts) {
     state.activeMarkIdx = (state.activeMarkIdx + 1) % state.marks.length; updateMatchUi(true);
   });
   jumpErrBtn.addEventListener('click', jumpToFirstError);
-  newLinesBtn.addEventListener('click', () => { state.autoFollow = true; unified.scrollTop = unified.scrollHeight; newLinesBtn.classList.add('jfs-hidden'); });
+  newLinesBtn.addEventListener('click', () => { state.autoFollow = true; setUnifiedScroll(unified.scrollHeight); newLinesBtn.classList.add('jfs-hidden'); });
   tsBtn.addEventListener('click', () => {
     state.showTimestamps = !state.showTimestamps;
     tsBtn.querySelector('.jfs-btn-label').textContent = state.showTimestamps ? 'Скрыть время' : 'Время';
@@ -320,29 +345,40 @@ export function createLogDrawer(opts) {
     el: drawer,
     state,
     setStage(nextStageInfo) {
-      state.stageInfo = nextStageInfo; state.data = null; state.errorMsg = '';
+      state.stageInfo = nextStageInfo; state.data = null; state.dataSig = ''; state.errorMsg = '';
       state.loading = true; state.fullLoaded = false; state.selectedStepId = null;
       state.expandedNoise.clear(); state.autoFollow = true; state.initialDataApplied = false;
       newLinesBtn.classList.add('jfs-hidden');
       renderBody();
     },
+    syncStageInfo(patch) {
+      Object.assign(state.stageInfo, patch);
+      updateHeaderMeta();
+      if (normalizeStatus(state.stageInfo.stageStatus) !== 'RUNNING') {
+        newLinesBtn.classList.add('jfs-hidden');
+      }
+    },
     setData(data) {
       const prevScroll = unified.scrollTop;
       const isFirst = !state.initialDataApplied;
+      const nextSig = dataSig(data);
       state.initialDataApplied = true;
       state.loading = false; state.errorMsg = ''; state.data = data;
+      if (!isFirst && nextSig === state.dataSig) {
+        updateHeaderMeta();
+        return;
+      }
+      state.dataSig = nextSig;
       renderBody();
       const st = normalizeStatus(state.stageInfo.stageStatus);
       if (isFirst && (st === 'FAILED' || st === 'ABORTED' || st === 'UNSTABLE')) {
         jumpToFirstError();
-      } else if (st === 'RUNNING') {
-        if (state.autoFollow) {
-          unified.scrollTop = unified.scrollHeight;
-          newLinesBtn.classList.add('jfs-hidden');
-        } else {
-          unified.scrollTop = prevScroll;
-          newLinesBtn.classList.remove('jfs-hidden');
-        }
+      } else if (st === 'RUNNING' && state.autoFollow) {
+        setUnifiedScroll(unified.scrollHeight);
+        newLinesBtn.classList.add('jfs-hidden');
+      } else if (!isFirst) {
+        setUnifiedScroll(prevScroll);
+        if (st === 'RUNNING') newLinesBtn.classList.remove('jfs-hidden');
       }
     },
     setError(msg) { state.loading = false; state.errorMsg = msg; renderBody(); }
