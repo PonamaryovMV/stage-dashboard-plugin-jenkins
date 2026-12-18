@@ -4,13 +4,13 @@
  * Diamond Fork, and Dedicated Local Sub-Deck Bunker per Downstream Hub.
  */
 
-import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode, renderTerminalNode } from './icon-pack-c.js';
+import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode, renderTerminalNode, labelExtraAbove } from './icon-pack-c.js';
 import { computeArgoTailSize, renderArgoInlineTail } from './subway-argo.js';
 import {
   R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, HALF_ROW,
   formatDuration, formatDownstreamLabel, stageLabelSpan, stepBetweenNames,
   buildTip, worstStatus, isHubExpanded, isArgoExpanded,
-  buildBranchPath, computeBranchColumns,
+  buildBranchPath, computeBranchColumns, trackBadgeWidth,
   buildParallelTrackDescriptors, buildDownstreamTrackDescriptors, measureTrackGroup
 } from './subway-geometry.js';
 
@@ -29,7 +29,7 @@ function noteToneColor(tone) {
   return 'var(--jfs-primary)';
 }
 
-function renderStageNoteCallout(x, y, r, note) {
+function renderStageNoteCallout(x, y, r, note, labelExtra = 0) {
   if (!note || (!note.text && !note.title)) return '';
   const col = noteToneColor(note.tone);
   const title = note.title ? String(note.title).trim() : '';
@@ -43,7 +43,7 @@ function renderStageNoteCallout(x, y, r, note) {
   const boxW = Math.max(112, Math.min(204, Math.round(maxChars * 5.9 + 28)));
   const boxH = showTitle && textShown ? 34 : 22;
   const boxX = Math.round(x - boxW / 2);
-  const pointerBaseY = y - r - 23;
+  const pointerBaseY = y - r - 23 - labelExtra;
   const boxY = pointerBaseY - 6 - boxH;
   const fullTip = [title, rawText].filter(Boolean).join(' — ');
 
@@ -92,9 +92,23 @@ function downstreamBadgeColors(st) {
   return { stroke: 'var(--jfs-border)', text: 'var(--jfs-muted)' };
 }
 
-function buildTrackRailSvg(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext, col, opacity, isRunning, skipSpans) {
+function railPriority(st) {
+  if (st === 'RUNNING') return 4;
+  if (st === 'FAILED' || st === 'ABORTED') return 3;
+  if (st === 'UNSTABLE') return 2;
+  if (st === 'SUCCESS') return 1;
+  return 0;
+}
+
+function railStrokeColor(st, col) {
+  if (st === 'RUNNING') return col;
+  const pct = (st === 'FAILED' || st === 'ABORTED') ? 85 : st === 'UNSTABLE' ? 78 : st === 'SUCCESS' ? 58 : 52;
+  return `color-mix(in srgb, ${col} ${pct}%, var(--jfs-card))`;
+}
+
+function buildTrackRailSvg(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext, col, isRunning, skipSpans) {
   const cls = isRunning ? ' class="jfs-rail-running"' : '';
-  const attrs = `fill="none" stroke="${col}" stroke-opacity="${opacity}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"${cls}`;
+  const attrs = `fill="none" stroke="${col}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"${cls}`;
   if (!skipSpans || skipSpans.length === 0) {
     const d = buildBranchPath(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext);
     return `<path d="${d}" ${attrs}/>`;
@@ -144,11 +158,13 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
   const hubRightX = hubX + 20;
   let railsSvg = '', badgesSvg = '', nodesSvg = '', maxY = yMain;
 
-  if (hasNext && !tracks.some((t) => t.dy === 0)) {
+  if (hasNext && !tracks.some((t) => Math.abs(t.dy) < 24)) {
     railsSvg += `<line x1="${hubRightX}" y1="${yMain}" x2="${joinX}" y2="${yMain}" stroke="var(--jfs-border)" stroke-width="2" stroke-dasharray="5 5" opacity="0.55"/>`;
   }
 
-  const ordered = tracks.map((t, idx) => ({ t, idx })).sort((a, b) => Math.abs(b.t.dy) - Math.abs(a.t.dy) || b.idx - a.idx);
+  const ordered = tracks
+    .map((t, idx) => ({ t, idx }))
+    .sort((a, b) => railPriority(normalizeStatus(a.t.status)) - railPriority(normalizeStatus(b.t.status)) || Math.abs(b.t.dy) - Math.abs(a.t.dy) || b.idx - a.idx);
   for (const { t: tr, idx: i } of ordered) {
     const branchY = tr.branchY !== undefined ? tr.branchY : (yMain + tr.dy);
     if (branchY > maxY) maxY = branchY;
@@ -165,24 +181,27 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
     }
     railsSvg += buildTrackRailSvg(
       hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext,
-      col, dst === 'SUCCESS' ? '0.48' : isRunning ? '1' : '0.72', isRunning, skipSpans
+      railStrokeColor(dst, col), isRunning, skipSpans
     );
 
-    const badgeText = tr.label.length > 26
-      ? (tr.kind === 'downstream' ? `${tr.label.slice(0, 23)}… ↗` : `${tr.label.slice(0, 25)}…`)
-      : tr.label;
-    const badgeTip = tr.restricted ? 'Restricted downstream job (no READ permission)'
-      : buildTip(tr.label, tr.status, formatDuration(tr.durationMillis), tr.kind === 'parallel' ? 'parallel branch' : 'open downstream build');
-    const safeHref = !tr.restricted && tr.buildUrl && safeUrlResolver ? safeUrlResolver(tr.buildUrl) : null;
-    const { stroke: badgeStroke, text: badgeFillText } = tr.kind === 'downstream'
-      ? downstreamBadgeColors(dst)
-      : { stroke: dst === 'SUCCESS' ? 'var(--jfs-border)' : col, text: dst === 'FAILED' || dst === 'ABORTED' ? 'var(--jfs-err)' : dst === 'SUCCESS' ? 'var(--jfs-muted)' : 'var(--jfs-fg)' };
+    const trBadgeW = tr.kind === 'parallel' ? trackBadgeWidth(tr) : badgeW;
+    if (trBadgeW > 0) {
+      const badgeText = tr.label.length > 26
+        ? (tr.kind === 'downstream' ? `${tr.label.slice(0, 23)}… ↗` : `${tr.label.slice(0, 25)}…`)
+        : tr.label;
+      const badgeTip = tr.restricted ? 'Restricted downstream job (no READ permission)'
+        : buildTip(tr.label, tr.status, formatDuration(tr.durationMillis), tr.kind === 'parallel' ? 'parallel branch' : 'open downstream build');
+      const safeHref = !tr.restricted && tr.buildUrl && safeUrlResolver ? safeUrlResolver(tr.buildUrl) : null;
+      const { stroke: badgeStroke, text: badgeFillText } = tr.kind === 'downstream'
+        ? downstreamBadgeColors(dst)
+        : { stroke: dst === 'SUCCESS' ? 'var(--jfs-border)' : col, text: dst === 'FAILED' || dst === 'ABORTED' ? 'var(--jfs-err)' : dst === 'SUCCESS' ? 'var(--jfs-muted)' : 'var(--jfs-fg)' };
 
-    const badgeInner = `<g data-tip="${escapeXml(badgeTip)}">
-      <rect x="${badgeX}" y="${branchY - 12}" width="${badgeW}" height="24" rx="6" fill="var(--jfs-bg)" stroke="${badgeStroke}" stroke-opacity="0.7" stroke-width="1.5"/>
-      <text x="${(badgeX + badgeW / 2).toFixed(1)}" y="${branchY + 3.5}" text-anchor="middle" fill="${badgeFillText}" font-size="10.5" font-family="var(--jfs-font-mono)" font-weight="600">${escapeXml(badgeText)}</text>
+      const badgeInner = `<g data-tip="${escapeXml(badgeTip)}">
+      <rect x="${badgeX}" y="${branchY - 12}" width="${trBadgeW}" height="24" rx="6" fill="var(--jfs-bg)" stroke="${badgeStroke}" stroke-opacity="0.7" stroke-width="1.5"/>
+      <text x="${(badgeX + trBadgeW / 2).toFixed(1)}" y="${branchY + 3.5}" text-anchor="middle" fill="${badgeFillText}" font-size="10.5" font-family="var(--jfs-font-mono)" font-weight="600">${escapeXml(badgeText)}</text>
     </g>`;
-    badgesSvg += safeHref ? `<a href="${escapeXml(safeHref)}" target="_blank" rel="noopener noreferrer">${badgeInner}</a>` : badgeInner;
+      badgesSvg += safeHref ? `<a href="${escapeXml(safeHref)}" target="_blank" rel="noopener noreferrer">${badgeInner}</a>` : badgeInner;
+    }
 
     for (let c = 0; c < tr.stages.length; c += 1) {
       const cs = tr.stages[c];
@@ -197,14 +216,15 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
         const count = pbLen + dsLen;
         const hubType = (cs.iconHint && cs.iconHint !== 'default') ? cs.iconHint : (hasParallel ? 'parallel' : 'argo');
         const unit = hasParallel && dsLen === 0 ? 'branch' : 'build job';
-        const tip = buildTip(`${cs.name} (${count} ${unit}${count > 1 ? (unit === 'branch' ? 'es' : 's') : ''})`, cs.status, durText, 'click to toggle branches');
+        const tip = buildTip(cs.name, cs.status, durText, `${count} ${unit}${count > 1 ? (unit === 'branch' ? 'es' : 's') : ''} · click circle for logs`);
         const hubId = `${ctx.run.uid}::${cs.nodeId || `${depth}:${i}:${c}`}`;
 
         nodesSvg += renderHubNode({
           x: colX[c], y: branchY, hubType, status: cs.status, name: cs.name,
-          durationText: durText, errorSummary: cs.errorSummary,
-          downstreamCount: count, expanded: sl.expanded, hubId, tip
-        }) + renderStageNoteCallout(colX[c], branchY, R_HUB, cs.note);
+          durationText: durText, errorSummary: cs.errorSummary, description: cs.description,
+          downstreamCount: count, expanded: sl.expanded, hubId, tip,
+          jobFullName: tr.jobFullName, buildNumber: tr.buildNumber, nodeId: cs.nodeId || ''
+        }) + renderStageNoteCallout(colX[c], branchY, R_HUB, cs.note, labelExtraAbove(cs.name));
 
         if (sl.expanded && sl.subGroup) {
           const sg = sl.subGroup;
@@ -230,31 +250,36 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
         const tipParts = [cs.nodeName ? `node: ${cs.nodeName}` : '', nestedDs > 0 ? `${nestedDs} downstream` : '', cs.errorSummary || ''].filter(Boolean).join(' · ');
         nodesSvg += renderStageNode({
           x: colX[c], y: branchY, r: cr, status: cs.status, iconHint: cs.iconHint,
-          name: cs.name, durationText: durText, errorSummary: cs.errorSummary,
+          name: cs.name, durationText: durText, errorSummary: cs.errorSummary, description: cs.description,
           tip: buildTip(cs.name, cs.status, durText, tipParts),
           jobFullName: tr.jobFullName, buildNumber: tr.buildNumber, nodeId: cs.nodeId || '',
           showName: tr.showAllNames || i === 0 || cst !== 'SUCCESS'
-        }) + renderStageNoteCallout(colX[c], branchY, cr, cs.note);
+        }) + renderStageNoteCallout(colX[c], branchY, cr, cs.note, labelExtraAbove(cs.name));
       }
     }
   }
 
   const vertX1 = hubRightX + ARC_R, vertX2 = trackEndX + ARC_R;
-  const chevCol = statusColor(worstStatus(tracks));
   const maxPosDy = Math.max(0, ...tracks.map((t) => t.dy));
   const maxNegDy = Math.max(0, ...tracks.map((t) => -t.dy));
-  let chevronsSvg = `<g stroke="${chevCol}" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">`;
+  const chevAttrs = 'stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+  let chevronsSvg = '';
   if (maxPosDy >= 58) {
+    const posCol = statusColor(worstStatus(tracks.filter((t) => t.dy > 0)));
     const cy = yMain + 36;
+    chevronsSvg += `<g stroke="${posCol}" ${chevAttrs}>`;
     chevronsSvg += `<path d="M${vertX1 - 4.5} ${cy}l4.5 4.5 4.5-4.5 M${vertX1 - 4.5} ${cy + 6}l4.5 4.5 4.5-4.5"/>`;
     if (hasNext) chevronsSvg += `<path d="M${vertX2 - 4.5} ${cy + 10}l4.5-4.5 4.5 4.5 M${vertX2 - 4.5} ${cy + 4}l4.5-4.5 4.5 4.5"/>`;
+    chevronsSvg += '</g>';
   }
   if (maxNegDy >= 58) {
+    const negCol = statusColor(worstStatus(tracks.filter((t) => t.dy < 0)));
     const cy = yMain - 36;
+    chevronsSvg += `<g stroke="${negCol}" ${chevAttrs}>`;
     chevronsSvg += `<path d="M${vertX1 - 4.5} ${cy}l4.5-4.5 4.5 4.5 M${vertX1 - 4.5} ${cy - 6}l4.5-4.5 4.5 4.5"/>`;
     if (hasNext) chevronsSvg += `<path d="M${vertX2 - 4.5} ${cy - 10}l4.5 4.5 4.5-4.5 M${vertX2 - 4.5} ${cy - 4}l4.5 4.5 4.5-4.5"/>`;
+    chevronsSvg += '</g>';
   }
-  chevronsSvg += '</g>';
 
   return { railsSvg: railsSvg + chevronsSvg, badgesSvg, nodesSvg, maxY };
 }
@@ -265,9 +290,8 @@ function renderHubBranches(hubX, yMain, stage, tracks, hasNext, ctx, safeUrlReso
   const forkSpan = isInlineSingle ? 14 : FORK_SPAN;
   const trackStartX = hubRightX + forkSpan;
   const badgeX = trackStartX + 6;
-  const maxLabelLen = Math.max(10, ...tracks.map((t) => Math.min(26, t.label.length)));
-  const badgeW = Math.max(104, Math.min(188, Math.round(maxLabelLen * 6.5 + 18)));
-  const { colX, trackEndX } = computeBranchColumns(tracks, badgeX + badgeW);
+  const badgeW = Math.max(0, ...tracks.map(trackBadgeWidth));
+  const { colX, trackEndX } = computeBranchColumns(tracks, badgeW > 0 ? badgeX + badgeW : trackStartX);
   const joinX = trackEndX + forkSpan;
   const overflowCount = stage.overflowCount || 0;
 
@@ -334,7 +358,7 @@ function renderUpstreamPrefix(run, yMain, safeUrlResolver) {
   return { svg, startX: x + R_TERMINAL + 2 };
 }
 
-export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto') {
+export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto', i18n = {}) {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   if (stages.length === 0) {
     const emptyMsg = (run && (run.queued || normalizeStatus(run.status) === 'QUEUED'))
@@ -347,9 +371,12 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
 
   const ctx = { run, hubOverrides, hubMode };
   let maxParallelAbove = 0, maxParallelBelow = 0, hasOverflow = false;
-  let hasMainNote = false;
+  let mainAboveNeed = 58;
   const stageMeta = stages.map((st, idx) => {
-    if (st.note && (st.note.text || st.note.title)) hasMainNote = true;
+    const lblExtra = labelExtraAbove(st.name);
+    const hasNote = Boolean(st.note && (st.note.text || st.note.title));
+    const need = (hasNote ? 92 : 58) + lblExtra;
+    if (need > mainAboveNeed) mainAboveNeed = need;
     const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
     const ds = Array.isArray(st.downstream) ? st.downstream : [];
     const isHub = pbs.length > 0 || ds.length > 0;
@@ -374,11 +401,12 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
 
   const argoExpanded = run && run.argoCd ? isArgoExpanded(run.uid, hubOverrides, hubMode) : true;
   const argoHalfH = run && run.argoCd ? computeArgoTailSize(run.argoCd, argoExpanded).halfH : 0;
-  const yMain = Math.max(58, maxParallelAbove + 52, hasMainNote ? 92 : 58, argoHalfH + 20);
+  const yMain = Math.max(mainAboveNeed, maxParallelAbove + 52, argoHalfH + 20);
   const upPrefix = renderUpstreamPrefix(run, yMain, safeUrlResolver);
   const startX = upPrefix.startX;
   const firstRadius = stageMeta[0].isHub ? R_HUB : R_REGULAR;
-  let curX = Math.max(startX + R_TERMINAL + firstRadius + 28, startX + Math.round(stageLabelSpan(stages[0].name, stages[0].note) / 2) + 10);
+  const firstErr = !stageMeta[0].expanded ? stages[0].errorSummary : null;
+  let curX = Math.max(startX + R_TERMINAL + firstRadius + 28, startX + Math.round(stageLabelSpan(stages[0].name, stages[0].note, firstErr) / 2) + 10);
   let maxX = curX, lastRightEdge = curX, argoRightX = 0, argoBottomY = 0;
   let trunkSvg = upPrefix.svg + renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain);
   let branchesSvg = '', nodesSvg = renderTerminalNode(startX, yMain, 'Start', 'start'), argoSvg = '';
@@ -398,13 +426,14 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       const totalCount = (hasParallel ? stage.parallelBranches.length : 0) + (Array.isArray(stage.downstream) ? stage.downstream.length : 0);
       const hubType = (stage.iconHint && stage.iconHint !== 'default') ? stage.iconHint : (hasParallel ? 'parallel' : 'argo');
       const unit = hasParallel && (!stage.downstream || !stage.downstream.length) ? 'branch' : 'build job';
-      const tip = buildTip(`${stage.name} (${totalCount} ${unit}${totalCount > 1 ? (unit === 'branch' ? 'es' : 's') : ''})`, stage.status, durText, 'click to toggle branches');
+      const tip = buildTip(stage.name, stage.status, durText, `${totalCount} ${unit}${totalCount > 1 ? (unit === 'branch' ? 'es' : 's') : ''} · click circle for logs`);
 
       nodesSvg += renderHubNode({
         x: curX, y: yMain, hubType, status: stage.status, name: stage.name,
-        durationText: durText, errorSummary: stage.errorSummary,
-        downstreamCount: totalCount, expanded, hubId: `${run.uid}::${stage.nodeId || i}`, tip
-      }) + renderStageNoteCallout(curX, yMain, R_HUB, stage.note);
+        durationText: durText, errorSummary: stage.errorSummary, description: stage.description,
+        downstreamCount: totalCount, expanded, hubId: `${run.uid}::${stage.nodeId || i}`, tip,
+        jobFullName: run.jobFullName || '', buildNumber: run.buildNumber ?? '', nodeId: stage.nodeId || ''
+      }) + renderStageNoteCallout(curX, yMain, R_HUB, stage.note, labelExtraAbove(stage.name));
 
       if (expanded) {
         const br = renderHubBranches(curX, yMain, stage, tracks, true, ctx, safeUrlResolver);
@@ -416,17 +445,17 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       const stageExtra = [stage.nodeName ? `node: ${stage.nodeName}` : '', stage.errorSummary || ''].filter(Boolean).join(' · ');
       nodesSvg += renderStageNode({
         x: curX, y: yMain, r: R_REGULAR, status: stage.status, iconHint: stage.iconHint,
-        name: stage.name, durationText: durText, errorSummary: stage.errorSummary,
+        name: stage.name, durationText: durText, errorSummary: stage.errorSummary, description: stage.description,
         tip: buildTip(stage.name, stage.status, durText, stageExtra),
         jobFullName: run.jobFullName || '', buildNumber: run.buildNumber ?? '', nodeId: stage.nodeId || ''
-      }) + renderStageNoteCallout(curX, yMain, R_REGULAR, stage.note);
+      }) + renderStageNoteCallout(curX, yMain, R_REGULAR, stage.note, labelExtraAbove(stage.name));
       if (curX > maxX) maxX = curX;
     }
 
     lastRightEdge = stageRightEdge;
     if (i === argoAnchorIndex) {
       const minBoxX = Math.max(stageRightEdge + 14, maxX + 18);
-      const argoTail = renderArgoInlineTail(run.argoCd, stageRightEdge, yMain, minBoxX, { expanded: argoExpanded, hubId: `${run.uid}::argo` });
+      const argoTail = renderArgoInlineTail(run.argoCd, stageRightEdge, yMain, minBoxX, { expanded: argoExpanded, hubId: `${run.uid}::argo`, i18n });
       argoSvg = argoTail.svg;
       argoRightX = argoTail.rightX;
       argoBottomY = argoTail.bottomY;
@@ -434,15 +463,18 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       if (argoTail.rightX > maxX) maxX = argoTail.rightX;
       if (hasNext) {
         const nextIsHub = stageMeta[i + 1].isHub;
-        const nextX = argoTail.rightX + Math.max(46, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note) / 2) + 14);
+        const nextErr = !stageMeta[i + 1].expanded ? stages[i + 1].errorSummary : null;
+        const nextX = argoTail.rightX + Math.max(46, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note, nextErr) / 2) + 14);
         trunkSvg += renderTrunkSegment(argoTail.rightX, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
         curX = nextX;
       }
     } else if (hasNext) {
       const nextIsHub = stageMeta[i + 1].isHub;
+      const curErr = !expanded ? stage.errorSummary : null;
+      const nextErr = !stageMeta[i + 1].expanded ? stages[i + 1].errorSummary : null;
       const nextX = (isHub && expanded)
-        ? stageRightEdge + Math.max(34, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note) / 2) + 8)
-        : curX + stepBetweenNames(stage.name, stages[i + 1].name, isHub ? 8 : (nextIsHub ? 4 : 0), stage.note, stages[i + 1].note);
+        ? stageRightEdge + Math.max(34, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note, nextErr) / 2) + 8)
+        : curX + stepBetweenNames(stage.name, stages[i + 1].name, isHub ? 8 : (nextIsHub ? 4 : 0), stage.note, stages[i + 1].note, curErr, nextErr);
       trunkSvg += renderTrunkSegment(stageRightEdge, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
       curX = nextX;
     }

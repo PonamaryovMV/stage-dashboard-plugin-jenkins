@@ -18,9 +18,11 @@ import org.jenkinsci.plugins.workflow.support.actions.EnvironmentAction;
  * Package-private helper extracting cause summary, Git metadata, Argo CD tags,
  * and {@code FLEET_TAG_*} tags without adding hard plugin dependencies.
  */
-final class RunMetadataExtractor {
+public final class RunMetadataExtractor {
 
     private static final String BUILD_DATA_CLASS = "hudson.plugins.git.util.BuildData";
+    private static final String ABSTRACT_TEST_ACTION_CLASS = "hudson.tasks.test.AbstractTestResultAction";
+    private static final String JUNIT_TEST_ACTION_CLASS = "hudson.tasks.junit.TestResultAction";
     private static final String TAG_PREFIX = "FLEET_TAG_";
 
     private RunMetadataExtractor() {
@@ -31,6 +33,29 @@ final class RunMetadataExtractor {
             return null;
         }
         return StageNodeSupport.sanitizeErrorSummary(causes.get(0).getShortDescription());
+    }
+
+    /**
+     * Extracts {@code FLEET_TAG_*} tags from run parameters and environment.
+     */
+    public static Map<String, String> extractTags(WorkflowRun run) {
+        if (run == null) {
+            return Map.of();
+        }
+        Map<String, String> tags = new TreeMap<>();
+        collectTagsFromParams(tags, run.getAction(ParametersAction.class));
+        EnvironmentAction envAction = run.getAction(EnvironmentAction.class);
+        try {
+            EnvVars env = envAction != null
+                    ? envAction.getEnvironment()
+                    : run.getEnvironment(TaskListener.NULL);
+            if (env != null) {
+                collectTagsFromMap(tags, env);
+            }
+        } catch (IOException | InterruptedException | RuntimeException ignored) {
+            if (Thread.currentThread().isInterrupted()) Thread.currentThread().interrupt();
+        }
+        return tags;
     }
 
     static RunEnvInfo extractEnvInfo(WorkflowRun run) {
@@ -65,11 +90,7 @@ final class RunMetadataExtractor {
             argoAppName = readParamString(params, "FLEET_ARGOCD_APP");
             argoChildApps = readParamString(params, "FLEET_ARGOCD_CHILD_APPS");
             argoStageName = readParamString(params, "FLEET_ARGOCD_STAGE");
-            for (ParameterValue pv : params.getParameters()) {
-                if (pv != null && pv.getName() != null && pv.getValue() != null) {
-                    putTagIfPrefixed(tags, pv.getName(), String.valueOf(pv.getValue()));
-                }
-            }
+            collectTagsFromParams(tags, params);
         }
 
         EnvironmentAction envAction = run.getAction(EnvironmentAction.class);
@@ -98,6 +119,15 @@ final class RunMetadataExtractor {
         if (overrideCommit != null) commitShort = overrideCommit;
 
         return new RunEnvInfo(branch, commitShort, clusterName, argoAppName, argoChildApps, argoStageName, tags);
+    }
+
+    private static void collectTagsFromParams(Map<String, String> tags, ParametersAction params) {
+        if (params == null) return;
+        for (ParameterValue pv : params.getParameters()) {
+            if (pv != null && pv.getName() != null && pv.getValue() != null) {
+                putTagIfPrefixed(tags, pv.getName(), String.valueOf(pv.getValue()));
+            }
+        }
     }
 
     private static void collectTagsFromMap(Map<String, String> tags, Map<String, String> source) {
@@ -169,6 +199,64 @@ final class RunMetadataExtractor {
         if (a != null && !a.isBlank()) return a;
         if (b != null && !b.isBlank()) return b;
         return null;
+    }
+
+    /**
+     * Extracts aggregated JUnit/AbstractTestResultAction test counts via reflection without a hard junit dependency (#A52).
+     */
+    public static TestCounts extractTestSummary(WorkflowRun run) {
+        return run != null ? extractTestSummary(run.getAllActions()) : null;
+    }
+
+    public static TestCounts extractTestSummary(List<? extends Action> actions) {
+        if (actions == null || actions.isEmpty()) {
+            return null;
+        }
+        int total = 0;
+        int failed = 0;
+        int skipped = 0;
+        boolean found = false;
+        for (Action action : actions) {
+            if (action == null || !isTestResultAction(action.getClass())) {
+                continue;
+            }
+            try {
+                int t = ((Number) action.getClass().getMethod("getTotalCount").invoke(action)).intValue();
+                int f = ((Number) action.getClass().getMethod("getFailCount").invoke(action)).intValue();
+                int s = ((Number) action.getClass().getMethod("getSkipCount").invoke(action)).intValue();
+                if (t > 0) {
+                    total += t;
+                    failed += Math.max(0, f);
+                    skipped += Math.max(0, s);
+                    found = true;
+                }
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // Non-standard test action; skip gracefully.
+            }
+        }
+        return found && total > 0 ? new TestCounts(total, failed, skipped) : null;
+    }
+
+    private static boolean isTestResultAction(Class<?> clazz) {
+        for (Class<?> c = clazz; c != null && c != Object.class; c = c.getSuperclass()) {
+            String name = c.getName();
+            if (ABSTRACT_TEST_ACTION_CLASS.equals(name) || JUNIT_TEST_ACTION_CLASS.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static final class TestCounts {
+        public final int total;
+        public final int failed;
+        public final int skipped;
+
+        public TestCounts(int total, int failed, int skipped) {
+            this.total = Math.max(0, total);
+            this.failed = Math.max(0, failed);
+            this.skipped = Math.max(0, skipped);
+        }
     }
 
     static final class RunEnvInfo {

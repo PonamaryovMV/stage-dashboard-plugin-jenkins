@@ -6,6 +6,7 @@
  */
 
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
+import { safeArgoLink } from './subway-argo.js';
 import { formatDownstreamLabel, formatDuration } from './subway-geometry.js';
 
 const STATUS_LABELS_RU = {
@@ -92,7 +93,8 @@ function formatArgoLine(argoCd, safeUrlResolver) {
   const text = argoCd.error
     ? `Argo CD: ${argoCd.error}`
     : `Argo CD: ${[app, sync, health].filter(Boolean).join(' · ')}`;
-  const safeHref = safeUrlResolver ? safeUrlResolver(argoCd.appUrl) : null;
+  const argoLink = safeArgoLink(argoCd.serverUrl, argoCd.appName);
+  const safeHref = argoLink || (argoCd.appUrl && safeUrlResolver ? safeUrlResolver(argoCd.appUrl) : null);
   if (safeHref) {
     return `<a class="jfs-tile-argo" href="${escapeXml(safeHref)}" target="_blank" rel="noopener noreferrer">${escapeXml(text)} ↗</a>`;
   }
@@ -108,20 +110,28 @@ function renderStageTile(stage, opts = {}) {
   const name = stage.name || 'Stage';
   const noteText = stage.note ? [stage.note.title, stage.note.text].filter(Boolean).join(': ') : '';
   const errText = stage.errorSummary || '';
+  const descText = stage.description ? String(stage.description).trim() : '';
   const nodeId = stage.nodeId ? String(stage.nodeId) : '';
   const canOpenLog = Boolean(run && run.jobFullName && run.buildNumber && nodeId);
 
   const attrs = canOpenLog
-    ? `data-stage-node="1" data-job-full-name="${escapeXml(run.jobFullName)}" data-build-number="${escapeXml(run.buildNumber)}" data-node-id="${escapeXml(nodeId)}" data-stage-name="${escapeXml(name)}"`
+    ? `data-stage-node="1" data-job="${escapeXml(run.jobFullName)}" data-build="${escapeXml(run.buildNumber)}" data-node-id="${escapeXml(nodeId)}" data-stage-name="${escapeXml(name)}" data-stage-status="${st}" data-stage-duration="${escapeXml(dur)}" data-error-summary="${escapeXml(errText)}"`
     : '';
-  const tag = canOpenLog ? 'button' : 'div';
-  const typeAttr = canOpenLog ? ' type="button"' : '';
+  const hasNestedInteractive = canOpenLog && (argoHtml.includes('<a ') || Boolean(descText));
+  const tag = (canOpenLog && !hasNestedInteractive) ? 'button' : 'div';
+  const interactiveAttrs = hasNestedInteractive
+    ? ' role="button" tabindex="0"'
+    : (canOpenLog ? ' type="button"' : '');
   const aria = `${name}, ${label}, ${dur}`;
+  const helpBtn = descText
+    ? `<button type="button" class="jfs-tile-help" data-stage-help="1" data-stage-name="${escapeXml(name)}" data-stage-desc="${escapeXml(descText)}" data-tip="${escapeXml(descText)}" aria-label="${escapeXml(`${name}: ${descText}`)}">?</button>`
+    : '';
 
-  return `<${tag}${typeAttr} class="jfs-tile${compact ? ' is-compact' : ''}${canOpenLog ? ' is-clickable' : ''}" style="--tile-col:${col}" aria-label="${escapeXml(aria)}" ${attrs}>
+  return `<${tag}${interactiveAttrs} class="jfs-tile${compact ? ' is-compact' : ''}${canOpenLog ? ' is-clickable' : ''}" style="--tile-col:${col}" aria-label="${escapeXml(aria)}" ${attrs}>
     <div class="jfs-tile-top">
       ${shapeIconSvg(st, compact ? 28 : 32)}
       <span class="jfs-tile-dur jfs-tabular">${escapeXml(dur)}</span>
+      ${helpBtn}
     </div>
     <div class="jfs-tile-name">${escapeXml(name)}</div>
     ${noteText ? `<div class="jfs-tile-note">${escapeXml(noteText)}</div>` : ''}

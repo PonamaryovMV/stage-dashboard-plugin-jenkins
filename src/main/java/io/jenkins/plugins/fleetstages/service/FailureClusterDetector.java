@@ -1,5 +1,6 @@
 package io.jenkins.plugins.fleetstages.service;
 
+import io.jenkins.plugins.fleetstages.model.DownstreamRunDto;
 import io.jenkins.plugins.fleetstages.model.FailureClusterDto;
 import io.jenkins.plugins.fleetstages.model.ParallelBranchDto;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
@@ -31,6 +32,7 @@ public final class FailureClusterDetector {
     private static final Pattern PORT_PATTERN = Pattern.compile(":\\d+\\b");
     private static final Pattern DIGITS_PATTERN = Pattern.compile("\\d+");
     private static final Set<String> PROBLEM_STATUSES = Set.of("FAILED", "UNSTABLE", "ABORTED");
+    private static final int MAX_TRAVERSAL_DEPTH = 5;
 
     private FailureClusterDetector() {
     }
@@ -70,16 +72,21 @@ public final class FailureClusterDetector {
             String app = run.getApp() != null && !run.getApp().isBlank()
                     ? run.getApp() : run.getJobFullName();
             Set<String> seenInRun = new HashSet<>();
-            collectProblemStages(run.getStages(), app, seenInRun, groups);
+            collectProblemStages(run.getStages(), app, null, 0, seenInRun, groups);
         }
 
         List<FailureClusterDto> result = new ArrayList<>();
         for (ClusterAccumulator acc : groups.values()) {
             if (acc.count >= 2) {
                 List<String> appsList = new ArrayList<>(acc.apps);
-                String filterQuery = "regex:(" + appsList.stream()
+                String regexQuery = "regex:(" + appsList.stream()
                         .map(FailureClusterDetector::escapeRegexLiteral)
                         .collect(Collectors.joining("|")) + ")";
+                // #A4: If regex exceeds QueueRunCollector's 256-char limit (e.g. >25 apps),
+                // emit an exact apps: list so SearchMatcher matches all affected apps in O(1).
+                String filterQuery = regexQuery.length() <= "regex:".length() + 256
+                        ? regexQuery
+                        : "apps:" + String.join(",", appsList);
                 result.add(new FailureClusterDto(
                         acc.stageName, acc.normalizedError, acc.count, appsList, filterQuery));
             }
@@ -94,19 +101,27 @@ public final class FailureClusterDetector {
     private static void collectProblemStages(
             List<StageNodeDto> stages,
             String app,
+            String downstreamPrefix,
+            int depth,
             Set<String> seenInRun,
             Map<String, ClusterAccumulator> groups) {
-        if (stages == null || stages.isEmpty()) {
+        if (stages == null || stages.isEmpty() || depth > MAX_TRAVERSAL_DEPTH) {
             return;
         }
         for (StageNodeDto stage : stages) {
+            if (stage == null) {
+                continue;
+            }
             if (PROBLEM_STATUSES.contains(stage.getStatus())) {
                 String normalized = normalizeError(stage.getErrorSummary());
                 if (normalized != null && stage.getName() != null) {
-                    String key = stage.getName() + "|" + normalized;
+                    String displayStage = downstreamPrefix != null
+                            ? downstreamPrefix + " / " + stage.getName()
+                            : stage.getName();
+                    String key = displayStage + "|" + normalized;
                     if (seenInRun.add(key)) {
                         ClusterAccumulator acc = groups.computeIfAbsent(
-                                key, k -> new ClusterAccumulator(stage.getName(), normalized));
+                                key, k -> new ClusterAccumulator(displayStage, normalized));
                         acc.count++;
                         if (app != null && !app.isBlank()) {
                             acc.apps.add(app);
@@ -115,7 +130,19 @@ public final class FailureClusterDetector {
                 }
             }
             for (ParallelBranchDto branch : stage.getParallelBranches()) {
-                collectProblemStages(branch.getStages(), app, seenInRun, groups);
+                collectProblemStages(branch.getStages(), app, downstreamPrefix, depth + 1, seenInRun, groups);
+            }
+            for (DownstreamRunDto ds : stage.getDownstream()) {
+                if (ds == null || ds.isRestricted() || !PROBLEM_STATUSES.contains(ds.getStatus())) {
+                    continue;
+                }
+                String dsLabel = (ds.getDisplayName() != null && !ds.getDisplayName().isBlank())
+                        ? ds.getDisplayName()
+                        : ds.getJobFullName();
+                String nextPrefix = (dsLabel != null && !dsLabel.isBlank())
+                        ? (downstreamPrefix != null ? downstreamPrefix + " / " + dsLabel : dsLabel)
+                        : downstreamPrefix;
+                collectProblemStages(ds.getStages(), app, nextPrefix, depth + 1, seenInRun, groups);
             }
         }
     }

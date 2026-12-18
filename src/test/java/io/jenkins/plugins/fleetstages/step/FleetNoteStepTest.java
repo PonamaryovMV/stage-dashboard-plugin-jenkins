@@ -64,4 +64,56 @@ public class FleetNoteStepTest {
         StageNodeDto unitTest = stages.get(2);
         assertNull(unitTest.getNote());
     }
+
+    @Test
+    public void repeatedFleetNoteReplacesActionInsteadOfAppending() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "note-replace-job");
+        job.setDefinition(new CpsFlowDefinition(
+                "node {\n"
+                        + "  stage('Deploy') {\n"
+                        + "    fleetNote text: 'Step 1', title: 'Progress', tone: 'info'\n"
+                        + "    fleetNote text: 'Step 2', title: 'Progress', tone: 'ok'\n"
+                        + "  }\n"
+                        + "}\n",
+                true));
+
+        WorkflowRun run = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        var deployNode = new org.jenkinsci.plugins.workflow.graphanalysis.DepthFirstScanner()
+                .allNodes(run.getExecution().getCurrentHeads()).stream()
+                .filter(n -> n.getActions(io.jenkins.plugins.fleetstages.model.FleetStageNoteAction.class).size() > 0)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1, deployNode.getActions(io.jenkins.plugins.fleetstages.model.FleetStageNoteAction.class).size());
+        assertEquals("Step 2", deployNode.getAction(io.jenkins.plugins.fleetstages.model.FleetStageNoteAction.class).getText());
+    }
+
+    @Test
+    public void attachesStageDescriptionViaStepAndWithEnvAndRecordsStartTime() throws Exception {
+        j.timeout = 240;
+        WorkflowJob job = j.createProject(WorkflowJob.class, "desc-demo");
+        job.setDefinition(new CpsFlowDefinition(
+                "node {\n"
+                + "  stage('DWH Sync') {\n"
+                + "    fleet_stage_description 'Синхронизирует витрины данных с DWH'\n"
+                + "    echo 'synced'\n"
+                + "  }\n"
+                + "  stage('Canary Gate') {\n"
+                + "    withEnv(['fleet_stage_description=Проверяет метрики канареечного релиза']) {\n"
+                + "      echo 'canary ok'\n"
+                + "    }\n"
+                + "  }\n"
+                + "  stage('Plain') {\n"
+                + "    echo 'plain'\n"
+                + "  }\n"
+                + "}\n",
+                true));
+
+        WorkflowRun run = j.buildAndAssertSuccess(job);
+        List<StageNodeDto> stages = StageTreeExtractor.extractStages(run);
+        assertEquals(3, stages.size());
+        assertEquals("Синхронизирует витрины данных с DWH", stages.get(0).getDescription());
+        assertEquals("Проверяет метрики канареечного релиза", stages.get(1).getDescription());
+        assertNull(stages.get(2).getDescription());
+        org.junit.Assert.assertTrue("startTimeMillis must be populated (#A46)", stages.get(0).getStartTimeMillis() > 0L);
+    }
 }

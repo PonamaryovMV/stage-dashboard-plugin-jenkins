@@ -1,9 +1,10 @@
 /**
  * Parameterized Rebuild modal (#15) for Jenkins Fleet Stages.
  */
-import { el } from './fleet-log-helpers.js';
+import { el, trapFocusTab } from './fleet-log-helpers.js';
 
 export async function openRebuildModal({ paramsEndpoint, rebuildEndpoint, job, build, rootUrl, i18n = {}, postRunAction, onSuccess, onError }) {
+  const prevFocused = typeof document !== 'undefined' ? document.activeElement : null;
   const url = new URL(paramsEndpoint);
   url.searchParams.set('job', job);
   url.searchParams.set('build', String(build));
@@ -35,11 +36,13 @@ export async function openRebuildModal({ paramsEndpoint, rebuildEndpoint, job, b
   modal.setAttribute('aria-modal', 'true');
 
   const head = el('div', 'jfs-modal-head');
-  const titleText = `${i18n['rebuild.title'] || 'Перезапуск с параметрами'}: ${job} #${build}`;
+  const titleText = `${i18n['rebuild.title'] || 'Rebuild with Parameters'}: ${job} #${build}`;
   const titleEl = el('h2', 'jfs-modal-title', titleText);
+  titleEl.id = 'jfs-rebuild-modal-title';
+  modal.setAttribute('aria-labelledby', titleEl.id);
   const closeBtn = el('button', 'jfs-btn jfs-btn-sm', '×');
   closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', i18n['rebuild.cancel'] || 'Отмена');
+  closeBtn.setAttribute('aria-label', i18n['rebuild.cancel'] || 'Cancel');
   head.append(titleEl, closeBtn);
 
   const form = el('form', 'jfs-modal-form');
@@ -102,8 +105,18 @@ export async function openRebuildModal({ paramsEndpoint, rebuildEndpoint, job, b
   const close = () => {
     document.removeEventListener('keydown', onKey);
     backdrop.remove();
+    if (prevFocused && prevFocused.isConnected && typeof prevFocused.focus === 'function') {
+      prevFocused.focus();
+    }
   };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'Tab') {
+      trapFocusTab(modal, e);
+    }
+  };
   document.addEventListener('keydown', onKey);
   closeBtn.addEventListener('click', close);
   cancelBtn.addEventListener('click', close);
@@ -122,11 +135,12 @@ export async function openRebuildModal({ paramsEndpoint, rebuildEndpoint, job, b
       close();
       if (onSuccess) await onSuccess();
     } catch (err) {
-      errBox.textContent = err.message || 'Request failed';
+      errBox.textContent = err.message || i18n['error.requestFailed'] || 'Request failed';
       errBox.classList.remove('jfs-hidden');
       submitBtn.disabled = false;
     }
   });
 
   if (inputs[0]) inputs[0].ctrl.focus();
+  else submitBtn.focus();
 }

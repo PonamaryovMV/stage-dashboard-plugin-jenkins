@@ -7,30 +7,61 @@
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
 import { formatDownstreamLabel, formatDuration } from './subway-geometry.js';
 
-function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver) {
+function resolveOriginMs(run, stages) {
+  const runStart = Number(run && run.startTimeMillis) || 0;
+  let minStageStart = 0;
+  for (const st of stages) {
+    const t = Number(st && st.startTimeMillis) || 0;
+    if (t > 0 && (minStageStart === 0 || t < minStageStart)) minStageStart = t;
+  }
+  if (runStart > 0 && minStageStart > 0) return Math.min(runStart, minStageStart);
+  return runStart || minStageStart;
+}
+
+function resolveRelativeStart(rawStartMs, originMs, fallbackMs) {
+  const ts = Number(rawStartMs) || 0;
+  if (originMs > 0 && ts > 0) return Math.max(0, ts - originMs);
+  return Math.max(0, fallbackMs);
+}
+
+function appendStageGanttRows(run, st, fallbackStart, originMs, depth, rows, safeUrlResolver) {
   const pbs = Array.isArray(st.parallelBranches) ? st.parallelBranches : [];
   const dsList = Array.isArray(st.downstream) ? st.downstream : [];
   const isGroup = pbs.length > 0 || dsList.length > 0;
+  const stageStart = resolveRelativeStart(st.startTimeMillis, originMs, fallbackStart);
   const stageDur = Math.max(0, Number(st.durationMillis) || 0);
   const childRows = [];
-  let maxChildDur = stageDur;
+  let maxEndMs = stageStart + stageDur;
 
   if (pbs.length > 0 && depth < 4) {
     let maxPb = 0;
     const pbInfo = pbs.map((pb) => {
       const kids = Array.isArray(pb.stages) ? pb.stages : [];
+      const firstKidStart = kids.reduce((min, k) => {
+        const t = Number(k && k.startTimeMillis) || 0;
+        return t > 0 && (min === 0 || t < min) ? t : min;
+      }, 0);
+      const pbStart = resolveRelativeStart(firstKidStart, originMs, stageStart);
       const sumKids = kids.reduce((acc, k) => acc + Math.max(0, Number(k.durationMillis) || 0), 0);
-      const dur = Math.max(0, Number(pb.durationMillis) || sumKids);
+      let spanKids = sumKids;
+      if (originMs > 0 && firstKidStart > 0) {
+        const maxKidEnd = kids.reduce((mx, k) => {
+          const ks = resolveRelativeStart(k && k.startTimeMillis, originMs, pbStart);
+          return Math.max(mx, ks + Math.max(0, Number(k && k.durationMillis) || 0));
+        }, pbStart);
+        spanKids = Math.max(spanKids, maxKidEnd - pbStart);
+      }
+      const dur = Math.max(0, Number(pb.durationMillis) || spanKids);
       if (dur > maxPb) maxPb = dur;
       const firstFail = kids.find((k) => ['FAILED', 'ABORTED', 'UNSTABLE'].includes(normalizeStatus(k.status))) || kids[0];
-      return { pb, kids, dur, firstFail };
+      return { pb, kids, pbStart, dur, firstFail };
     });
-    if (maxPb > maxChildDur) maxChildDur = maxPb;
-    for (const { pb, kids, dur, firstFail } of pbInfo) {
+    for (const { pb, kids, pbStart, dur, firstFail } of pbInfo) {
+      if (pbStart + dur > maxEndMs) maxEndMs = pbStart + dur;
       const hasComplexKids = kids.length > 1 || kids.some((k) => (k.parallelBranches && k.parallelBranches.length) || (k.downstream && k.downstream.length));
       childRows.push({
         label: `↳ ${pb.name || 'parallel'}`,
-        startMs: stageStart,
+        startMs: pbStart,
         durMs: dur,
         status: pb.status || (firstFail ? firstFail.status : st.status),
         kind: hasComplexKids ? 'group' : 'parallel',
@@ -43,9 +74,10 @@ function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver)
         errorSummary: firstFail ? firstFail.errorSummary : ''
       });
       if (hasComplexKids) {
-        let kidCursor = stageStart;
+        let kidCursor = pbStart;
         for (const kid of kids) {
-          kidCursor += appendStageGanttRows(run, kid, kidCursor, depth + 2, childRows, safeUrlResolver);
+          kidCursor = appendStageGanttRows(run, kid, kidCursor, originMs, depth + 2, childRows, safeUrlResolver);
+          if (kidCursor > maxEndMs) maxEndMs = kidCursor;
         }
       }
     }
@@ -54,16 +86,17 @@ function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver)
   if (dsList.length > 0 && depth < 4) {
     let maxDs = 0;
     const dsInfo = dsList.map((ds) => {
+      const dsStart = resolveRelativeStart(ds.startTimeMillis, originMs, stageStart);
       const dur = Math.max(0, Number(ds.durationMillis) || 0);
       if (dur > maxDs) maxDs = dur;
-      return { ds, dur };
+      return { ds, dsStart, dur };
     });
-    if (maxDs > maxChildDur) maxChildDur = maxDs;
-    for (const { ds, dur } of dsInfo) {
+    for (const { ds, dsStart, dur } of dsInfo) {
+      if (dsStart + dur > maxEndMs) maxEndMs = dsStart + dur;
       const label = ds.restricted ? '↳ Restricted' : `↳ ${formatDownstreamLabel(ds)} ↗`;
       childRows.push({
         label,
-        startMs: stageStart,
+        startMs: dsStart,
         durMs: dur,
         status: ds.status,
         kind: 'downstream',
@@ -74,7 +107,7 @@ function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver)
     }
   }
 
-  const effectiveDur = Math.max(stageDur, maxChildDur);
+  const effectiveDur = Math.max(stageDur, maxEndMs - stageStart);
   rows.push({
     label: depth > 0 ? `↳ ${st.name || 'Stage'}` : (st.name || 'Stage'),
     startMs: stageStart,
@@ -90,17 +123,20 @@ function appendStageGanttRows(run, st, stageStart, depth, rows, safeUrlResolver)
     nodeName: st.nodeName || ''
   });
   for (const cr of childRows) rows.push(cr);
-  return effectiveDur;
+  return stageStart + effectiveDur;
 }
 
-function buildGanttRows(run, safeUrlResolver) {
+export function buildGanttRows(run, safeUrlResolver) {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
+  const originMs = resolveOriginMs(run, stages);
   const rows = [];
   let cursorMs = 0;
+  let maxEndMs = 0;
   for (const st of stages) {
-    cursorMs += appendStageGanttRows(run, st, cursorMs, 0, rows, safeUrlResolver);
+    cursorMs = appendStageGanttRows(run, st, cursorMs, originMs, 0, rows, safeUrlResolver);
+    if (cursorMs > maxEndMs) maxEndMs = cursorMs;
   }
-  const totalMs = Math.max(Number(run && run.durationMillis) || 0, cursorMs, 1000);
+  const totalMs = Math.max(Number(run && run.durationMillis) || 0, maxEndMs, 1000);
   return { rows, totalMs };
 }
 

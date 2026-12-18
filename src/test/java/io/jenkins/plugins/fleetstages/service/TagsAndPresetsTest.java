@@ -9,6 +9,7 @@ import hudson.model.Cause;
 import hudson.model.CauseAction;
 import hudson.model.Item;
 import hudson.model.ParametersAction;
+import hudson.model.Result;
 import hudson.model.StringParameterValue;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -254,6 +255,40 @@ public class TagsAndPresetsTest {
         var paramDto = StageTreeExtractor.extractRunGraph(paramRun, "AC-GIT");
         assertEquals("release/1.0", paramDto.getGitBranch());
         assertEquals("fedcba9", paramDto.getGitCommitShort());
+    }
+
+    @Test
+    public void availableTagsIncludesAllFolderTagsWhenStatusFiltered() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-StatusTags");
+        Folder fp = ac.createProject(Folder.class, "FP1");
+
+        WorkflowJob okJob = fp.createProject(WorkflowJob.class, "ok-app");
+        okJob.setDefinition(new CpsFlowDefinition(
+                "env.FLEET_TAG_ENV = 'prod'\n"
+                        + "stage('Build') { echo 'ok' }\n",
+                true));
+
+        WorkflowJob failJob = fp.createProject(WorkflowJob.class, "fail-app");
+        failJob.setDefinition(new CpsFlowDefinition(
+                "env.FLEET_TAG_ENV = 'staging'\n"
+                        + "stage('Build') { error 'boom' }\n",
+                true));
+
+        j.assertBuildStatusSuccess(okJob.scheduleBuild2(0));
+        j.assertBuildStatus(Result.FAILURE, failJob.scheduleBuild2(0));
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        wc.getOptions().setCssEnabled(false);
+
+        Page failedPage = wc.getPage(new URL(j.getURL(), "job/AC-StatusTags/fleet-stages/api/runs?status=FAILED"));
+        assertEquals(200, failedPage.getWebResponse().getStatusCode());
+        JSONObject failedJson = JSONObject.fromObject(failedPage.getWebResponse().getContentAsString());
+        assertEquals(1, failedJson.getJSONArray("runs").size());
+        assertEquals("fail-app", failedJson.getJSONArray("runs").getJSONObject(0).getString("app"));
+        JSONArray availableTags = failedJson.getJSONArray("availableTags");
+        assertTrue(availableTags.contains("ENV: prod"));
+        assertTrue(availableTags.contains("ENV: staging"));
     }
 
     private Page postWithCrumb(JenkinsRule.WebClient wc, String relativeUrl) throws Exception {

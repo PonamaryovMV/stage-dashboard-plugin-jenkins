@@ -4,7 +4,12 @@ import {
   stripAnsi,
   splitLineTimestamp,
   isErrorOrWarnLine,
-  buildDisplayItems
+  buildDisplayItems,
+  computeVirtualWindow,
+  countSubstringMatches,
+  buildLogPermalink,
+  parseLogPermalink,
+  mergeIncrementalLogData
 } from '../src/main/webapp/js/fleet-log-helpers.js';
 
 test('stripAnsi removes SGR color codes and control characters', () => {
@@ -58,4 +63,62 @@ test('buildDisplayItems filters onlyErrors with +-3 context and collapses repeti
     expandedNoise: new Set()
   });
   assert.ok(collapsed.some((x) => x.type === 'noise' && x.count >= 5));
+});
+
+test('computeVirtualWindow slices large lists with overscan and spacers', () => {
+  const win = computeVirtualWindow(2000, 1800, 360, 18, 10);
+  assert.equal(win.startIdx, 90);
+  assert.equal(win.endIdx, 130);
+  assert.equal(win.topPx, 90 * 18);
+  assert.equal(win.bottomPx, (2000 - 130) * 18);
+
+  const empty = computeVirtualWindow(0, 0, 360, 18, 10);
+  assert.deepEqual(empty, { startIdx: 0, endIdx: 0, topPx: 0, bottomPx: 0 });
+});
+
+test('countSubstringMatches counts case-insensitive occurrences', () => {
+  assert.equal(countSubstringMatches('Error: first error and ERROR', 'error'), 3);
+  assert.equal(countSubstringMatches('hello world', ''), 0);
+});
+
+test('buildLogPermalink and parseLogPermalink round-trip job, build, nodeId, and line', () => {
+  const link = buildLogPermalink('https://ci.example.com/fleet-stages/?status=FAILED', {
+    job: 'AC/FP-1/app',
+    build: 42,
+    nodeId: '15',
+    line: 128
+  });
+  const parsed = parseLogPermalink(new URL(link).search);
+  assert.deepEqual(parsed, { job: 'AC/FP-1/app', build: '42', nodeId: '15', line: 128 });
+  assert.equal(parseLogPermalink('?status=FAILED'), null);
+});
+
+test('mergeIncrementalLogData appends lines/segments and honors reset=true', () => {
+  const existing = {
+    lines: ['l1'],
+    segments: [{ stepId: 's1', status: 'RUNNING', durationMillis: 100, lines: ['l1'] }],
+    nextByte: 10,
+    hasMore: false,
+    reset: false
+  };
+  const merged = mergeIncrementalLogData(existing, {
+    lines: ['l2', 'l3'],
+    segments: [
+      { stepId: 's1', fullCommand: 'sh mvn test', status: 'SUCCESS', durationMillis: 250, lines: ['l2'] },
+      { stepId: 's2', fullCommand: 'echo done', status: 'RUNNING', durationMillis: 10, lines: ['l3'] }
+    ],
+    nextByte: 30,
+    hasMore: false,
+    reset: false
+  });
+  assert.deepEqual(merged.lines, ['l1', 'l2', 'l3']);
+  assert.equal(merged.segments.length, 2);
+  assert.deepEqual(merged.segments[0].lines, ['l1', 'l2']);
+  assert.equal(merged.segments[0].fullCommand, 'sh mvn test');
+  assert.equal(merged.segments[1].fullCommand, 'echo done');
+  assert.equal(merged.segments[0].status, 'SUCCESS');
+  assert.equal(merged.nextByte, 30);
+
+  const resetDelta = { lines: ['fresh'], segments: [], nextByte: 5, reset: true };
+  assert.equal(mergeIncrementalLogData(existing, resetDelta), resetDelta);
 });

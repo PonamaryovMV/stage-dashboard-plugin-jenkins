@@ -26,6 +26,7 @@ import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
 final class StageLogSegmentSupport {
 
     private static final int MAX_DETAIL_LENGTH = 60;
+    private static final int MAX_FULL_COMMAND_LENGTH = 16_384;
 
     private StageLogSegmentSupport() {
     }
@@ -33,13 +34,15 @@ final class StageLogSegmentSupport {
     static String extractCommand(FlowNode node) {
         if (node instanceof StepNode) {
             StepDescriptor desc = ((StepNode) node).getDescriptor();
-            if (desc != null && desc.getFunctionName() != null && !desc.getFunctionName().isBlank()) {
-                return desc.getFunctionName();
+            String descFn = desc != null ? desc.getFunctionName() : null;
+            if (descFn != null && !descFn.isBlank()) {
+                return descFn;
             }
         }
         LabelAction label = node.getAction(LabelAction.class);
-        if (label != null && label.getDisplayName() != null && !label.getDisplayName().isBlank()) {
-            return label.getDisplayName();
+        String labelName = label != null ? label.getDisplayName() : null;
+        if (labelName != null && !labelName.isBlank()) {
+            return labelName;
         }
         String fn = node.getDisplayFunctionName();
         return (fn != null && !fn.isBlank()) ? fn : node.getDisplayName();
@@ -57,6 +60,24 @@ final class StageLogSegmentSupport {
         }
         WarningAction warn = node.getAction(WarningAction.class);
         return warn != null ? cleanSingleLine(warn.getMessage(), MAX_DETAIL_LENGTH) : null;
+    }
+
+    static String extractFullCommand(FlowNode node, String command) {
+        String args = ArgumentsAction.getStepArgumentsAsString(node);
+        String trimmedArgs = args != null ? args.trim() : null;
+        String baseCmd = (command != null && !command.isBlank()) ? command.trim() : null;
+        String combined;
+        if (trimmedArgs != null && !trimmedArgs.isEmpty()) {
+            combined = baseCmd != null ? baseCmd + " " + trimmedArgs : trimmedArgs;
+        } else {
+            combined = baseCmd;
+        }
+        if (combined == null || combined.isEmpty()) {
+            return null;
+        }
+        return combined.length() > MAX_FULL_COMMAND_LENGTH
+                ? combined.substring(0, MAX_FULL_COMMAND_LENGTH - 3) + "..."
+                : combined;
     }
 
     static String resolveStepStatus(
@@ -150,7 +171,7 @@ final class StageLogSegmentSupport {
             if (!segKeptReversed.isEmpty()) {
                 Collections.reverse(segKeptReversed);
                 keptReversed.add(new StageLogSegmentDto(
-                        seg.getStepId(), seg.getCommand(), seg.getDetail(),
+                        seg.getStepId(), seg.getCommand(), seg.getDetail(), seg.getFullCommand(),
                         seg.getStatus(), seg.getDurationMillis(), segKeptReversed));
             }
             if (hitBudget) {

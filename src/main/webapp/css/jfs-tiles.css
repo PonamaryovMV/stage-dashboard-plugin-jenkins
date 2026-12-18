@@ -1,0 +1,164 @@
+/* Accessible Tile View (Variant B) */
+
+.jfs-root.jfs-tiles-mode .jfs-run-meta {
+  width: 245px;
+  font-size: 1.06em;
+}
+.jfs-root.jfs-tiles-mode .jfs-app-link,
+.jfs-root.jfs-tiles-mode .jfs-build-link {
+  font-size: 1.06em;
+  font-weight: 700;
+}
+.jfs-tiles-wrap {
+  --jfs-tile-scale: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  font-size: calc(14px * var(--jfs-tile-scale));
+  line-height: 1.35;
+}
+.jfs-tiles-wrap.is-fit {
+  flex-wrap: wrap;
+  row-gap: 12px;
+}
+.jfs-tile {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.48em;
+  min-width: 12.8em;
+  max-width: 17.5em;
+  padding: 0.78em 0.92em;
+  border-radius: 10px;
+  border: 2.5px solid var(--tile-col, var(--jfs-border));
+  background: color-mix(in srgb, var(--tile-col, var(--jfs-muted)) 12%, var(--jfs-card));
+  color: var(--jfs-fg);
+  font-family: inherit;
+  font-size: inherit;
+  text-align: left;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.jfs-tile.is-compact {
+  min-width: 11.8em;
+  padding: 0.65em 0.8em;
+}
+.jfs-tile.is-clickable {
+  cursor: pointer;
+}
+.jfs-tile.is-clickable:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.16);
+}
+.jfs-tile:focus-visible {
+  outline: 3px solid var(--jfs-primary);
+  outline-offset: 2px;
+}
+.jfs-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65em;
+}
+.jfs-tile-ico {
+  flex-shrink: 0;
+}
+@keyframes jfsTilePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+.jfs-tile-ico.is-running {
+  animation: jfsTilePulse 1.4s ease-in-out infinite;
+}
+.jfs-tile-dur {
+  font-family: var(--jfs-font-mono);
+  font-size: 1.28em;
+  font-weight: 800;
+  color: var(--jfs-fg);
+  white-space: nowrap;
+}
+.jfs-tile-name {
+  font-size: 1.06em;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--jfs-fg);
+  word-break: break-word;
+}
+.jfs-tile-note,
+.jfs-tile-argo,
+.jfs-tile-err {
+  font-size: 0.8em;
+  font-weight: 600;
+  padding: 0.25em 0.48em;
+  border-radius: 5px;
+  background: var(--jfs-card);
+  border: 1px solid var(--jfs-border);
+  color: var(--jfs-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-decoration: none;
+}
+.jfs-tile-argo {
+  border-color: var(--jfs-primary);
+  color: var(--jfs-primary);
+}
+.jfs-tile-err {
+  border-color: var(--tile-col, var(--jfs-err));
+  color: var(--tile-col, var(--jfs-err));
+}
+.jfs-tile-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--tile-col, var(--jfs-muted));
+  opacity: 0.85;
+}
+.jfs-tile-parallel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  padding: 0.65em;
+  border-radius: 10px;
+  background: var(--jfs-surface-subtle);
+  border: 2px solid var(--jfs-border);
+  flex-shrink: 0;
+}
+.jfs-tile-parallel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7em;
+  padding: 0 0.2em;
+}
+.jfs-tile-parallel-title {
+  font-size: 0.86em;
+  font-weight: 800;
+  color: var(--jfs-fg);
+}
+.jfs-tile-parallel-dur {
+  font-family: var(--jfs-font-mono);
+  font-size: 1em;
+  font-weight: 800;
+  color: var(--jfs-fg);
+}
+.jfs-tile-parallel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+}
+.jfs-tile-overflow {
+  font-size: 0.85em;
+  font-weight: 700;
+  color: var(--jfs-muted);
+  padding: 0 0.35em;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jfs-tile { transition: none !important; }
+  .jfs-tile-ico.is-running { animation: none; }
+}

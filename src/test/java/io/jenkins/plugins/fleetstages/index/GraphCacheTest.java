@@ -7,6 +7,11 @@ import static org.junit.Assert.assertThrows;
 
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -211,5 +216,48 @@ public class GraphCacheTest {
         cache.clear();
         assertEquals(0, cache.activeSize());
         assertEquals(0, cache.completedSize());
+    }
+
+    @Test
+    public void singleFlightDeduplicatesConcurrentMissesAndFreezesCachedDto() throws Exception {
+        AtomicLong clock = new AtomicLong(10_000L);
+        GraphCache cache = new GraphCache(10, SIX_HOURS_MS, THREE_SECONDS_MS, clock::get);
+        AtomicInteger loads = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        try {
+            List<Future<RunGraphDto>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                futures.add(pool.submit(() -> cache.getOrCompute("sf-run#1", false, () -> {
+                    loads.incrementAndGet();
+                    entered.countDown();
+                    try {
+                        release.await(2, TimeUnit.SECONDS);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return dto("sf-run#1", false);
+                })));
+            }
+            entered.await(2, TimeUnit.SECONDS);
+            release.countDown();
+
+            RunGraphDto first = futures.get(0).get(3, TimeUnit.SECONDS);
+            for (Future<RunGraphDto> f : futures) {
+                assertSame(first, f.get(3, TimeUnit.SECONDS));
+            }
+            assertEquals(1, loads.get());
+            assertThrows(UnsupportedOperationException.class, () -> first.getStages().clear());
+            assertThrows(UnsupportedOperationException.class, () -> first.getTags().put("k", "v"));
+
+            cache.putCompleted("sf-run#1|asm|d=2|u=2|usr=alice", dto("sf-run#1", false));
+            assertNotNull(cache.getCompletedIfPresent("sf-run#1|asm|d=2|u=2|usr=alice"));
+            cache.invalidate("sf-run#1");
+            assertEquals(0, cache.completedSize());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

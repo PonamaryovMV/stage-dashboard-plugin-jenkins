@@ -390,7 +390,7 @@ public class ArgoCdServiceTest {
     }
 
     @Test
-    public void defersArgoEnrichmentUntilAnchorStageFinishes() {
+    public void enrichesArgoWhenAnchorStageIsRunningOrTerminalAndDefersBeforeStart() {
         StageNodeDto buildOk = new StageNodeDto("1", "Build", "SUCCESS", 100L, "build", null, null, null, 0);
         StageNodeDto argoRunning = new StageNodeDto("2", "Argo Deploy", "RUNNING", 50L, "argo", null, null, null, 0);
         StageNodeDto argoFailed = new StageNodeDto("2", "Argo Deploy", "FAILED", 50L, "argo", null, null, null, 0);
@@ -399,7 +399,16 @@ public class ArgoCdServiceTest {
         RunGraphDto runningArgo = new RunGraphDto();
         runningArgo.setBuilding(true);
         runningArgo.setStages(List.of(buildOk, argoRunning));
-        assertFalse(ArgoCdService.shouldEnrichRun(null, runningArgo));
+        assertTrue(ArgoCdService.shouldEnrichRun(null, runningArgo));
+
+        for (String pendingStatus : List.of("NOT_EXECUTED", "QUEUED", "PENDING", "NOT_BUILT")) {
+            StageNodeDto argoPending = new StageNodeDto("2", "Argo Deploy", pendingStatus, 0L, "argo", null, null, null, 0);
+            RunGraphDto pendingRun = new RunGraphDto();
+            pendingRun.setBuilding(true);
+            pendingRun.setStages(List.of(buildOk, argoPending));
+            assertFalse("Expected deferral for status " + pendingStatus,
+                    ArgoCdService.shouldEnrichRun(null, pendingRun));
+        }
 
         RunGraphDto failedArgo = new RunGraphDto();
         failedArgo.setBuilding(true);
@@ -418,6 +427,15 @@ public class ArgoCdServiceTest {
         waitingExplicit.setStages(List.of(buildOk));
         assertFalse(ArgoCdService.shouldEnrichRun(null, waitingExplicit));
 
+        // Explicit FLEET_ARGOCD_STAGE is RUNNING -> enrich live
+        RunGraphDto runningExplicit = new RunGraphDto();
+        runningExplicit.setBuilding(true);
+        runningExplicit.setArgoStageName("Deploy Prod");
+        runningExplicit.setStages(List.of(
+                buildOk,
+                new StageNodeDto("2", "Deploy Prod", "RUNNING", 20L, "deploy", null, null, null, 0)));
+        assertTrue(ArgoCdService.shouldEnrichRun(null, runningExplicit));
+
         // No Argo stage at all -> defer while building, enrich once run finishes
         RunGraphDto noArgoBuilding = new RunGraphDto();
         noArgoBuilding.setBuilding(true);
@@ -428,6 +446,52 @@ public class ArgoCdServiceTest {
         noArgoFinished.setBuilding(false);
         noArgoFinished.setStages(List.of(buildOk));
         assertTrue(ArgoCdService.shouldEnrichRun(null, noArgoFinished));
+    }
+
+    @Test
+    public void enrichRunFetchesLiveStatusDuringRunningDeployStage() throws Exception {
+        AtomicInteger appHits = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/applications/live-app/resource-tree", exchange ->
+                respondJson(exchange, 200, "{\"nodes\":[{\"uid\":\"pod-1\",\"kind\":\"Pod\",\"name\":\"live-app-pod\","
+                        + "\"health\":{\"status\":\"Progressing\",\"message\":\"ContainerCreating\"},\"parentRefs\":[]}]}"));
+        server.createContext("/api/v1/applications/live-app", exchange -> {
+            appHits.incrementAndGet();
+            respondJson(exchange, 200,
+                    "{\"status\":{\"sync\":{\"status\":\"OutOfSync\",\"revision\":\"rev123\"},\"health\":{\"status\":\"Progressing\"}}}");
+        });
+        server.start();
+
+        try {
+            String serverUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
+            assertNotNull(cfg);
+            cfg.setArgoClusters(List.of(new ArgoClusterConfig("prod", serverUrl, null, false)));
+            ArgoCdService.clearCache();
+
+            RunGraphDto dto = new RunGraphDto();
+            dto.setBuilding(true);
+            dto.setArgoClusterName("prod");
+            dto.setArgoAppName("live-app");
+            dto.setArgoStageName("Deploy Prod");
+            dto.setStages(List.of(
+                    new StageNodeDto("1", "Build", "SUCCESS", 100L, "build", null, null, null, 0),
+                    new StageNodeDto("2", "Deploy Prod", "RUNNING", 25L, "deploy", null, null, null, 0)));
+
+            ArgoCdService.enrichRun(null, dto);
+            assertNotNull(dto.getArgoCd());
+            assertEquals("OutOfSync", dto.getArgoCd().getSyncStatus());
+            assertEquals("Progressing", dto.getArgoCd().getHealthStatus());
+            ArgoResourceNodeDto pod = dto.getArgoCd().getResources().stream()
+                    .filter(r -> "Pod".equals(r.getKind()))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals("ContainerCreating", pod.getMessage());
+            assertEquals(1, appHits.get());
+        } finally {
+            ArgoCdService.clearCache();
+            server.stop(0);
+        }
     }
 
     @Test
@@ -459,29 +523,29 @@ public class ArgoCdServiceTest {
 
             // Empty and invalid URLs
             assertEquals(FormValidation.Kind.ERROR,
-                    descriptor.doTestConnection("", "argo-test-conn-token", false).kind);
+                    descriptor.doTestConnection("", "argo-test-conn-token", false, "").kind);
             assertEquals(FormValidation.Kind.ERROR,
-                    descriptor.doTestConnection("ftp://argo.local", "argo-test-conn-token", false).kind);
+                    descriptor.doTestConnection("ftp://argo.local", "argo-test-conn-token", false, "").kind);
 
             // Missing credential ID
             assertEquals(FormValidation.Kind.ERROR,
-                    descriptor.doTestConnection(serverUrl, "nonexistent-cred", false).kind);
+                    descriptor.doTestConnection(serverUrl, "nonexistent-cred", false, "").kind);
 
             // Successful authenticated check
-            FormValidation ok = descriptor.doTestConnection(serverUrl + "/", "argo-test-conn-token", false);
+            FormValidation ok = descriptor.doTestConnection(serverUrl + "/", "argo-test-conn-token", false, "");
             assertEquals(FormValidation.Kind.OK, ok.kind);
             assertTrue(ok.getMessage().contains("ci-bot"));
             assertEquals("Bearer secret-conn-token", seenAuth.get());
 
             // Unauthenticated session warning
             bodyToReturn.set("{\"loggedIn\":false}");
-            FormValidation warn = descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false);
+            FormValidation warn = descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false, "");
             assertEquals(FormValidation.Kind.WARNING, warn.kind);
 
             // HTTP 401 error
             statusToReturn.set(401);
             bodyToReturn.set("{\"error\":\"unauthorized\"}");
-            FormValidation authErr = descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false);
+            FormValidation authErr = descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false, "");
             assertEquals(FormValidation.Kind.ERROR, authErr.kind);
             assertTrue(authErr.getMessage().contains("401"));
 
@@ -494,7 +558,7 @@ public class ArgoCdServiceTest {
             User reader = User.getById("reader", true);
             boolean denied = false;
             try (var ignored = ACL.as2(reader.impersonate2())) {
-                descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false);
+                descriptor.doTestConnection(serverUrl, "argo-test-conn-token", false, "");
             } catch (AccessDeniedException expected) {
                 denied = true;
             }
@@ -502,6 +566,18 @@ public class ArgoCdServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    public void ssrfAndPemValidationChecks() {
+        assertNull(ArgoHttpSupport.validateServerUrl("http://argocd"));
+        assertNull(ArgoHttpSupport.validateServerUrl("https://argocd.corp.local:8443/"));
+        assertNotNull(ArgoHttpSupport.validateServerUrl("http://169.254.169.254"));
+        assertNotNull(ArgoHttpSupport.validateServerUrl("http://metadata.google.internal"));
+        assertNotNull(ArgoHttpSupport.validateServerUrl("https://user:pass@argocd.local"));
+        assertNotNull(ArgoHttpSupport.validateServerUrl("https://argocd.local?foo=bar"));
+        assertNull(ArgoHttpSupport.validateCaCertificatePem(""));
+        assertNotNull(ArgoHttpSupport.validateCaCertificatePem("not-a-valid-pem-cert"));
     }
 
     private static ArgoResourceNodeDto findByUid(List<ArgoResourceNodeDto> nodes, String uid) {

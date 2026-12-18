@@ -13,11 +13,13 @@ import hudson.security.ACL;
 import hudson.util.FormValidation;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.fleetstages.service.ArgoCdService;
+import io.jenkins.plugins.fleetstages.service.ArgoHttpSupport;
 import java.util.Collections;
 import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import org.kohsuke.stapler.AncestorInPath;
 import org.kohsuke.stapler.DataBoundConstructor;
+import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.verb.POST;
 
@@ -31,6 +33,7 @@ public class ArgoClusterConfig extends AbstractDescribableImpl<ArgoClusterConfig
     private String serverUrl;
     private String credentialsId;
     private boolean ignoreTls;
+    private String caCertificatePem;
 
     @DataBoundConstructor
     public ArgoClusterConfig(String clusterName, String serverUrl, String credentialsId, boolean ignoreTls) {
@@ -77,6 +80,15 @@ public class ArgoClusterConfig extends AbstractDescribableImpl<ArgoClusterConfig
 
     public void setIgnoreTls(boolean ignoreTls) {
         this.ignoreTls = ignoreTls;
+    }
+
+    public String getCaCertificatePem() {
+        return caCertificatePem != null ? caCertificatePem : "";
+    }
+
+    @DataBoundSetter
+    public void setCaCertificatePem(String caCertificatePem) {
+        this.caCertificatePem = trimOrEmpty(caCertificatePem);
     }
 
     private static String trimOrEmpty(String value) {
@@ -130,13 +142,24 @@ public class ArgoClusterConfig extends AbstractDescribableImpl<ArgoClusterConfig
             return result.includeCurrentValue(credentialsId);
         }
 
+        public FormValidation doCheckServerUrl(@QueryParameter String value) {
+            String err = ArgoHttpSupport.validateServerUrl(value);
+            return err != null ? FormValidation.error(err) : FormValidation.ok();
+        }
+
+        public FormValidation doCheckCaCertificatePem(@QueryParameter String value) {
+            String err = ArgoHttpSupport.validateCaCertificatePem(value);
+            return err != null ? FormValidation.error(err) : FormValidation.ok();
+        }
+
         @POST
         public FormValidation doTestConnection(
                 @QueryParameter String serverUrl,
                 @QueryParameter String credentialsId,
-                @QueryParameter boolean ignoreTls) {
+                @QueryParameter boolean ignoreTls,
+                @QueryParameter String caCertificatePem) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
-            return ArgoCdService.testConnection(serverUrl, credentialsId, ignoreTls);
+            return ArgoCdService.testConnection(serverUrl, credentialsId, ignoreTls, caCertificatePem);
         }
     }
 }

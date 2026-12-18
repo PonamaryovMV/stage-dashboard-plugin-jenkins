@@ -31,6 +31,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.net.ssl.SSLHandshakeException;
@@ -48,7 +49,9 @@ import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 public final class ArgoCdService {
 
     public static final long DEFAULT_CACHE_TTL_MILLIS = 15_000L;
+    public static final long ACTIVE_CACHE_TTL_MILLIS = 5_000L;
     private static final long COLD_MISS_WAIT_MILLIS = 1_500L;
+    private static final long CHILD_EXPANSION_BUDGET_MILLIS = 4_000L;
     private static final long CIRCUIT_OPEN_MILLIS = 30_000L;
     private static final int MAX_CACHE_ENTRIES = 500;
     private static final Logger LOGGER = Logger.getLogger(ArgoCdService.class.getName());
@@ -61,8 +64,15 @@ public final class ArgoCdService {
             });
     private static final ConcurrentHashMap<String, CompletableFuture<ArgoStatusDto>> IN_FLIGHT = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Long> CIRCUIT_OPEN_UNTIL = new ConcurrentHashMap<>();
+    private static final LongAdder CACHE_HITS = new LongAdder();
+    private static final LongAdder CACHE_MISSES = new LongAdder();
     private static final ExecutorService REFRESH_EXECUTOR = Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "fleet-stages-argocd-refresh");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ExecutorService CHILD_FETCH_EXECUTOR = Executors.newFixedThreadPool(6, r -> {
+        Thread t = new Thread(r, "fleet-stages-argocd-child-fetch");
         t.setDaemon(true);
         return t;
     });
@@ -74,38 +84,128 @@ public final class ArgoCdService {
         CACHE.clear();
         IN_FLIGHT.clear();
         CIRCUIT_OPEN_UNTIL.clear();
+        CACHE_HITS.reset();
+        CACHE_MISSES.reset();
+    }
+
+    public static int cacheSize() {
+        return CACHE.size();
+    }
+
+    public static int maxCacheEntries() {
+        return MAX_CACHE_ENTRIES;
+    }
+
+    public static int inFlightCount() {
+        return IN_FLIGHT.size();
+    }
+
+    public static long cacheHitCount() {
+        return CACHE_HITS.sum();
+    }
+
+    public static long cacheMissCount() {
+        return CACHE_MISSES.sum();
+    }
+
+    public static void openCircuitForTest(String serverUrl, long durationMillis) {
+        if (serverUrl != null && !serverUrl.isBlank()) {
+            CIRCUIT_OPEN_UNTIL.put(serverUrl.trim(), System.currentTimeMillis() + Math.max(1L, durationMillis));
+        }
+    }
+
+    public static List<ClusterDiagnostic> getClusterDiagnostics() {
+        long now = System.currentTimeMillis();
+        FleetStagesConfiguration cfg = Jenkins.getInstanceOrNull() != null ? FleetStagesConfiguration.get() : null;
+        List<ArgoClusterConfig> configured = cfg != null ? cfg.getArgoClusters() : Collections.emptyList();
+        List<ClusterDiagnostic> out = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+        for (ArgoClusterConfig c : configured) {
+            if (c == null) continue;
+            String name = c.getClusterName() != null ? c.getClusterName().trim() : "";
+            String url = c.getServerUrl() != null ? c.getServerUrl().trim() : "";
+            seenUrls.add(url);
+            Long until = CIRCUIT_OPEN_UNTIL.get(url);
+            long rem = (until != null && until > now) ? (until - now) : 0L;
+            out.add(new ClusterDiagnostic(name, url, rem > 0L, rem));
+        }
+        for (Map.Entry<String, Long> e : CIRCUIT_OPEN_UNTIL.entrySet()) {
+            if (seenUrls.contains(e.getKey())) continue;
+            long rem = (e.getValue() != null && e.getValue() > now) ? (e.getValue() - now) : 0L;
+            if (rem > 0L) {
+                out.add(new ClusterDiagnostic(e.getKey(), e.getKey(), true, rem));
+            }
+        }
+        return out;
+    }
+
+    public static final class ClusterDiagnostic {
+        private final String name;
+        private final String serverUrl;
+        private final boolean circuitOpen;
+        private final long openRemainingMs;
+
+        public ClusterDiagnostic(String name, String serverUrl, boolean circuitOpen, long openRemainingMs) {
+            this.name = name != null ? name : "";
+            this.serverUrl = serverUrl != null ? serverUrl : "";
+            this.circuitOpen = circuitOpen;
+            this.openRemainingMs = Math.max(0L, openRemainingMs);
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getServerUrl() {
+            return serverUrl;
+        }
+
+        public boolean isCircuitOpen() {
+            return circuitOpen;
+        }
+
+        public long getOpenRemainingMs() {
+            return openRemainingMs;
+        }
     }
 
     /**
      * Enriches {@code dto} with live Argo CD status if {@code argoClusterName} and {@code argoAppName}
-     * match a configured {@link ArgoClusterConfig} and the target Argo stage (or whole run when no Argo
-     * stage is present) has finished.
+     * match a configured {@link ArgoClusterConfig} and the target Argo stage is {@code RUNNING} or
+     * terminal (or the whole run has finished when no Argo stage is present).
      */
     public static void enrichRun(WorkflowRun run, RunGraphDto dto) {
         if (dto == null || dto.getArgoClusterName() == null || dto.getArgoAppName() == null) {
             return;
         }
-        if (!shouldEnrichRun(run, dto)) {
+        StageNodeDto anchor = findAnchorStage(dto.getStages(), dto.getArgoStageName());
+        if (!shouldEnrichRun(run, dto, anchor)) {
             return;
         }
+        long cacheTtlMillis = (anchor != null && isRunningStageStatus(anchor.getStatus()))
+                ? ACTIVE_CACHE_TTL_MILLIS
+                : DEFAULT_CACHE_TTL_MILLIS;
         ArgoStatusDto status = fetchStatus(
-                dto.getArgoClusterName(), dto.getArgoAppName(), dto.getArgoChildApps(), run);
+                dto.getArgoClusterName(), dto.getArgoAppName(), dto.getArgoChildApps(), run, cacheTtlMillis);
         if (status != null) {
             dto.setArgoCd(status);
         }
     }
 
     /**
-     * Returns true only after the anchor Argo stage reaches a terminal state, or after the whole run
-     * finishes if no explicit/matched Argo stage exists.
+     * Returns true once the anchor Argo stage is {@code RUNNING} or reaches a terminal state, or after
+     * the whole run finishes if no explicit/matched Argo stage exists.
      */
     static boolean shouldEnrichRun(WorkflowRun run, RunGraphDto dto) {
         if (dto == null) {
             return false;
         }
-        StageNodeDto anchor = findAnchorStage(dto.getStages(), dto.getArgoStageName());
+        return shouldEnrichRun(run, dto, findAnchorStage(dto.getStages(), dto.getArgoStageName()));
+    }
+
+    private static boolean shouldEnrichRun(WorkflowRun run, RunGraphDto dto, StageNodeDto anchor) {
         if (anchor != null) {
-            return isTerminalStageStatus(anchor.getStatus());
+            return isEnrichableStageStatus(anchor.getStatus());
         }
         boolean runBuilding = dto.isBuilding() || (run != null && run.isBuilding());
         return !runBuilding;
@@ -136,11 +236,16 @@ public final class ArgoCdService {
         return null;
     }
 
-    private static boolean isTerminalStageStatus(String status) {
+    private static boolean isRunningStageStatus(String status) {
+        return status != null && "RUNNING".equalsIgnoreCase(status.trim());
+    }
+
+    private static boolean isEnrichableStageStatus(String status) {
         if (status == null || status.isBlank()) {
             return false;
         }
         switch (status.trim().toUpperCase(Locale.ROOT)) {
+            case "RUNNING":
             case "SUCCESS":
             case "UNSTABLE":
             case "FAILED":
@@ -156,22 +261,27 @@ public final class ArgoCdService {
      * Tests connectivity, TLS validation, and Bearer token authentication against {@code /api/v1/session/userinfo}.
      */
     public static FormValidation testConnection(String serverUrl, String credentialsId, boolean ignoreTls) {
+        return testConnection(serverUrl, credentialsId, ignoreTls, null);
+    }
+
+    /**
+     * Tests connectivity, optional custom PEM CA / TLS validation, and Bearer token authentication (#A24, #A27).
+     */
+    public static FormValidation testConnection(
+            String serverUrl, String credentialsId, boolean ignoreTls, String caCertificatePem) {
         String normalizedUrl = serverUrl != null ? serverUrl.trim() : "";
         while (normalizedUrl.endsWith("/")) {
             normalizedUrl = normalizedUrl.substring(0, normalizedUrl.length() - 1);
         }
-        if (normalizedUrl.isEmpty()) {
-            return FormValidation.error("Argo CD Server URL is required.");
+        String urlError = ArgoHttpSupport.validateServerUrl(normalizedUrl);
+        if (urlError != null) {
+            return FormValidation.error(urlError);
         }
-        try {
-            URI uri = URI.create(normalizedUrl);
-            String scheme = uri.getScheme();
-            if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
-                    || uri.getHost() == null || uri.getHost().isBlank()) {
-                return FormValidation.error("Invalid Argo CD Server URL: must be http(s)://host[:port].");
+        if (!ignoreTls) {
+            String pemError = ArgoHttpSupport.validateCaCertificatePem(caCertificatePem);
+            if (pemError != null) {
+                return FormValidation.error(pemError);
             }
-        } catch (IllegalArgumentException ex) {
-            return FormValidation.error("Invalid Argo CD Server URL: " + ex.getMessage());
         }
 
         String trimmedCredId = credentialsId != null ? credentialsId.trim() : "";
@@ -181,7 +291,7 @@ public final class ArgoCdService {
         }
 
         String userInfoUrl = normalizedUrl + "/api/v1/session/userinfo";
-        HttpClient client = ArgoHttpSupport.getClient(ignoreTls);
+        HttpClient client = ArgoHttpSupport.getClient(ignoreTls, caCertificatePem);
         try {
             HttpResponse<String> resp = ArgoHttpSupport.sendGet(client, userInfoUrl, bearerToken);
             int status = resp.statusCode();
@@ -244,6 +354,15 @@ public final class ArgoCdService {
      */
     public static ArgoStatusDto fetchStatus(
             String clusterName, String appName, String childAppsRaw, Run<?, ?> contextRun) {
+        return fetchStatus(clusterName, appName, childAppsRaw, contextRun, DEFAULT_CACHE_TTL_MILLIS);
+    }
+
+    static ArgoStatusDto fetchStatus(
+            String clusterName,
+            String appName,
+            String childAppsRaw,
+            Run<?, ?> contextRun,
+            long cacheTtlMillis) {
         if (clusterName == null || clusterName.isBlank() || appName == null || appName.isBlank()) {
             return null;
         }
@@ -263,13 +382,24 @@ public final class ArgoCdService {
         int maxChildResources = cfg.getMaxArgoChildResources();
 
         String normalizedApps = String.join(",", rootApps);
+        String urlError = ArgoHttpSupport.validateServerUrl(cluster.getServerUrl());
+        if (urlError != null) {
+            return errorDto(normalizedApps, cluster, urlError);
+        }
+        String token = resolveBearerToken(cluster.getCredentialsId(), contextRun);
+        String credScopeDigest = (token != null && !token.isBlank())
+                ? ArgoHttpSupport.sha256Hex(cluster.getCredentialsId() + ":" + token).substring(0, 12)
+                : "anon";
+
         String normalizedChildFilter = String.join(",", childAppFilter);
         String cacheKey = cluster.getServerUrl() + "|" + clusterName.trim()
                 + "|" + normalizedApps + "|" + normalizedChildFilter
-                + "|" + hideOverLimit + "|" + maxChildResources;
+                + "|" + hideOverLimit + "|" + maxChildResources
+                + "|" + credScopeDigest;
         long now = System.currentTimeMillis();
         CacheEntry cached = CACHE.get(cacheKey);
-        if (cached != null && (now - cached.timestampMillis) < DEFAULT_CACHE_TTL_MILLIS) {
+        if (cached != null && (now - cached.timestampMillis) < cacheTtlMillis) {
+            CACHE_HITS.increment();
             return cached.value;
         }
 
@@ -282,12 +412,12 @@ public final class ArgoCdService {
             return errorDto(normalizedApps, cluster, "Argo CD circuit breaker open (cluster temporarily unreachable)");
         }
 
-        String token = resolveBearerToken(cluster.getCredentialsId(), contextRun);
         String eventScope = (contextRun != null && contextRun.getParent() != null)
                 ? contextRun.getParent().getFullName() : "";
 
         // Stale-While-Revalidate: return stale cached value immediately and refresh in background.
         if (cached != null) {
+            CACHE_HITS.increment();
             triggerRefreshAsync(
                     cacheKey, circuitKey, eventScope, cluster, rootApps, normalizedApps,
                     childAppFilter, hideOverLimit, maxChildResources, token);
@@ -295,6 +425,7 @@ public final class ArgoCdService {
         }
 
         // Cold cache miss: single-flight deduplication with bounded HTTP-thread wait.
+        CACHE_MISSES.increment();
         CompletableFuture<ArgoStatusDto> future = triggerRefreshAsync(
                 cacheKey, circuitKey, eventScope, cluster, rootApps, normalizedApps,
                 childAppFilter, hideOverLimit, maxChildResources, token);
@@ -346,9 +477,9 @@ public final class ArgoCdService {
         }
         StringCredentials creds = null;
         if (contextRun != null) {
+            // Respect folder/item credential scope; never fall back to ACL.SYSTEM2 global lookup (#A25).
             creds = CredentialsProvider.findCredentialById(credentialsId, StringCredentials.class, contextRun);
-        }
-        if (creds == null && Jenkins.getInstanceOrNull() != null) {
+        } else if (Jenkins.getInstanceOrNull() != null) {
             for (StringCredentials c : CredentialsProvider.lookupCredentialsInItemGroup(
                     StringCredentials.class, Jenkins.get(), ACL.SYSTEM2,
                     Collections.<DomainRequirement>emptyList())) {
@@ -370,7 +501,7 @@ public final class ArgoCdService {
             int maxChildResources,
             String bearerToken) {
         String serverUrl = cluster.getServerUrl();
-        HttpClient client = ArgoHttpSupport.getClient(cluster.isIgnoreTls());
+        HttpClient client = ArgoHttpSupport.getClient(cluster.isIgnoreTls(), cluster.getCaCertificatePem());
 
         String syncStatus = null;
         String healthStatus = null;
@@ -470,56 +601,116 @@ public final class ArgoCdService {
         for (String rootApp : rootApps) {
             seenNames.add(rootApp.toLowerCase(Locale.ROOT));
         }
-        int fetchedChildren = 0;
-        String combinedSync = null;
-        String combinedHealth = null;
-        String firstRevision = null;
-        int matchedCount = 0;
 
+        List<ArgoResourceNodeDto> targets = new ArrayList<>();
         for (ArgoResourceNodeDto childApp : childApps) {
-            if (fetchedChildren >= ArgoAppTreeMerger.MAX_CHILD_APPS
-                    || mergedByKey.size() >= ArgoJsonParser.MAX_RESOURCE_NODES) {
+            if (targets.size() >= ArgoAppTreeMerger.MAX_CHILD_APPS) {
                 break;
             }
             String childName = childApp.getName() != null ? childApp.getName().trim() : "";
             if (childName.isEmpty() || !seenNames.add(childName.toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            fetchedChildren++;
-            matchedCount++;
-            String childAppUrl = ArgoHttpSupport.buildAppUrl(serverUrl, childName);
-            String childTreeUrl = childAppUrl + "/resource-tree";
-            try {
-                ArgoJsonParser.AppStatus childStatus = null;
-                HttpResponse<String> childAppResp = ArgoHttpSupport.sendGet(client, childAppUrl, bearerToken);
-                if (childAppResp.statusCode() >= 200 && childAppResp.statusCode() < 300) {
-                    childStatus = ArgoJsonParser.parseApplicationStatus(childAppResp.body());
-                    ArgoAppTreeMerger.updateChildAppNode(mergedByKey, childApp, childStatus);
-                    combinedSync = ArgoAppTreeMerger.pickCombinedSync(combinedSync, childStatus.syncStatus);
-                    combinedHealth = ArgoAppTreeMerger.pickCombinedHealth(combinedHealth, childStatus.healthStatus);
-                    if (firstRevision == null) {
-                        firstRevision = childStatus.revision;
-                    }
-                } else {
-                    combinedSync = ArgoAppTreeMerger.pickCombinedSync(combinedSync, childApp.getSyncStatus());
-                    combinedHealth = ArgoAppTreeMerger.pickCombinedHealth(combinedHealth, childApp.getHealthStatus());
-                }
+            targets.add(childApp);
+        }
+        if (targets.isEmpty()) {
+            return new ChildExpansionSummary(null, null, null, 0);
+        }
 
-                HttpResponse<String> childResp = ArgoHttpSupport.sendGet(client, childTreeUrl, bearerToken);
-                if (childResp.statusCode() >= 200 && childResp.statusCode() < 300) {
-                    List<ArgoResourceNodeDto> childNodes = ArgoJsonParser.parseResourceTree(childResp.body());
-                    List<ArgoResourceNodeDto> prepared = ArgoAppTreeMerger.prepareChildTree(
-                            childApp, childStatus, childNodes);
-                    ArgoAppTreeMerger.mergeUniqueNodes(mergedByKey, prepared);
-                }
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CHILD_EXPANSION_BUDGET_MILLIS);
+        List<CompletableFuture<ChildFetchResult>> futures = new ArrayList<>(targets.size());
+        for (ArgoResourceNodeDto childApp : targets) {
+            futures.add(CompletableFuture.supplyAsync(
+                    () -> fetchSingleChild(client, serverUrl, bearerToken, childApp, deadlineNanos),
+                    CHILD_FETCH_EXECUTOR));
+        }
+
+        String combinedSync = null;
+        String combinedHealth = null;
+        String firstRevision = null;
+        int matchedCount = 0;
+
+        for (int i = 0; i < futures.size(); i++) {
+            CompletableFuture<ChildFetchResult> future = futures.get(i);
+            long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+            ChildFetchResult result = null;
+            try {
+                result = future.get(remainingMs, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ex) {
+                future.cancel(true);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                return new ChildExpansionSummary(combinedSync, combinedHealth, firstRevision, matchedCount);
-            } catch (IOException | RuntimeException ex) {
-                LOGGER.log(Level.FINE, "Child Argo CD tree query failed for " + childName, ex);
+                future.cancel(true);
+                break;
+            } catch (ExecutionException ex) {
+                LOGGER.log(Level.FINE, "Parallel child Argo CD fetch failed", ex);
+            }
+
+            ArgoResourceNodeDto childApp = targets.get(i);
+            matchedCount++;
+            if (result != null && result.childStatus != null) {
+                ArgoAppTreeMerger.updateChildAppNode(mergedByKey, childApp, result.childStatus);
+                combinedSync = ArgoAppTreeMerger.pickCombinedSync(combinedSync, result.childStatus.syncStatus);
+                combinedHealth = ArgoAppTreeMerger.pickCombinedHealth(combinedHealth, result.childStatus.healthStatus);
+                if (firstRevision == null) {
+                    firstRevision = result.childStatus.revision;
+                }
+            } else {
+                combinedSync = ArgoAppTreeMerger.pickCombinedSync(combinedSync, childApp.getSyncStatus());
+                combinedHealth = ArgoAppTreeMerger.pickCombinedHealth(combinedHealth, childApp.getHealthStatus());
+            }
+            if (result != null && result.preparedNodes != null
+                    && mergedByKey.size() < ArgoJsonParser.MAX_RESOURCE_NODES) {
+                ArgoAppTreeMerger.mergeUniqueNodes(mergedByKey, result.preparedNodes);
             }
         }
         return new ChildExpansionSummary(combinedSync, combinedHealth, firstRevision, matchedCount);
+    }
+
+    private static ChildFetchResult fetchSingleChild(
+            HttpClient client,
+            String serverUrl,
+            String bearerToken,
+            ArgoResourceNodeDto childApp,
+            long deadlineNanos) {
+        if (System.nanoTime() >= deadlineNanos) {
+            return null;
+        }
+        String childName = childApp.getName().trim();
+        String childAppUrl = ArgoHttpSupport.buildAppUrl(serverUrl, childName);
+        String childTreeUrl = childAppUrl + "/resource-tree";
+        try {
+            ArgoJsonParser.AppStatus childStatus = null;
+            HttpResponse<String> childAppResp = ArgoHttpSupport.sendGet(client, childAppUrl, bearerToken);
+            if (childAppResp.statusCode() >= 200 && childAppResp.statusCode() < 300) {
+                childStatus = ArgoJsonParser.parseApplicationStatus(childAppResp.body());
+            }
+            List<ArgoResourceNodeDto> prepared = null;
+            if (System.nanoTime() < deadlineNanos) {
+                HttpResponse<String> childResp = ArgoHttpSupport.sendGet(client, childTreeUrl, bearerToken);
+                if (childResp.statusCode() >= 200 && childResp.statusCode() < 300) {
+                    List<ArgoResourceNodeDto> childNodes = ArgoJsonParser.parseResourceTree(childResp.body());
+                    prepared = ArgoAppTreeMerger.prepareChildTree(childApp, childStatus, childNodes);
+                }
+            }
+            return new ChildFetchResult(childStatus, prepared);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (IOException | RuntimeException ex) {
+            LOGGER.log(Level.FINE, "Child Argo CD tree query failed for " + childName, ex);
+            return null;
+        }
+    }
+
+    private static final class ChildFetchResult {
+        private final ArgoJsonParser.AppStatus childStatus;
+        private final List<ArgoResourceNodeDto> preparedNodes;
+
+        private ChildFetchResult(ArgoJsonParser.AppStatus childStatus, List<ArgoResourceNodeDto> preparedNodes) {
+            this.childStatus = childStatus;
+            this.preparedNodes = preparedNodes;
+        }
     }
 
     private static final class ChildExpansionSummary {

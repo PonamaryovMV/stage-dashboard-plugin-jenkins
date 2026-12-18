@@ -51,6 +51,10 @@ public class FleetStagesRunAction implements Action {
         return run.getNumber();
     }
 
+    public String getAssetVersion() {
+        return FleetStagesActionSupport.getAssetVersion();
+    }
+
     /**
      * Stapler sub-route for {@code /job/<job>/<build>/fleet-stages/api/...}.
      */

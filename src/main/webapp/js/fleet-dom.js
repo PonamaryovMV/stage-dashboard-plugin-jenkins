@@ -35,7 +35,8 @@ function formatStartTime(ms) {
 }
 
 function stageSig(s, runUid, idxKey, hubOverrides, hubMode, depth = 0) {
-  const base = `${s.nodeId}:${s.status}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}:${s.overflowCount || 0}`;
+  const noteSig = s.note ? `${s.note.title || ''}:${s.note.text || ''}:${s.note.tone || ''}` : '';
+  const base = `${s.nodeId}:${s.status}:${s.startTimeMillis || 0}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}:${s.description || ''}:${s.overflowCount || 0}:${noteSig}`;
   if (depth >= 5) return base;
   const pbs = Array.isArray(s.parallelBranches) ? s.parallelBranches : [];
   const ds = Array.isArray(s.downstream) ? s.downstream : [];
@@ -53,8 +54,9 @@ export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMod
     ? `${isArgoExpanded(run.uid, hubOverrides, hubMode) ? '1' : '0'}:${run.argoStageName || ''}:${run.argoCd.appName || ''}:${run.argoCd.syncStatus || ''}:${run.argoCd.healthStatus || ''}:${run.argoCd.resourcesHidden ? `1:${run.argoCd.hiddenResourceCount}:${run.argoCd.resourceLimit}` : '0'}:${run.argoCd.error || ''}:${(run.argoCd.resources || []).map((r) => `${r.kind}:${r.name}:${r.syncStatus || ''}:${r.healthStatus || ''}:${r.message || ''}`).join(',')}` : '';
   const tags = run.tags ? Object.entries(run.tags).sort().map(([k, v]) => `${k}=${v}`).join(',') : '';
   const upSig = `${run.upstreamOverflowCount || 0}:${(run.upstream || []).map((u) => `${u.jobFullName || ''}:${u.buildNumber || 0}:${u.buildDisplayName || ''}:${u.status || ''}:${u.restricted ? 1 : 0}`).join(',')}`;
-  const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}`;
-  return `${viewMode}|${tilesMode ? 1 : 0}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${tags}|${upSig}|${argo}|${stagePart}`;
+  const testSig = run.testSummary ? `${run.testSummary.total || 0}:${run.testSummary.failed || 0}:${run.testSummary.skipped || 0}` : '';
+  const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['action.compare'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}:${i18n['run.queued'] || ''}:${i18n['argo.collapseTree'] || ''}`;
+  return `${viewMode}|${tilesMode ? 1 : 0}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${testSig}|${tags}|${upSig}|${argo}|${stagePart}`;
 }
 
 function mkBtn(text, cls, dataset = {}, iconName = null, tip = null) {
@@ -81,10 +83,11 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   liveBadge.append(liveText);
   titleWrap.append(titleEl, liveBadge);
 
+  let fullViewLink = null;
   if (fullViewHref) {
-    const link = el('a', 'jfs-btn jfs-btn-sm', 'Open Fleet View ↗');
-    link.href = fullViewHref;
-    titleWrap.append(link);
+    fullViewLink = el('a', 'jfs-btn jfs-btn-sm', 'Open Fleet View ↗');
+    fullViewLink.href = fullViewHref;
+    titleWrap.append(fullViewLink);
   }
 
   const actions = el('div', 'jfs-actions');
@@ -218,7 +221,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   root.append(tipEl);
 
   return {
-    liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomResetBtn, zoomFitBtn, tilesBtn,
+    fullViewLink, liveBadge, liveText, hubGroup, hubButtons, zoomGroup, zoomOutBtn, zoomResetBtn, zoomInBtn, zoomFitBtn, tilesBtn,
     hideQueuedBtn, compactBtn, tvBtn, pauseBtn, refreshBtn, hideJobBtn, filtersRow,
     tagPicker, tagTriggerBtn, tagPopover, tagSimpleBtn, tagAdvBtn, tagLogicGroup, tagOrBtn, tagAndBtn, tagSearchInput, tagListEl, tagClearBtn,
     pillsWrap, pillButtons, mineBtn, latestBtn, searchInput,
@@ -227,6 +230,23 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
     presetConfirmBtn, presetCancelBtn, clusterBanner, errorBanner, errorText, retryBtn,
     runsContainer, loadMoreWrap, loadMoreBtn, emptyBox, emptyText, resetBtn, tipEl
   };
+}
+
+export function resolveAvailableTags(data, runs) {
+  if (data && Array.isArray(data.availableTags)) {
+    return data.availableTags;
+  }
+  const tagSet = new Set();
+  for (const run of Array.isArray(runs) ? runs : []) {
+    if (run && run.tags && typeof run.tags === 'object') {
+      for (const [key, value] of Object.entries(run.tags)) {
+        if (key && value != null && String(value).trim() !== '') {
+          tagSet.add(`${key}: ${value}`);
+        }
+      }
+    }
+  }
+  return Array.from(tagSet).sort();
 }
 
 export function renderTagPicker(dom, state) {
@@ -306,7 +326,7 @@ export function syncSelectOptions(selectEl, items, prevItems, defaultLabel, desi
   return { items: items.slice(), value: selectEl.value };
 }
 
-export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
+export function renderClusterBanner(bannerEl, clusters, activeQuery = '', i18n = {}) {
   bannerEl.textContent = '';
   if (!Array.isArray(clusters) || clusters.length === 0) {
     bannerEl.classList.add('jfs-hidden');
@@ -317,8 +337,8 @@ export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
 
   const header = el('div', 'jfs-cluster-header');
   const title = el('span', 'jfs-cluster-title');
-  title.append(el('span', 'jfs-cluster-dot'), el('span', null, `Массовые сбои (${sorted.length})`));
-  header.append(title, el('span', 'jfs-cluster-hint', 'Сортировка по числу АПП · клик для фильтра'));
+  title.append(el('span', 'jfs-cluster-dot'), el('span', null, `${i18n['cluster.title'] || 'Mass failures'} (${sorted.length})`));
+  header.append(title, el('span', 'jfs-cluster-hint', i18n['cluster.hint'] || 'Sorted by app count · click to filter'));
   bannerEl.append(header);
 
   for (const c of sorted) {
@@ -331,7 +351,7 @@ export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
     const apps = Array.isArray(c.apps) ? c.apps.join(', ') : '';
     const tipParts = [];
     if (c.normalizedError) tipParts.push(c.normalizedError);
-    if (apps) tipParts.push(`Затронутые АПП: ${apps}`);
+    if (apps) tipParts.push(`${i18n['cluster.affectedApps'] || 'Affected apps'}: ${apps}`);
     if (tipParts.length > 0) row.dataset.tip = tipParts.join(' | ');
 
     const count = Number(c.count) || 0;
@@ -342,7 +362,7 @@ export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
     const fill = el('div', 'jfs-cluster-bar-fill');
     fill.style.width = `${pct}%`;
     track.append(fill);
-    impact.append(track, el('span', 'jfs-cluster-count', `${count} АПП`));
+    impact.append(track, el('span', 'jfs-cluster-count', `${count} ${i18n['cluster.appsUnit'] || 'apps'}`));
 
     row.append(
       el('span', 'jfs-cluster-stage', c.stageName || ''),
@@ -354,11 +374,11 @@ export function renderClusterBanner(bannerEl, clusters, activeQuery = '') {
   bannerEl.classList.remove('jfs-hidden');
 }
 
-export function renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode = 'auto', viewMode = 'subway', tilesMode = false) {
+export function renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode = 'auto', viewMode = 'subway', tilesMode = false, i18n = {}) {
   const safeFn = (u) => safeJenkinsUrl(u, rootUrl);
   if (viewMode === 'timeline') return renderTimelineSvg(run, safeFn);
   if (tilesMode) return renderTilesHtml(run, safeFn);
-  return renderSubwaySvg(run, hubOverrides, safeFn, hubMode);
+  return renderSubwaySvg(run, hubOverrides, safeFn, hubMode, i18n);
 }
 
 export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto', viewMode = 'subway', i18n = {}, opts = {}) {
@@ -375,9 +395,14 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
 
   if (runPage) {
     const graphWrap = el('div', 'jfs-graph-wrap');
-    graphWrap.innerHTML = renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode, viewMode, tilesMode);
+    graphWrap.innerHTML = renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode, viewMode, tilesMode, i18n);
     const bar = el('div', 'jfs-run-page-bar');
     bar.append(viewSwitch);
+    if (!run.queued && Number(run.buildNumber) > 1 && run.jobFullName) {
+      bar.append(mkBtn(i18n['action.compare'] || 'Compare', 'jfs-btn jfs-btn-sm', {
+        action: 'compare', job: run.jobFullName, build: String(run.buildNumber)
+      }, null, i18n['action.compareTip'] || 'Compare with Last Success or Previous build'));
+    }
     card.append(bar, graphWrap);
     return card;
   }
@@ -401,7 +426,7 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
 
   const safeBuildUrl = safeJenkinsUrl(run.buildUrl, rootUrl);
   if (isQueued) {
-    titleLine.append(el('span', 'jfs-queued-pill', 'Queued'));
+    titleLine.append(el('span', 'jfs-queued-pill', i18n['run.queued'] || 'Queued'));
   } else if (run.buildNumber) {
     const buildLabel = `#${run.buildNumber}`;
     if (safeBuildUrl) {
@@ -414,14 +439,22 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
   }
   meta.append(titleLine);
 
-  meta.append(el('div', 'jfs-run-sub', [run.fp, run.sharedLibVersion].filter(Boolean).join(' · ') || run.jobFullName || ''));
+  if (run.sharedLibVersion) {
+    meta.append(el('div', 'jfs-run-sub', run.sharedLibVersion));
+  }
   if (isQueued) {
-    const qSub = el('div', 'jfs-run-sub', run.queueWhy || 'Waiting in build queue');
+    const qSub = el('div', 'jfs-run-sub', run.queueWhy || i18n['run.waitingInQueue'] || 'Waiting in build queue');
     if (run.queueWhy) qSub.dataset.tip = run.queueWhy;
     meta.append(qSub);
   } else {
+    const subLine = el('div', 'jfs-run-sub jfs-tabular');
+    const startStr = formatStartTime(run.startTimeMillis);
+    if (startStr) subLine.append(document.createTextNode(`${startStr} · `));
     const durStr = run.building ? `${formatDuration(run.durationMillis)}…` : formatDuration(run.durationMillis);
-    meta.append(el('div', 'jfs-run-sub jfs-tabular', [formatStartTime(run.startTimeMillis), durStr].filter(Boolean).join(' · ')));
+    const durEl = el('span', 'jfs-run-dur', durStr);
+    if (run.building && run.startTimeMillis > 0) durEl.dataset.startMs = String(run.startTimeMillis);
+    subLine.append(durEl);
+    meta.append(subLine);
   }
 
   if (run.gitBranch || run.gitCommitShort) {
@@ -438,6 +471,27 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
     meta.append(infoLine);
   }
 
+  if (run.testSummary && Number(run.testSummary.total) > 0) {
+    const tTotal = Number(run.testSummary.total) || 0;
+    const tFailed = Number(run.testSummary.failed) || 0;
+    const tSkipped = Number(run.testSummary.skipped) || 0;
+    const tPassed = Math.max(0, tTotal - tFailed - tSkipped);
+    const hasFail = tFailed > 0;
+    const badgeText = hasFail ? `✕ ${tFailed} / ${tTotal}` : `✓ ${tTotal}`;
+    const tip = `${i18n['tests.label'] || 'Tests'}: ${tPassed} ${i18n['tests.passed'] || 'passed'}, ${tFailed} ${i18n['tests.failed'] || 'failed'}, ${tSkipped} ${i18n['tests.skipped'] || 'skipped'}`;
+    const badgeWrap = el('div', 'jfs-run-tests');
+    const badge = safeBuildUrl
+      ? Object.assign(el('a', `jfs-test-badge ${hasFail ? 'is-fail' : 'is-ok'}`, badgeText), {
+          href: `${safeBuildUrl.replace(/\/+$/, '')}/testReport/`,
+          target: '_blank',
+          rel: 'noopener noreferrer'
+        })
+      : el('span', `jfs-test-badge ${hasFail ? 'is-fail' : 'is-ok'}`, badgeText);
+    badge.dataset.tip = tip;
+    badgeWrap.append(badge);
+    meta.append(badgeWrap);
+  }
+
   if (run.tags && Object.keys(run.tags).length > 0) {
     const tagsRow = el('div', 'jfs-run-tags');
     for (const [k, v] of Object.entries(run.tags)) {
@@ -450,36 +504,42 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
 
   meta.append(viewSwitch);
 
-  if (run.canAbort || run.canRebuild) {
+  const canCompare = !isQueued && Number(run.buildNumber) > 1 && Boolean(run.jobFullName);
+  if (run.canAbort || run.canRebuild || canCompare) {
     const actRow = el('div', 'jfs-run-actions');
     if (run.canAbort) {
-      actRow.append(mkBtn(i18n['action.stop'] || 'Остановить', 'jfs-btn jfs-btn-sm jfs-btn-stop', {
+      actRow.append(mkBtn(i18n['action.stop'] || 'Stop', 'jfs-btn jfs-btn-sm jfs-btn-stop', {
         action: 'abort', job: run.jobFullName || '', build: String(run.buildNumber ?? 0), queueId: run.queueId ?? ''
-      }, 'stop', 'Остановить выполняющийся билд'));
+      }, 'stop', i18n['action.stopTip'] || 'Stop running build'));
     }
     if (run.canRebuild) {
       actRow.append(mkBtn(i18n['action.rebuild'] || 'Rebuild', 'jfs-btn jfs-btn-sm', {
         action: 'rebuild', job: run.jobFullName || '', build: String(run.buildNumber ?? 0),
         hasParams: run.hasParams ? '1' : ''
       }, 'refresh', run.hasParams
-        ? 'Перезапустить билд с выбором параметров'
-        : 'Перезапустить билд в 1 клик с теми же параметрами'));
+        ? (i18n['action.rebuildParamsTip'] || 'Rebuild with parameters')
+        : (i18n['action.rebuildTip'] || 'Rebuild in 1 click with the same parameters')));
       if (safeBuildUrl) {
         const replayLink = el('a', 'jfs-btn jfs-btn-sm jfs-btn-link');
         replayLink.href = `${safeBuildUrl.replace(/\/+$/, '')}/replay/`;
         replayLink.target = '_blank';
         replayLink.rel = 'noopener noreferrer';
-        replayLink.dataset.tip = 'Открыть страницу Replay билда в Jenkins';
+        replayLink.dataset.tip = i18n['action.replayTip'] || 'Open Jenkins Replay page for this build';
         replayLink.append(makeSvgIcon('edit'), el('span', 'jfs-btn-label', i18n['action.replay'] || 'Replay'));
         actRow.append(replayLink);
       }
+    }
+    if (canCompare) {
+      actRow.append(mkBtn(i18n['action.compare'] || 'Compare', 'jfs-btn jfs-btn-sm', {
+        action: 'compare', job: run.jobFullName || '', build: String(run.buildNumber)
+      }, null, i18n['action.compareTip'] || 'Compare with Last Success or Previous build'));
     }
     meta.append(actRow);
   }
 
   const mainRow = el('div', 'jfs-run-main');
   const graphWrap = el('div', 'jfs-graph-wrap');
-  graphWrap.innerHTML = renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode, viewMode, tilesMode);
+  graphWrap.innerHTML = renderCardGraphHtml(run, hubOverrides, rootUrl, hubMode, viewMode, tilesMode, i18n);
   mainRow.append(meta, graphWrap);
   card.append(mainRow);
   return card;

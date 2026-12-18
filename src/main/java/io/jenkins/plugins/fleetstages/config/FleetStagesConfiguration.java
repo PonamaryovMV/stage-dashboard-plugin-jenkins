@@ -2,6 +2,8 @@ package io.jenkins.plugins.fleetstages.config;
 
 import hudson.Extension;
 import hudson.util.FormValidation;
+import io.jenkins.plugins.fleetstages.api.FleetDiagnosticsSupport;
+import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
 import io.jenkins.plugins.fleetstages.index.GraphCache;
 import io.jenkins.plugins.fleetstages.service.StageIconMatcher;
 import java.util.ArrayList;
@@ -66,6 +68,7 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     public void setMaxRunsPerFolder(int maxRunsPerFolder) {
         this.maxRunsPerFolder = Math.max(50, Math.min(1000, maxRunsPerFolder));
         save();
+        FleetRunIndex.get().trimToCapacity();
     }
 
     public int getDefaultRunLimit() {
@@ -222,9 +225,6 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
             return false;
         }
         Authentication auth = Jenkins.getAuthentication2();
-        if (auth == null) {
-            return false;
-        }
         String name = auth.getName();
         if (name != null && allowed.contains(name.trim().toLowerCase(Locale.ROOT))) {
             return true;
@@ -252,6 +252,10 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
             }
         }
         return entries;
+    }
+
+    public String getDiagnosticsSummary() {
+        return FleetDiagnosticsSupport.buildAdminSummary();
     }
 
     @Override

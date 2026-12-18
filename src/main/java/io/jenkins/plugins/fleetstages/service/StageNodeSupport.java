@@ -1,15 +1,20 @@
 package io.jenkins.plugins.fleetstages.service;
 
 import hudson.model.Result;
+import io.jenkins.plugins.fleetstages.model.FleetStageDescriptionAction;
 import io.jenkins.plugins.fleetstages.model.FleetStageNoteAction;
 import io.jenkins.plugins.fleetstages.model.ParallelBranchDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
+import io.jenkins.plugins.fleetstages.step.FleetStageDescriptionStep;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.jenkinsci.plugins.pipeline.StageStatus;
 import org.jenkinsci.plugins.pipeline.SyntheticStage;
+import org.jenkinsci.plugins.workflow.actions.ArgumentsAction;
 import org.jenkinsci.plugins.workflow.actions.ErrorAction;
 import org.jenkinsci.plugins.workflow.actions.TagsAction;
 import org.jenkinsci.plugins.workflow.actions.TimingAction;
@@ -27,6 +32,7 @@ import org.jenkinsci.plugins.workflow.steps.FlowInterruptedException;
 final class StageNodeSupport {
 
     private static final int MAX_ERROR_SUMMARY_LENGTH = 120;
+    private static final String STAGE_DESC_ENV_PREFIX = "fleet_stage_description=";
 
     private StageNodeSupport() {
     }
@@ -82,10 +88,6 @@ final class StageNodeSupport {
         if (endNodesByStartId == null) {
             return false;
         }
-        BlockEndNode stageEnd = endNodesByStartId.get(sb.startNode.getId());
-        if (stageEnd != null) {
-            return stageEnd.getAction(ErrorAction.class) == null;
-        }
         String stageId = sb.startNode.getId();
         for (BlockStartNode enc : node.getEnclosingBlocks()) {
             if (stageId.equals(enc.getId())) {
@@ -96,7 +98,8 @@ final class StageNodeSupport {
                 return true;
             }
         }
-        return false;
+        BlockEndNode stageEnd = endNodesByStartId.get(stageId);
+        return stageEnd != null && stageEnd.getAction(ErrorAction.class) == null;
     }
 
     static String applyNodeNames(
@@ -138,6 +141,7 @@ final class StageNodeSupport {
             Result runResult,
             long now) {
         BlockEndNode endNode = endNodesByStartId.get(sb.startNode.getId());
+        long startTimeMillis = getTimingMillis(sb.startNode);
         long durationMillis = computeDuration(sb.startNode, endNode, runBuilding, now);
         String status = resolveStageStatus(sb, endNode, runBuilding, runResult);
         String iconHint = StageIconMatcher.matchIcon(sb.name, false);
@@ -158,11 +162,65 @@ final class StageNodeSupport {
         StageNodeDto dto = new StageNodeDto(
                 sb.startNode.getId(), sb.name, status, durationMillis, iconHint,
                 sb.resolveErrorSummary(), Collections.emptyList(), branchDtos, 0, sb.nodeName);
+        dto.setStartTimeMillis(startTimeMillis);
         List<FleetStageNoteAction> notes = sb.startNode.getActions(FleetStageNoteAction.class);
         if (!notes.isEmpty()) {
             dto.setNote(notes.get(notes.size() - 1));
         }
+        List<FleetStageDescriptionAction> descs = sb.startNode.getActions(FleetStageDescriptionAction.class);
+        if (!descs.isEmpty()) {
+            dto.setDescription(descs.get(descs.size() - 1).getDescription());
+        } else if (sb.description != null) {
+            dto.setDescription(sb.description);
+        }
         return dto;
+    }
+
+    /**
+     * Extracts {@code fleet_stage_description=...} from stage-scoped {@code environment { ... }} / {@code withEnv} blocks (#A73).
+     */
+    static void applyStageDescriptions(
+            List<FlowNode> nodes, Map<String, StageBuilder> allBuildersById) {
+        for (FlowNode node : nodes) {
+            Map<String, Object> args = ArgumentsAction.getFilteredArguments(node);
+            if (args == null || args.isEmpty()) {
+                continue;
+            }
+            String found = extractDescriptionFromEnvOverrides(args.get("overrides"));
+            if (found == null) {
+                continue;
+            }
+            for (BlockStartNode enc : node.getEnclosingBlocks()) {
+                StageBuilder sb = allBuildersById.get(enc.getId());
+                if (sb != null) {
+                    sb.description = found;
+                    break;
+                }
+            }
+        }
+    }
+
+    private static String extractDescriptionFromEnvOverrides(Object overridesObj) {
+        if (!(overridesObj instanceof Collection<?>)) {
+            return null;
+        }
+        String matched = null;
+        for (Object item : (Collection<?>) overridesObj) {
+            if (!(item instanceof String)) {
+                continue;
+            }
+            String entry = (String) item;
+            if (entry.length() > STAGE_DESC_ENV_PREFIX.length()
+                    && entry.substring(0, STAGE_DESC_ENV_PREFIX.length())
+                            .toLowerCase(Locale.ROOT).equals(STAGE_DESC_ENV_PREFIX)) {
+                String clean = FleetStageDescriptionStep.sanitize(
+                        entry.substring(STAGE_DESC_ENV_PREFIX.length()));
+                if (clean != null) {
+                    matched = clean;
+                }
+            }
+        }
+        return matched;
     }
 
     static boolean isPostStage(BlockStartNode start, String name) {
@@ -297,6 +355,7 @@ final class StageNodeSupport {
         String errorSummary;
         String caughtErrorSummary;
         String nodeName;
+        String description;
 
         StageBuilder(BlockStartNode startNode, String name, boolean threadBranch) {
             this.startNode = startNode;

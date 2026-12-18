@@ -55,5 +55,13 @@
         <f:entry title="Argo CD Clusters" field="argoClusters">
             <f:repeatableProperty field="argoClusters" header="Argo CD Cluster" add="Add Argo CD Cluster"/>
         </f:entry>
+        <f:entry title="Plugin Self-Diagnostics">
+            <div class="jenkins-!-margin-bottom-1">${instance.diagnosticsSummary}</div>
+            <div>
+                <a href="${rootURL}/fleet-stages/api/diagnostics" target="_blank" rel="noopener noreferrer">JSON Diagnostics API</a>
+                <span> &#183; </span>
+                <a href="${rootURL}/fleet-stages/api/diagnostics?format=prometheus" target="_blank" rel="noopener noreferrer">Prometheus Metrics</a>
+            </div>
+        </f:entry>
     </f:section>
 </j:jelly>

@@ -1,0 +1,102 @@
+/* Load More & Rebuild With Parameters Modal (#13, #15) */
+
+.jfs-load-more-wrap { display: flex; justify-content: center; padding: 6px 0 4px; }
+.jfs-modal-backdrop {
+  position: fixed; inset: 0; z-index: 10000; background: rgba(0, 0, 0, 0.55);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.jfs-modal-backdrop, .jfs-modal-backdrop *, .jfs-modal-backdrop *::before, .jfs-modal-backdrop *::after {
+  box-sizing: border-box;
+}
+.jfs-modal {
+  width: 100%; max-width: 480px; max-height: 85vh; display: flex; flex-direction: column;
+  background: var(--card-background, #ffffff); color: var(--text-color, #14141f);
+  border: 1px solid var(--card-border-color, rgba(128, 128, 128, 0.32));
+  border-radius: 10px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35); overflow: hidden;
+  --jfs-btn-bg: var(--button-background, rgba(127, 127, 127, 0.1));
+  --jfs-btn-bg-hover: var(--button-background--hover, rgba(127, 127, 127, 0.2));
+  --jfs-btn-fg: var(--text-color, #14141f);
+  --jfs-btn-border: var(--card-border-color, rgba(128, 128, 128, 0.32));
+  --jfs-primary: var(--accent-color, var(--blue, #0b6aa2));
+  --jfs-primary-fg: #ffffff;
+  --jfs-card: var(--card-background, #ffffff);
+  --jfs-border: var(--card-border-color, rgba(128, 128, 128, 0.32));
+  --jfs-fg: var(--text-color, #14141f);
+  --jfs-muted: var(--text-color-secondary, #5c6470);
+  --jfs-err: var(--error-color, var(--red, #d92d20));
+  --jfs-input-bg: var(--input-background, var(--background, #ffffff));
+  --jfs-radius-sm: 6px;
+}
+:is(html[data-theme="dark"], html[data-theme="dark-system"]) .jfs-modal {
+  background: var(--card-background, #1e2128);
+  color: var(--text-color, #e6edf3);
+  --jfs-card: var(--card-background, #1e2128);
+  --jfs-fg: var(--text-color, #e6edf3);
+  --jfs-muted: var(--text-color-secondary, #9da7b3);
+  --jfs-btn-fg: var(--text-color, #e6edf3);
+  --jfs-input-bg: var(--input-background, #16181d);
+}
+.jfs-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; border-bottom: 1px solid var(--jfs-border);
+}
+.jfs-modal-title {
+  margin: 0; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.jfs-modal-form { display: flex; flex-direction: column; min-height: 0; }
+.jfs-modal-body {
+  padding: 14px 16px; overflow-y: auto; max-height: 58vh; display: flex; flex-direction: column; gap: 12px;
+}
+.jfs-param-row { display: flex; flex-direction: column; gap: 4px; }
+.jfs-param-label { font-size: 12px; font-weight: 600; font-family: ui-monospace, monospace; }
+.jfs-param-desc { font-size: 11px; color: var(--jfs-muted); }
+.jfs-param-input { width: 100%; max-width: none; min-width: 0; flex: none; }
+.jfs-param-textarea {
+  width: 100%; max-width: none; min-width: 0; flex: none; height: auto; min-height: 64px;
+  padding: 6px 10px; font-family: ui-monospace, monospace; resize: vertical;
+}
+.jfs-param-check { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.jfs-modal-error {
+  margin: 0 16px 8px; padding: 8px 10px; border-radius: 6px; font-size: 12px;
+  color: var(--jfs-err); border: 1px solid var(--jfs-err);
+}
+.jfs-modal-foot {
+  display: flex; justify-content: flex-end; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--jfs-border);
+}
+
+/* Build Comparison Modal (#A50) */
+.jfs-modal-wide { max-width: 720px; }
+.jfs-compare-modes {
+  display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--jfs-border);
+}
+.jfs-compare-body { gap: 10px; }
+.jfs-compare-empty { font-size: 12.5px; color: var(--jfs-muted); padding: 12px 0; text-align: center; }
+.jfs-compare-summary {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  border: 1px solid var(--jfs-border); border-radius: 8px; background: var(--jfs-surface-subtle, rgba(127,127,127,0.06));
+}
+.jfs-compare-pair, .jfs-compare-meta-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px;
+}
+.jfs-compare-muted { color: var(--jfs-muted); font-size: 11.5px; }
+.jfs-compare-arrow { color: var(--jfs-muted); font-weight: 700; }
+.jfs-compare-mono { font-family: ui-monospace, monospace; font-size: 11.5px; }
+.jfs-compare-pill {
+  display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+  font-family: ui-monospace, monospace; border: 1px solid var(--jfs-border);
+}
+.jfs-compare-pill.is-bad { color: var(--jfs-err); border-color: var(--jfs-err); }
+.jfs-compare-pill.is-good { color: var(--jfs-ok, #12b76a); border-color: var(--jfs-ok, #12b76a); }
+.jfs-compare-pill.is-info { color: var(--jfs-primary); border-color: var(--jfs-primary); }
+.jfs-compare-pill.is-muted, .jfs-compare-pill.is-neutral { color: var(--jfs-muted); }
+.jfs-compare-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.jfs-compare-table th {
+  text-align: left; font-size: 11px; color: var(--jfs-muted); font-weight: 600;
+  padding: 6px 8px; border-bottom: 1px solid var(--jfs-border);
+}
+.jfs-compare-table td { padding: 7px 8px; border-bottom: 1px solid var(--jfs-border); vertical-align: top; }
+.jfs-compare-stage-name { font-weight: 600; color: var(--jfs-fg); }
+.jfs-compare-stage-err { font-size: 11px; color: var(--jfs-err); margin-top: 2px; word-break: break-word; }
+.jfs-compare-val { white-space: nowrap; }
+.jfs-compare-val .jfs-status-dot { display: inline-block; margin-right: 5px; vertical-align: middle; }
+.jfs-compare-delta { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

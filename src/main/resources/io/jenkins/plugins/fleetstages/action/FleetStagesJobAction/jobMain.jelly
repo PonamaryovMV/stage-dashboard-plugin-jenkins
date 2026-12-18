@@ -2,7 +2,7 @@
 <j:jelly xmlns:j="jelly:core">
     <j:if test="${it.iconFileName != null}">
         <div class="jfs-job-main">
-            <link rel="stylesheet" href="${resURL}/plugin/fleet-stages/css/fleet-stages.css" type="text/css"/>
+            <link rel="stylesheet" href="${resURL}/plugin/fleet-stages/css/fleet-stages.css?v=${it.assetVersion}" type="text/css"/>
             <div id="jfs-root"
                  class="jfs-root jfs-compact"
                  data-api-runs="fleet-stages/api/runs"
@@ -10,10 +10,10 @@
                  data-title="Fleet Stages"
                  data-job-full-name="${it.jobFullName}"
                  data-compact="true"
-                 data-limit="5">
+                 data-limit="${it.defaultRunLimit}">
                 <div class="jfs-loading">Loading Fleet Stages...</div>
             </div>
-            <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js"></script>
+            <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js?v=${it.assetVersion}"></script>
         </div>
     </j:if>
 </j:jelly>

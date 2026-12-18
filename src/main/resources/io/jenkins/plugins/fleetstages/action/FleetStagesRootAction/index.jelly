@@ -3,7 +3,7 @@
          xmlns:l="/lib/layout">
     <l:layout title="${it.displayName} — Fleet Stages" norefresh="true">
         <l:header>
-            <link rel="stylesheet" href="${resURL}/plugin/fleet-stages/css/fleet-stages.css" type="text/css"/>
+            <link rel="stylesheet" href="${resURL}/plugin/fleet-stages/css/fleet-stages.css?v=${it.assetVersion}" type="text/css"/>
         </l:header>
         <l:main-panel>
             <div id="jfs-root"
@@ -14,7 +14,7 @@
                  data-limit="${it.defaultRunLimit}">
                 <div class="jfs-loading">Loading Fleet Stages...</div>
             </div>
-            <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js"></script>
+            <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js?v=${it.assetVersion}"></script>
         </l:main-panel>
     </l:layout>
 </j:jelly>

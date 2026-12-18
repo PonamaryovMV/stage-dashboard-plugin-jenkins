@@ -6,21 +6,28 @@ import static org.junit.Assert.assertTrue;
 
 import com.cloudbees.hudson.plugins.folder.Folder;
 import hudson.model.Executor;
+import hudson.model.Item;
 import hudson.model.Result;
+import hudson.model.User;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import jenkins.model.Jenkins;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.junit.Rule;
 import org.junit.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
 
 /**
  * Integration tests for {@link FleetRunIndex} and {@link FleetRunListener}.
@@ -206,5 +213,47 @@ public class FleetRunIndexTest {
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    public void folderAvailableTagsRespectsRbacAndUpdatesOnDelete() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Tags");
+        Folder visibleFp = ac.createProject(Folder.class, "FP-Visible");
+        Folder secretFp = ac.createProject(Folder.class, "FP-Secret");
+
+        WorkflowJob visibleJob = visibleFp.createProject(WorkflowJob.class, "visible-app");
+        visibleJob.setDefinition(new CpsFlowDefinition(
+                "env.FLEET_TAG_ENV = 'prod'\n"
+                        + "env.FLEET_TAG_TEAM = 'core'\n"
+                        + "echo 'ok'\n",
+                true));
+
+        WorkflowJob secretJob = secretFp.createProject(WorkflowJob.class, "secret-app");
+        secretJob.setDefinition(new CpsFlowDefinition(
+                "env.FLEET_TAG_ENV = 'secret'\n"
+                        + "echo 'ok'\n",
+                true));
+
+        WorkflowRun visibleRun = j.assertBuildStatusSuccess(visibleJob.scheduleBuild2(0));
+        j.assertBuildStatusSuccess(secretJob.scheduleBuild2(0));
+
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        MockAuthorizationStrategy auth = new MockAuthorizationStrategy();
+        auth.grant(Jenkins.READ).everywhere().to("alice");
+        auth.grant(Item.READ).onItems(ac).to("alice");
+        auth.grant(Item.READ).onFolders(visibleFp).to("alice");
+        j.jenkins.setAuthorizationStrategy(auth);
+
+        try (ACLContext ignored = ACL.as(User.getById("alice", true))) {
+            Set<String> tags = FleetRunIndex.get().getAvailableTags(ac);
+            assertTrue(tags.contains("ENV: prod"));
+            assertTrue(tags.contains("TEAM: core"));
+            assertFalse(tags.contains("ENV: secret"));
+        }
+
+        visibleRun.delete();
+        Set<String> afterDelete = FleetRunIndex.get().getAvailableTags(ac);
+        assertFalse(afterDelete.contains("ENV: prod"));
+        assertFalse(afterDelete.contains("TEAM: core"));
     }
 }

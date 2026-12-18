@@ -45,7 +45,7 @@ function compactBadgeLabel(res) {
   return effectiveNodeStatus(res).slice(0, 12);
 }
 
-function safeArgoLink(serverUrl, appName) {
+export function safeArgoLink(serverUrl, appName) {
   if (!serverUrl || !appName) return null;
   const s = String(serverUrl).trim();
   const firstApp = String(appName).split(',').map((x) => x.trim()).find(Boolean);
@@ -126,7 +126,7 @@ export function computeArgoTailSize(argoCd, expanded = true) {
   return { halfH: Math.ceil(boxH / 2), boxH, cols };
 }
 
-function renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip, headerColor) {
+function renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip, headerColor, i18n = {}) {
   const syncText = String(argoCd.syncStatus || 'Unknown');
   const healthText = String(argoCd.healthStatus || 'Unknown');
   const syncCol = argoStatusColor(syncText, '');
@@ -147,7 +147,8 @@ function renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip,
 
   let svg = `<line x1="${anchorX}" y1="${yMain}" x2="${boxX}" y2="${yMain}" stroke="${headerColor}" stroke-width="2" stroke-dasharray="5 4" stroke-opacity="0.75"/>`;
   svg += `<path d="M${boxX - 6} ${yMain - 4}l5 4-5 4" fill="none" stroke="${headerColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
-  svg += `<g class="jfs-node-hit" data-hub-id="${escapeXml(hubId)}" role="button" tabindex="0" aria-expanded="false" data-tip="${escapeXml(`${headerTip} · клик чтобы раскрыть`)}">
+  const expandHint = i18n['argo.clickToExpand'] || 'click to expand';
+  svg += `<g class="jfs-node-hit" data-hub-id="${escapeXml(hubId)}" data-gx="${Math.round(boxX + boxW / 2)}" data-gy="${Math.round(yMain)}" role="button" tabindex="0" aria-expanded="false" data-tip="${escapeXml(`${headerTip} · ${expandHint}`)}">
     <rect x="${boxX}" y="${boxY}" width="${boxW}" height="${boxH}" rx="8" fill="var(--jfs-card)" stroke="${headerColor}" stroke-opacity="0.65" stroke-width="1.4"/>
     <text x="${boxX + 11}" y="${boxY + 19}" fill="var(--jfs-fg)" font-size="10.5" font-weight="700">${escapeXml(row1)}</text>
     <text x="${boxX + boxW - 14}" y="${boxY + 19}" text-anchor="middle" fill="${headerColor}" font-size="11" font-weight="700">▸</text>
@@ -161,7 +162,7 @@ function renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip,
 }
 
 export function renderArgoInlineTail(argoCd, anchorX, yMain, minBoxX, opts = {}) {
-  const { expanded = true, hubId = '' } = opts;
+  const { expanded = true, hubId = '', i18n = {} } = opts;
   const { boxH, cols } = computeArgoTailSize(argoCd, expanded);
   if (!boxH) return { svg: '', rightX: 0, bottomY: 0 };
 
@@ -176,7 +177,7 @@ export function renderArgoInlineTail(argoCd, anchorX, yMain, minBoxX, opts = {})
   const headerTip = [argoCd.appName, cluster ? `cluster: ${cluster}` : '', `${syncText} / ${healthText}`, argoCd.revision ? `rev: ${argoCd.revision}` : '', hiddenNote, argoCd.error || ''].filter(Boolean).join(' · ');
 
   if (!expanded) {
-    return renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip, headerColor);
+    return renderCollapsedArgoCard(argoCd, anchorX, yMain, boxX, hubId, headerTip, headerColor, i18n);
   }
 
   const headerText = `LIVE CLUSTER · ${argoCd.appName || 'argo-app'} · ${syncText}/${healthText}${argoCd.resourcesHidden ? ` · ${argoCd.hiddenResourceCount} res (>${argoCd.resourceLimit})` : ''}`;
@@ -196,7 +197,8 @@ export function renderArgoInlineTail(argoCd, anchorX, yMain, minBoxX, opts = {})
     <text x="${boxX + 14 + pillW / 2}" y="${boxY + 3.5}" text-anchor="middle" fill="${headerColor}" font-size="9.5" font-weight="700" letter-spacing="0.03em">${escapeXml(headerText)}</text>
   </g>`;
   svg += argoHref ? `<a href="${escapeXml(argoHref)}" target="_blank" rel="noopener noreferrer">${pillInner}</a>` : pillInner;
-  svg += `<g class="jfs-node-hit" data-hub-id="${escapeXml(hubId)}" role="button" tabindex="0" aria-expanded="true" data-tip="Свернуть дерево ресурсов Argo CD">
+  const collapseTip = i18n['argo.collapseTree'] || 'Collapse Argo CD resource tree';
+  svg += `<g class="jfs-node-hit" data-hub-id="${escapeXml(hubId)}" data-gx="${Math.round(boxX + boxW - 16)}" data-gy="${Math.round(boxY)}" role="button" tabindex="0" aria-expanded="true" data-tip="${escapeXml(collapseTip)}">
     <rect x="${boxX + boxW - 26}" y="${boxY - 11}" width="20" height="22" rx="6" fill="var(--jfs-card)" stroke="${headerColor}" stroke-opacity="0.8" stroke-width="1.3"/>
     <text x="${boxX + boxW - 16}" y="${boxY + 3.5}" text-anchor="middle" fill="${headerColor}" font-size="11" font-weight="700">▾</text>
   </g>`;

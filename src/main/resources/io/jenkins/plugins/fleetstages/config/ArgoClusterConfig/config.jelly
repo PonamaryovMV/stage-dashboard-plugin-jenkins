@@ -9,6 +9,9 @@
     <f:entry title="Bearer Token Credential (Secret text)" field="credentialsId">
         <c:select/>
     </f:entry>
+    <f:entry title="Custom CA Certificate (PEM)" field="caCertificatePem">
+        <f:textarea/>
+    </f:entry>
     <f:entry title="Ignore TLS Certificate Errors" field="ignoreTls">
         <f:checkbox/>
     </f:entry>
@@ -16,7 +19,7 @@
             title="Test Connection"
             progress="Testing..."
             method="testConnection"
-            with="serverUrl,credentialsId,ignoreTls"/>
+            with="serverUrl,credentialsId,ignoreTls,caCertificatePem"/>
     <div align="right">
         <f:repeatableDeleteButton/>
     </div>

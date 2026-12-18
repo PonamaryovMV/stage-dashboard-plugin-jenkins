@@ -17,6 +17,9 @@ public class StageLogDto {
     private String nodeId;
     private String stageName;
     private boolean truncated;
+    private long nextByte;
+    private boolean reset;
+    private boolean hasMore;
     private List<String> lines = new ArrayList<>();
     private List<StageLogSegmentDto> segments = new ArrayList<>();
 
@@ -65,6 +68,15 @@ public class StageLogDto {
     public boolean isTruncated() { return truncated; }
     public void setTruncated(boolean truncated) { this.truncated = truncated; }
 
+    public long getNextByte() { return nextByte; }
+    public void setNextByte(long nextByte) { this.nextByte = Math.max(0L, nextByte); }
+
+    public boolean isReset() { return reset; }
+    public void setReset(boolean reset) { this.reset = reset; }
+
+    public boolean isHasMore() { return hasMore; }
+    public void setHasMore(boolean hasMore) { this.hasMore = hasMore; }
+
     public List<String> getLines() { return Collections.unmodifiableList(lines); }
     public void setLines(List<String> lines) {
         this.lines = lines != null ? new ArrayList<>(lines) : new ArrayList<>();
@@ -82,6 +94,9 @@ public class StageLogDto {
         obj.put("nodeId", nodeId != null ? nodeId : JSONNull.getInstance());
         obj.put("stageName", stageName != null ? stageName : JSONNull.getInstance());
         obj.put("truncated", truncated);
+        obj.put("nextByte", nextByte);
+        obj.put("reset", reset);
+        obj.put("hasMore", hasMore);
         JSONArray linesArray = new JSONArray();
         linesArray.addAll(lines);
         obj.put("lines", linesArray);

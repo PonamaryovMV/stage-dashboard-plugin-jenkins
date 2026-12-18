@@ -5,8 +5,11 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -33,6 +36,9 @@ public class GraphCache {
     private final Object completedLock = new Object();
     private final LinkedHashMap<String, CacheEntry> completedCache;
     private final ConcurrentHashMap<String, CacheEntry> activeCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CompletableFuture<RunGraphDto>> inFlight = new ConcurrentHashMap<>();
+    private final LongAdder hits = new LongAdder();
+    private final LongAdder misses = new LongAdder();
 
     public GraphCache() {
         this(
@@ -70,20 +76,40 @@ public class GraphCache {
     }
 
     /**
-     * Returns a cached graph for {@code runKey} or computes and caches it via {@code loader}.
+     * Returns a cached graph for {@code runKey} or computes and caches it via {@code loader}
+     * with single-flight deduplication (#A11) and immutable storage (#A14).
      */
     public RunGraphDto getOrCompute(String runKey, boolean building, Supplier<RunGraphDto> loader) {
         Objects.requireNonNull(runKey, "runKey must not be null");
         Objects.requireNonNull(loader, "loader must not be null");
         long now = clock.getAsLong();
 
-        if (building) {
-            CacheEntry activeEntry = activeCache.get(runKey);
-            if (activeEntry != null && !isExpired(now, activeEntry.timestampMillis, activeTtlMillis)) {
-                return activeEntry.value;
+        RunGraphDto fastHit = lookupCached(runKey, building, now);
+        if (fastHit != null) {
+            hits.increment();
+            return fastHit;
+        }
+        if (!building) {
+            // Transitioning to completed: always evict any stale active micro-cache entry.
+            activeCache.remove(runKey);
+        }
+
+        CompletableFuture<RunGraphDto> created = new CompletableFuture<>();
+        CompletableFuture<RunGraphDto> existing = inFlight.putIfAbsent(runKey, created);
+        if (existing != null) {
+            return awaitInFlight(existing);
+        }
+        try {
+            RunGraphDto rechecked = lookupCached(runKey, building, clock.getAsLong());
+            if (rechecked != null) {
+                hits.increment();
+                created.complete(rechecked);
+                return rechecked;
             }
+            misses.increment();
             RunGraphDto computed = loader.get();
             if (computed != null) {
+                computed.freeze();
                 long writeTime = clock.getAsLong();
                 if (computed.isBuilding()) {
                     if (activeTtlMillis > 0) {
@@ -95,12 +121,81 @@ public class GraphCache {
                     storeCompleted(runKey, computed, writeTime);
                 }
             }
+            created.complete(computed);
             return computed;
+        } catch (Throwable t) {
+            created.completeExceptionally(t);
+            throw t;
+        } finally {
+            inFlight.remove(runKey, created);
         }
+    }
 
-        // Transitioning to completed: always evict any stale active micro-cache entry.
+    public RunGraphDto getCompletedIfPresent(String key) {
+        if (key == null) {
+            return null;
+        }
+        RunGraphDto found = lookupCompleted(key, clock.getAsLong());
+        if (found != null) {
+            hits.increment();
+        } else {
+            misses.increment();
+        }
+        return found;
+    }
+
+    public void putCompleted(String key, RunGraphDto value) {
+        if (key == null || value == null) {
+            return;
+        }
+        value.freeze();
+        storeCompleted(key, value, clock.getAsLong());
+    }
+
+    public void invalidate(String runKey) {
+        if (runKey == null) {
+            return;
+        }
+        String assembledPrefix = runKey + "|";
         activeCache.remove(runKey);
+        inFlight.remove(runKey);
+        synchronized (completedLock) {
+            completedCache.remove(runKey);
+            completedCache.keySet().removeIf(k -> k.startsWith(assembledPrefix));
+        }
+    }
 
+    public void invalidateByPrefix(String prefix) {
+        if (prefix == null || prefix.isEmpty()) {
+            return;
+        }
+        activeCache.keySet().removeIf(k -> k.startsWith(prefix));
+        inFlight.keySet().removeIf(k -> k.startsWith(prefix));
+        synchronized (completedLock) {
+            completedCache.keySet().removeIf(k -> k.startsWith(prefix));
+        }
+    }
+
+    public void clear() {
+        activeCache.clear();
+        inFlight.clear();
+        synchronized (completedLock) {
+            completedCache.clear();
+        }
+    }
+
+    private RunGraphDto lookupCached(String runKey, boolean building, long now) {
+        if (building) {
+            CacheEntry activeEntry = activeCache.get(runKey);
+            if (activeEntry != null && !isExpired(now, activeEntry.timestampMillis, activeTtlMillis)) {
+                return activeEntry.value;
+            }
+            return null;
+        }
+        return lookupCompleted(runKey, now);
+    }
+
+    private RunGraphDto lookupCompleted(String runKey, long now) {
         synchronized (completedLock) {
             CacheEntry entry = completedCache.get(runKey);
             if (entry != null) {
@@ -111,35 +206,21 @@ public class GraphCache {
                 completedCache.remove(runKey);
             }
         }
+        return null;
+    }
 
-        RunGraphDto computed = loader.get();
-        if (computed != null) {
-            long writeTime = clock.getAsLong();
-            if (computed.isBuilding()) {
-                if (activeTtlMillis > 0) {
-                    activeCache.put(runKey, new CacheEntry(computed, writeTime));
-                }
-            } else {
-                storeCompleted(runKey, computed, writeTime);
+    private static RunGraphDto awaitInFlight(CompletableFuture<RunGraphDto> future) {
+        try {
+            return future.get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            if (cause instanceof RuntimeException) {
+                throw (RuntimeException) cause;
             }
-        }
-        return computed;
-    }
-
-    public void invalidate(String runKey) {
-        if (runKey == null) {
-            return;
-        }
-        activeCache.remove(runKey);
-        synchronized (completedLock) {
-            completedCache.remove(runKey);
-        }
-    }
-
-    public void clear() {
-        activeCache.clear();
-        synchronized (completedLock) {
-            completedCache.clear();
+            throw new IllegalStateException("Graph computation failed", cause);
         }
     }
 
@@ -168,6 +249,27 @@ public class GraphCache {
         }
         activeCache.entrySet().removeIf(e -> isExpired(now, e.getValue().timestampMillis, activeTtlMillis));
         return activeCache.size();
+    }
+
+    public int inFlightSize() {
+        return inFlight.size();
+    }
+
+    public int maxCompletedEntries() {
+        return maxCompletedEntries;
+    }
+
+    public long hitCount() {
+        return hits.sum();
+    }
+
+    public long missCount() {
+        return misses.sum();
+    }
+
+    public void resetStats() {
+        hits.reset();
+        misses.reset();
     }
 
     private void storeCompleted(String runKey, RunGraphDto value, long timestampMillis) {

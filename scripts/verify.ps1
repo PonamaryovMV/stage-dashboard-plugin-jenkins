@@ -82,6 +82,36 @@ try {
         $failed = $true
     }
 
+    # 6b. data-* attribute contract & dead i18n keys (#A68)
+    Write-Host "[6b/7] Checking data-* contract and unused i18n keys..." -ForegroundColor Cyan
+    foreach ($jsFile in @("src\main\webapp\js\icon-pack-c.js", "src\main\webapp\js\timeline-renderer.js", "src\main\webapp\js\tiles-renderer.js")) {
+        $jsRaw = Get-Content -Raw $jsFile
+        if ($jsRaw -match 'data-stage-node=') {
+            foreach ($reqAttr in @('data-job=', 'data-build=', 'data-node-id=', 'data-stage-name=')) {
+                if ($jsRaw -notmatch [regex]::Escape($reqAttr)) {
+                    Write-Host "FAIL: $jsFile defines data-stage-node= but is missing $reqAttr" -ForegroundColor Red
+                    $failed = $true
+                }
+            }
+        }
+    }
+    Get-ChildItem -Recurse "src\main\resources" -Filter "*.jelly" | ForEach-Object {
+        $jellyRaw = Get-Content -Raw $_.FullName
+        if ($jellyRaw -match 'id="jfs-root"') {
+            foreach ($reqAttr in @('data-api-runs=', 'data-root-url=', 'data-title=', 'data-limit=')) {
+                if ($jellyRaw -notmatch [regex]::Escape($reqAttr)) {
+                    Write-Host "FAIL: $($_.Name) defines #jfs-root but is missing $reqAttr" -ForegroundColor Red
+                    $failed = $true
+                }
+            }
+        }
+    }
+    $allMainSrc = (Get-ChildItem -Recurse "src\main\webapp\js","src\main\java","src\main\resources" -Include *.js,*.java,*.jelly | Get-Content -Raw) -join "`n"
+    $deadKeys = $enKeys | Where-Object { $allMainSrc -notmatch [regex]::Escape($_) }
+    if ($deadKeys.Count -gt 0) {
+        Write-Host "  WARN: Unused i18n keys ($($deadKeys.Count)): $($deadKeys -join ', ')" -ForegroundColor Yellow
+    }
+
     # 7. Auto-update graphify AST graph (0 LLM tokens)
     if (-not $SkipGraphUpdate -and -not $failed) {
         Write-Host "[7/7] Updating graphify AST graph (--code-only)..." -ForegroundColor Cyan

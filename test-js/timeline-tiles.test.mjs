@@ -47,3 +47,20 @@ test('renderTilesHtml renders accessible tile cards and escapes HTML', () => {
   assert.ok(html.includes('child rel-4'));
   assert.equal(html.includes('<Test>'), false);
 });
+
+test('renderTilesHtml emits data-job/data-build attrs (#A1) and valid Argo CD link (#A2)', () => {
+  const runWithArgo = {
+    ...sampleRun,
+    argoStageName: 'Build & <Test>',
+    argoCd: {
+      appName: 'orders-app',
+      serverUrl: 'https://argocd.example.com',
+      syncStatus: 'Synced',
+      healthStatus: 'Healthy'
+    }
+  };
+  const html = renderTilesHtml(runWithArgo, safeUrl);
+  assert.ok(html.includes('data-stage-node="1" data-job="fp/app" data-build="10" data-node-id="st-0"'));
+  assert.ok(html.includes('href="https://argocd.example.com/applications/orders-app"'));
+  assert.equal(html.includes('<button[^>]*>[^]*<a class="jfs-tile-argo"'), false);
+});

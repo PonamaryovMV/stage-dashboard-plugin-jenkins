@@ -52,8 +52,11 @@ public class FleetStagesJobAction implements Action {
     }
 
     public int getDefaultRunLimit() {
-        FleetStagesConfiguration cfg = FleetStagesConfiguration.get();
-        return cfg != null ? cfg.getDefaultRunLimit() : 5;
+        return FleetStagesActionSupport.getDefaultRunLimit();
+    }
+
+    public String getAssetVersion() {
+        return FleetStagesActionSupport.getAssetVersion();
     }
 
     /**

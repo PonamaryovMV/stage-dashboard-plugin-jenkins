@@ -71,7 +71,9 @@ final class DownstreamSupport {
                     s.getNodeId(), s.getName(), s.getStatus(), s.getDurationMillis(),
                     s.getIconHint(), s.getErrorSummary(), s.getDownstream(), branchesCopy,
                     s.getOverflowCount(), s.getNodeName());
+            clonedStage.setStartTimeMillis(s.getStartTimeMillis());
             clonedStage.setNote(s.getNote());
+            clonedStage.setDescription(s.getDescription());
             copy.add(clonedStage);
         }
         return copy;

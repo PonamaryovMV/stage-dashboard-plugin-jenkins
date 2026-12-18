@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import io.jenkins.plugins.fleetstages.model.DownstreamRunDto;
 import io.jenkins.plugins.fleetstages.model.FailureClusterDto;
 import io.jenkins.plugins.fleetstages.model.ParallelBranchDto;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
@@ -97,6 +98,52 @@ public class FailureClusterDetectorTest {
         assertEquals("SCA", json.getString("stageName"));
         assertEquals(2, json.getInt("count"));
         assertEquals("regex:(payments-api|credits-api)", json.getString("filterQuery"));
+    }
+
+    @Test
+    public void largeClusterOver25AppsUsesAppsFilterQuery() {
+        List<RunGraphDto> runs = new java.util.ArrayList<>();
+        for (int i = 1; i <= 30; i++) {
+            String app = String.format("service-microservice-%02d", i);
+            runs.add(runWithStages(app, "FAILED", List.of(stage("Deploy", "FAILED", "Timeout 5000ms"))));
+        }
+        List<FailureClusterDto> clusters = FailureClusterDetector.detect(runs);
+        assertEquals(1, clusters.size());
+        FailureClusterDto cluster = clusters.get(0);
+        assertEquals(30, cluster.getCount());
+        assertTrue("Expected apps: prefix for >256-char query, got: " + cluster.getFilterQuery(),
+                cluster.getFilterQuery().startsWith("apps:"));
+        assertTrue(cluster.getFilterQuery().contains("service-microservice-01"));
+        assertTrue(cluster.getFilterQuery().contains("service-microservice-30"));
+    }
+
+    @Test
+    public void clustersRecurringFailuresInsideDownstreamBuildsAndSkipsRestricted() {
+        DownstreamRunDto ds1 = new DownstreamRunDto(
+                "platform/common-deploy", "common-deploy", 101, "/job/platform/101/",
+                "FAILED", 4000L, false,
+                List.of(stage("Helm Upgrade", "FAILED", "Timeout connecting to https://k8s.corp:6443 pod 1234")));
+        DownstreamRunDto ds2 = new DownstreamRunDto(
+                "platform/common-deploy", "common-deploy", 102, "/job/platform/102/",
+                "FAILED", 4200L, false,
+                List.of(stage("Helm Upgrade", "FAILED", "Timeout connecting to https://k8s.corp:6443 pod 5678")));
+        DownstreamRunDto restrictedDs = new DownstreamRunDto(
+                null, "Restricted", 0, null, "FAILED", 0L, true,
+                List.of(stage("Helm Upgrade", "FAILED", "Timeout connecting to https://k8s.corp:6443 pod 9999")));
+
+        RunGraphDto app1 = runWithStages("billing-api", "FAILED", List.of(
+                new StageNodeDto("1", "Deploy", "FAILED", 5000L, "rocket", null, List.of(ds1), 0)));
+        RunGraphDto app2 = runWithStages("orders-api", "FAILED", List.of(
+                new StageNodeDto("1", "Deploy", "FAILED", 5000L, "rocket", null, List.of(ds2), 0)));
+        RunGraphDto app3 = runWithStages("secret-api", "FAILED", List.of(
+                new StageNodeDto("1", "Deploy", "FAILED", 5000L, "rocket", null, List.of(restrictedDs), 0)));
+
+        List<FailureClusterDto> clusters = FailureClusterDetector.detect(List.of(app1, app2, app3));
+        assertEquals(1, clusters.size());
+        FailureClusterDto c = clusters.get(0);
+        assertEquals("common-deploy / Helm Upgrade", c.getStageName());
+        assertEquals(2, c.getCount());
+        assertEquals(List.of("billing-api", "orders-api"), c.getApps());
     }
 
     private static RunGraphDto runWithStages(String app, String status, List<StageNodeDto> stages) {

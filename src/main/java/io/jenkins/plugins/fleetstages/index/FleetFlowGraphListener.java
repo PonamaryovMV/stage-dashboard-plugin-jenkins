@@ -30,7 +30,7 @@ public class FleetFlowGraphListener implements GraphListener {
             return;
         }
         FlowExecution execution = node.getExecution();
-        FlowExecutionOwner owner = execution != null ? execution.getOwner() : null;
+        FlowExecutionOwner owner = execution.getOwner();
         if (owner == null) {
             return;
         }

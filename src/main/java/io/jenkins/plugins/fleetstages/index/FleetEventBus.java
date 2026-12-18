@@ -57,7 +57,12 @@ public final class FleetEventBus {
         revision.incrementAndGet();
         String payload = scopePrefix != null ? scopePrefix : "";
         for (Subscription sub : subscribers) {
-            sub.queue.offer(payload);
+            if (!sub.queue.offer(payload)) {
+                sub.queue.poll();
+                if (!sub.queue.offer(payload)) {
+                    // Queue remains saturated under concurrent burst; latest revision counter is still updated.
+                }
+            }
         }
     }
 
@@ -92,7 +97,12 @@ public final class FleetEventBus {
         private void signalClosed() {
             closed = true;
             queue.clear();
-            queue.offer(CLOSE_SENTINEL);
+            if (!queue.offer(CLOSE_SENTINEL)) {
+                queue.poll();
+                if (!queue.offer(CLOSE_SENTINEL)) {
+                    // Already closed flag handles poll() exit.
+                }
+            }
         }
 
         @Override

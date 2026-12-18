@@ -2,6 +2,9 @@ package io.jenkins.plugins.fleetstages.step;
 
 import edu.umd.cs.findbugs.annotations.NonNull;
 import hudson.Extension;
+import io.jenkins.plugins.fleetstages.index.FleetEventBus;
+import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
+import io.jenkins.plugins.fleetstages.index.GraphCache;
 import io.jenkins.plugins.fleetstages.model.FleetStageNoteAction;
 import java.io.IOException;
 import java.util.Collections;
@@ -10,6 +13,7 @@ import org.jenkinsci.plugins.workflow.actions.LabelAction;
 import org.jenkinsci.plugins.workflow.actions.ThreadNameAction;
 import org.jenkinsci.plugins.workflow.graph.BlockStartNode;
 import org.jenkinsci.plugins.workflow.graph.FlowNode;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
 import org.jenkinsci.plugins.workflow.steps.Step;
 import org.jenkinsci.plugins.workflow.steps.StepContext;
 import org.jenkinsci.plugins.workflow.steps.StepDescriptor;
@@ -93,12 +97,19 @@ public class FleetNoteStep extends Step {
                 return null;
             }
             FlowNode target = resolveEnclosingStageNode(node);
-            target.addAction(new FleetStageNoteAction(
+            target.addOrReplaceAction(new FleetStageNoteAction(
                     step.title, step.text, step.tone, System.currentTimeMillis()));
             try {
                 target.save();
             } catch (IOException ignored) {
                 // Best-effort persistence; FlowExecution also flushes node actions on completion.
+            }
+            WorkflowRun run = getContext().get(WorkflowRun.class);
+            if (run != null) {
+                GraphCache.get().invalidate(FleetRunIndex.runKey(run));
+                if (run.getParent() != null) {
+                    FleetEventBus.get().publish(run.getParent().getFullName());
+                }
             }
             return null;
         }

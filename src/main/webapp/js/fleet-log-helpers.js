@@ -34,6 +34,7 @@ const ICON_PATHS = {
   jumpErr: ['M7 2v8M4 7.5L7 10.5l3-3', 'M3 12h8'],
   full: ['M2 3h10M2 6.5h10M2 10h6'],
   copy: ['M5 5h6.5v7H5z', 'M3 9V3h6'],
+  download: ['M7 2v7.5M4 7l3 3 3-3', 'M2.5 11.5h9'],
   close: ['M3.5 3.5l7 7M10.5 3.5l-7 7'],
   up: ['M3.5 8.5L7 5l3.5 3.5'],
   down: ['M3.5 5.5L7 9l3.5-3.5'],
@@ -230,4 +231,129 @@ export async function copyTextWithFallback(text) {
   try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
   ta.remove();
   return ok;
+}
+
+export function computeVirtualWindow(totalCount, relativeScrollTop, viewportHeight, itemHeight = 18, overscan = 25) {
+  if (!totalCount || totalCount <= 0) return { startIdx: 0, endIdx: 0, topPx: 0, bottomPx: 0 };
+  const h = Math.max(1, itemHeight);
+  const viewH = Math.max(h, viewportHeight || 380);
+  const relTop = Math.max(0, relativeScrollTop || 0);
+  const firstVisible = Math.floor(relTop / h);
+  const visibleCount = Math.ceil(viewH / h);
+  const startIdx = Math.max(0, firstVisible - overscan);
+  const endIdx = Math.min(totalCount, firstVisible + visibleCount + overscan);
+  return {
+    startIdx,
+    endIdx,
+    topPx: startIdx * h,
+    bottomPx: Math.max(0, (totalCount - endIdx) * h)
+  };
+}
+
+export function countSubstringMatches(text, queryLower) {
+  if (!queryLower || !text) return 0;
+  const lower = String(text).toLowerCase();
+  let count = 0;
+  let pos = 0;
+  let idx = lower.indexOf(queryLower, pos);
+  while (idx !== -1) {
+    count += 1;
+    pos = idx + queryLower.length;
+    idx = lower.indexOf(queryLower, pos);
+  }
+  return count;
+}
+
+export function buildLogPermalink(baseHref, { job, build, nodeId, line }) {
+  const url = new URL(baseHref);
+  url.searchParams.set('logJob', String(job || ''));
+  url.searchParams.set('logBuild', String(build || ''));
+  url.searchParams.set('logNode', String(nodeId || ''));
+  url.searchParams.set('logLine', String(line || 1));
+  return url.toString();
+}
+
+export function parseLogPermalink(searchStr) {
+  const p = new URLSearchParams(searchStr || '');
+  const job = p.get('logJob') || '';
+  const build = p.get('logBuild') || '';
+  const nodeId = p.get('logNode') || '';
+  const line = Number(p.get('logLine') || 0);
+  if (!job || !build || !nodeId || !Number.isFinite(line) || line < 1) return null;
+  return { job, build, nodeId, line: Math.floor(line) };
+}
+
+export function mergeIncrementalLogData(existing, delta) {
+  if (!existing || !delta || delta.reset) return delta;
+  const nextLines = Array.isArray(existing.lines) ? existing.lines.slice() : [];
+  if (Array.isArray(delta.lines) && delta.lines.length > 0) {
+    nextLines.push(...delta.lines);
+  }
+  const nextSegments = Array.isArray(existing.segments)
+    ? existing.segments.map((s) => ({ ...s, lines: Array.isArray(s.lines) ? s.lines.slice() : [] }))
+    : [];
+  const segById = new Map();
+  for (const s of nextSegments) {
+    if (s.stepId) segById.set(s.stepId, s);
+  }
+  if (Array.isArray(delta.segments)) {
+    for (const dSeg of delta.segments) {
+      const prev = dSeg.stepId ? segById.get(dSeg.stepId) : null;
+      if (prev) {
+        if (Array.isArray(dSeg.lines) && dSeg.lines.length > 0) prev.lines.push(...dSeg.lines);
+        if (dSeg.fullCommand && !prev.fullCommand) prev.fullCommand = dSeg.fullCommand;
+        if (dSeg.status) prev.status = dSeg.status;
+        if (Number.isFinite(dSeg.durationMillis)) prev.durationMillis = dSeg.durationMillis;
+      } else {
+        const clone = { ...dSeg, lines: Array.isArray(dSeg.lines) ? dSeg.lines.slice() : [] };
+        nextSegments.push(clone);
+        if (clone.stepId) segById.set(clone.stepId, clone);
+      }
+    }
+  }
+  return {
+    ...existing,
+    lines: nextLines,
+    segments: nextSegments,
+    nextByte: Number.isFinite(delta.nextByte) ? delta.nextByte : existing.nextByte,
+    hasMore: Boolean(delta.hasMore),
+    reset: false
+  };
+}
+
+const FOCUSABLE_SELECTOR = 'button, a[href], input, select, textarea, [tabindex]';
+
+export function getFocusableElements(container) {
+  if (!container || typeof container.querySelectorAll !== 'function') return [];
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter((node) => {
+    if (node.disabled) return false;
+    if (node.getAttribute('tabindex') === '-1') return false;
+    if (typeof node.closest === 'function' && node.closest('.jfs-hidden')) return false;
+    return true;
+  });
+}
+
+export function trapFocusTab(container, e) {
+  if (!e || e.key !== 'Tab' || !container) return false;
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) {
+    e.preventDefault();
+    return true;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  const inside = typeof container.contains === 'function' ? container.contains(active) : false;
+  if (e.shiftKey) {
+    if (!inside || active === first) {
+      e.preventDefault();
+      last.focus();
+      return true;
+    }
+  } else if (!inside || active === last) {
+    e.preventDefault();
+    first.focus();
+    return true;
+  }
+  return false;
 }

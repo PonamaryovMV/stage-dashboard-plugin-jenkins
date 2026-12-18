@@ -2,10 +2,9 @@
 
 ## Mandatory Change Tracking (Every Code Change)
 After ANY code modification (feature, UI polish, bugfix, or refactor), before reporting completion to the user:
-1. **Update `CHANGELOG.md` under `## [Unreleased]`:**
-   - Add a concise bullet under `### Added`, `### Changed`, or `### Fixed` describing the user-visible impact and key files touched.
-   - If the change implements a tracked task from `BACKLOG.md`, include its ID (e.g. `(#15)`) and mark it `[x]` in `BACKLOG.md` with a 1-line summary.
-   - If there was **no** prior task in `BACKLOG.md` (ad-hoc request or bugfix), do not skip logging — record it directly in `CHANGELOG.md` under `## [Unreleased]` so nothing is lost before `git push` or a GitHub release.
+1. **Update `BACKLOG.md` and `CHANGELOG.md` (`## [Unreleased]`):**
+   - If the change implements a tracked task from `BACKLOG.md`, mark it `[x]` in `BACKLOG.md` with a 1-line summary and include its ID (e.g. `(#15)`) in `CHANGELOG.md`.
+   - If there was **no** prior task in `BACKLOG.md` (ad-hoc feature, UI polish, or bugfix), **always add a new item to `BACKLOG.md`** in the appropriate section with the next sequential ID, mark it `[x]` with a concise summary, and reference that ID in `CHANGELOG.md` under `## [Unreleased]` (`### Added`, `### Changed`, or `### Fixed`) so both `BACKLOG.md` and `CHANGELOG.md` stay complete and in sync.
 2. **Sync project docs & Knowledge Graph (`graphify`):**
    - Update `CONTEXT.md` (keep under 8 KB; put deep stage/test history in `docs/ARCHITECTURE_DETAILS.md` and `docs/TEST_INVENTORY.md`) and `FEATURES.md` (if user-facing behavior or UI changed).
    - **Mandatory `graphify` update:** After modifying code or docs, ALWAYS update `graphify-out/graph.json` in local AST mode (0 LLM tokens, no API key needed). `scripts\verify.ps1` runs this automatically (`[7/7]`); standalone command on Windows: `& "$(uv tool dir)\graphifyy\Scripts\python.exe" -m graphify . --update --no-viz --code-only`.

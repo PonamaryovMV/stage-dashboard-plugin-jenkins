@@ -40,14 +40,21 @@ public final class StageTreeExtractor {
      * Builds a {@link RunGraphDto} for the given {@link WorkflowRun} scoped to {@code rootFolderFullName}.
      */
     public static RunGraphDto extractRunGraph(WorkflowRun run, String rootFolderFullName) {
+        return extractRunGraph(run, rootFolderFullName, resolveContextPrefix());
+    }
+
+    /**
+     * Builds a {@link RunGraphDto} with an explicit {@code contextPrefix} (pass {@code ""} when caching in {@code GraphCache}).
+     */
+    public static RunGraphDto extractRunGraph(WorkflowRun run, String rootFolderFullName, String contextPrefix) {
         WorkflowJob job = run.getParent();
-        String jobFullName = job != null ? job.getFullName() : "";
-        String app = job != null ? job.getName() : "";
+        String jobFullName = job.getFullName();
+        String app = job.getName();
         String fp = FleetRunIndex.extractFp(rootFolderFullName, jobFullName);
         String uid = computeUid(rootFolderFullName, jobFullName, app, run.getNumber());
 
-        String prefix = resolveContextPrefix();
-        String jobUrl = job != null ? prefix + "/" + job.getUrl() : "";
+        String prefix = contextPrefix != null ? contextPrefix : "";
+        String jobUrl = prefix + "/" + job.getUrl();
         String buildUrl = prefix + "/" + run.getUrl();
 
         boolean building = run.isBuilding();
@@ -73,9 +80,13 @@ public final class StageTreeExtractor {
         dto.setArgoChildApps(envInfo.argoChildApps);
         dto.setArgoStageName(envInfo.argoStageName);
         dto.setTags(envInfo.tags);
+        RunMetadataExtractor.TestCounts tests = RunMetadataExtractor.extractTestSummary(run);
+        if (tests != null) {
+            dto.setTestSummary(tests.total, tests.failed, tests.skipped);
+        }
         dto.setQueued(false);
-        dto.setCanAbort(job != null && building && job.hasPermission(Item.CANCEL));
-        dto.setCanRebuild(job != null && !building && job.hasPermission(Item.BUILD) && job.isBuildable());
+        dto.setCanAbort(building && job.hasPermission(Item.CANCEL));
+        dto.setCanRebuild(!building && job.hasPermission(Item.BUILD) && job.isBuildable());
         return dto;
     }
 
@@ -101,10 +112,13 @@ public final class StageTreeExtractor {
     }
 
     private static ExtractionResult extractStagesWithMetadata(WorkflowRun run) {
-        if (run == null || run.getExecution() == null) {
+        if (run == null) {
             return new ExtractionResult(Collections.emptyList(), null);
         }
         FlowExecution execution = run.getExecution();
+        if (execution == null) {
+            return new ExtractionResult(Collections.emptyList(), null);
+        }
         List<FlowNode> heads = execution.getCurrentHeads();
         if (heads == null || heads.isEmpty()) {
             return new ExtractionResult(Collections.emptyList(), null);
@@ -137,6 +151,7 @@ public final class StageTreeExtractor {
         }
 
         StageNodeSupport.applyScopedErrorsAndWarnings(nodes, allBuildersById, endNodesByStartId);
+        StageNodeSupport.applyStageDescriptions(nodes, allBuildersById);
         filterEmptyPostStages(nodes, trunkStages, allBuildersById, endNodesByStartId);
 
         long now = System.currentTimeMillis();

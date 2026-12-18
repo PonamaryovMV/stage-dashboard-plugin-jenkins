@@ -54,25 +54,77 @@ public final class DownstreamStageAssembler {
 
     /**
      * Builds a complete {@link RunGraphDto} with downstream and upstream chains attached.
+     * Caches assembled trees for completed builds with finished sub-runs (#A13).
      */
     public static RunGraphDto assembleRunGraph(
             WorkflowRun run, String rootFolderFullName, int maxDepth, int maxUpstreamDepth) {
+        String runKey = FleetRunIndex.runKey(run);
+        int clampedDepth = Math.max(0, Math.min(HARD_MAX_DEPTH, maxDepth));
+        int clampedUpstream = Math.max(0, Math.min(HARD_MAX_UPSTREAM_DEPTH, maxUpstreamDepth));
+        boolean runCompleted = run != null && !run.isBuilding() && !runKey.isEmpty();
+        String assembledKey = null;
+        if (runCompleted) {
+            String authName = Jenkins.getAuthentication2().getName();
+            assembledKey = runKey + "|asm|d=" + clampedDepth + "|u=" + clampedUpstream + "|usr=" + authName;
+            RunGraphDto cachedAssembled = GraphCache.get().getCompletedIfPresent(assembledKey);
+            if (cachedAssembled != null) {
+                return cachedAssembled;
+            }
+        }
+
         RunGraphDto base = GraphCache.get().getOrCompute(
-                FleetRunIndex.runKey(run),
-                run.isBuilding(),
-                () -> StageTreeExtractor.extractRunGraph(run, rootFolderFullName));
+                runKey,
+                run != null && run.isBuilding(),
+                () -> StageTreeExtractor.extractRunGraph(run, rootFolderFullName, ""));
         if (base == null) {
             return null;
         }
-        List<StageNodeDto> assembled = attachDownstream(run, base.getStages(), maxDepth);
+        List<StageNodeDto> assembled = attachDownstream(run, base.getStages(), clampedDepth);
         DownstreamSupport.UpstreamChain upstreamChain =
-                DownstreamSupport.resolveUpstreamChain(run, maxUpstreamDepth);
+                DownstreamSupport.resolveUpstreamChain(run, clampedUpstream);
         RunGraphDto result = base.withScopeAndPermissions(
                 base.getUid(), base.getFp(), base.isCanAbort(), base.isCanRebuild());
         result.setStages(assembled);
         result.setUpstream(upstreamChain.items);
         result.setUpstreamOverflowCount(upstreamChain.overflowCount);
+        if (runCompleted && assembledKey != null
+                && !hasAnyBuildingSubRun(assembled, upstreamChain.items)) {
+            GraphCache.get().putCompleted(assembledKey, result);
+        }
         return result;
+    }
+
+    private static boolean hasAnyBuildingSubRun(
+            List<StageNodeDto> stages, List<io.jenkins.plugins.fleetstages.model.UpstreamRunDto> upstream) {
+        if (upstream != null) {
+            for (io.jenkins.plugins.fleetstages.model.UpstreamRunDto up : upstream) {
+                if (up != null && "RUNNING".equalsIgnoreCase(up.getStatus())) {
+                    return true;
+                }
+            }
+        }
+        if (stages == null) {
+            return false;
+        }
+        for (StageNodeDto stage : stages) {
+            if (stage == null) continue;
+            if (stage.getDownstream() != null) {
+                for (DownstreamRunDto ds : stage.getDownstream()) {
+                    if (ds != null && ("RUNNING".equalsIgnoreCase(ds.getStatus())
+                            || hasAnyBuildingSubRun(ds.getStages(), null))) {
+                        return true;
+                    }
+                }
+            }
+            if (stage.getParallelBranches() != null) {
+                for (io.jenkins.plugins.fleetstages.model.ParallelBranchDto br : stage.getParallelBranches()) {
+                    if (br != null && hasAnyBuildingSubRun(br.getStages(), null)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -157,7 +209,9 @@ public final class DownstreamStageAssembler {
         FlowExecution execution = parentRun.getExecution();
         if (action != null && !action.getDownstreamBuilds().isEmpty() && execution != null) {
             for (DownstreamBuild db : action.getDownstreamBuilds()) {
-                if (db.getJobFullName() == null || db.getBuildNumber() == null) {
+                String targetJob = db.getJobFullName();
+                Integer targetBuild = db.getBuildNumber();
+                if (targetJob == null || targetBuild == null) {
                     continue;
                 }
                 String stageId = findEnclosingStageId(execution, db.getFlowNodeId(), byNodeId, wrapperBranchIds);
@@ -165,7 +219,7 @@ public final class DownstreamStageAssembler {
                     stageId = trunkStages.get(trunkStages.size() - 1).getNodeId();
                 }
                 map.computeIfAbsent(stageId, k -> new ArrayList<>())
-                        .add(new DownstreamTarget(db.getJobFullName(), db.getBuildNumber()));
+                        .add(new DownstreamTarget(targetJob, targetBuild));
             }
             return map;
         }
@@ -269,7 +323,7 @@ public final class DownstreamStageAssembler {
             WorkflowRun wfChild = (WorkflowRun) childRun;
             String status = FleetRunIndex.resolveRunStatus(wfChild);
             RunGraphDto childGraph = GraphCache.get().getOrCompute(
-                    childKey, building, () -> StageTreeExtractor.extractRunGraph(wfChild, ""));
+                    childKey, building, () -> StageTreeExtractor.extractRunGraph(wfChild, "", ""));
             List<StageNodeDto> childStages = childGraph != null
                     ? DownstreamSupport.cloneStages(childGraph.getStages()) : new ArrayList<>();
             if (nextDepth < maxDepth && visitedRuns.add(childKey)) {
@@ -282,6 +336,7 @@ public final class DownstreamStageAssembler {
             DownstreamRunDto dto = new DownstreamRunDto(
                     target.jobFullName, childJob.getDisplayName(), target.buildNumber,
                     buildUrl, status, durationMillis, false, childStages);
+            dto.setStartTimeMillis(childRun.getStartTimeInMillis());
             dto.setBuildDisplayName(childRun.getDisplayName());
             return dto;
         }
@@ -290,6 +345,7 @@ public final class DownstreamStageAssembler {
                 target.jobFullName, childJob.getDisplayName(), target.buildNumber,
                 buildUrl, DownstreamSupport.resolveGenericStatus(childRun),
                 durationMillis, false, Collections.emptyList());
+        dto.setStartTimeMillis(childRun.getStartTimeInMillis());
         dto.setBuildDisplayName(childRun.getDisplayName());
         return dto;
     }

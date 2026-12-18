@@ -48,7 +48,7 @@ public class StageLogServiceTest {
                         + "  echo 'line-gamma'\n"
                         + "}\n"
                         + "stage('Deploy') {\n"
-                        + "  echo((1..900).collect { \"deploy-line-${it}-payload-0123456789abcdef0123456789abcdef\" }.join('\\n'))\n"
+                        + "  echo((1..2800).collect { \"deploy-line-${it}-payload-0123456789abcdef0123456789abcdef\" }.join('\\n'))\n"
                         + "}\n",
                 true));
 
@@ -75,6 +75,7 @@ public class StageLogServiceTest {
         StageLogSegmentDto firstSeg = buildSegments.get(0);
         assertFalse(firstSeg.getStepId().isBlank());
         assertEquals("echo", firstSeg.getCommand());
+        assertEquals("echo line-alpha", firstSeg.getFullCommand());
         assertEquals("SUCCESS", firstSeg.getStatus());
         assertTrue(firstSeg.getDurationMillis() >= 0L);
         assertTrue(String.join("\n", firstSeg.getLines()).contains("line-alpha"));
@@ -86,7 +87,7 @@ public class StageLogServiceTest {
         assertFalse(truncatedLog.getLines().isEmpty());
         String joinedDeploy = String.join("\n", truncatedLog.getLines());
         assertTrue(joinedDeploy.getBytes(StandardCharsets.UTF_8).length <= budget);
-        assertTrue(joinedDeploy.contains("deploy-line-900-payload"));
+        assertTrue(joinedDeploy.contains("deploy-line-2800-payload"));
 
         // 3. REST endpoint GET api/stage-log + RBAC
         j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
@@ -130,7 +131,7 @@ public class StageLogServiceTest {
         assertTrue(firstSegJson.getLong("durationMillis") >= 0L);
         assertTrue(firstSegJson.getJSONArray("lines").getString(0).contains("line-alpha"));
 
-        // Default 32KB cap truncates >45KB deploy log; full=true returns full log beyond 32KB
+        // Default 128KB cap truncates >160KB deploy log; full=true returns full log beyond 128KB
         Page defaultDeployPage = aliceWc.getPage(new URL(
                 j.getURL(),
                 "job/AC/fleet-stages/api/stage-log?job=AC/FP-1/log-app&build=1&nodeId=" + deployNodeId));
@@ -138,7 +139,7 @@ public class StageLogServiceTest {
         JSONObject defaultDeployJson = JSONObject.fromObject(defaultDeployPage.getWebResponse().getContentAsString());
         assertTrue(defaultDeployJson.getBoolean("truncated"));
         String defaultDeployBody = defaultDeployPage.getWebResponse().getContentAsString();
-        assertTrue(defaultDeployBody.contains("deploy-line-900-payload"));
+        assertTrue(defaultDeployBody.contains("deploy-line-2800-payload"));
         assertFalse(defaultDeployBody.contains("deploy-line-1-payload"));
 
         Page fullDeployPage = aliceWc.getPage(new URL(
@@ -150,8 +151,8 @@ public class StageLogServiceTest {
         assertFalse(fullDeployJson.getBoolean("truncated"));
         String fullDeployBody = fullDeployPage.getWebResponse().getContentAsString();
         assertTrue(fullDeployBody.contains("deploy-line-1-payload"));
-        assertTrue(fullDeployBody.contains("deploy-line-900-payload"));
-        assertTrue(fullDeployJson.getJSONArray("lines").size() >= 900);
+        assertTrue(fullDeployBody.contains("deploy-line-2800-payload"));
+        assertTrue(fullDeployJson.getJSONArray("lines").size() >= 2800);
         assertTrue(fullDeployBody.getBytes(StandardCharsets.UTF_8).length > StageLogService.DEFAULT_MAX_BYTES);
 
         // Invalid parameters return HTTP 400
@@ -185,5 +186,120 @@ public class StageLogServiceTest {
         int carolStatus = carolPage.getWebResponse().getStatusCode();
         assertTrue("Expected 403 or 404 for carol, got " + carolStatus, carolStatus == 403 || carolStatus == 404);
         assertFalse(carolPage.getWebResponse().getContentAsString().contains("line-alpha"));
+
+        // 4. Incremental startByte cursor (#A16)
+        long totalNextByte = json.getLong("nextByte");
+        assertTrue("Expected nextByte > 0", totalNextByte > 0L);
+        assertFalse(json.getBoolean("reset"));
+
+        Page sameCursorPage = aliceWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log?job=AC/FP-1/log-app&build=1&nodeId="
+                        + buildNodeId + "&startByte=" + totalNextByte));
+        assertEquals(200, sameCursorPage.getWebResponse().getStatusCode());
+        JSONObject sameCursorJson = JSONObject.fromObject(sameCursorPage.getWebResponse().getContentAsString());
+        assertFalse(sameCursorJson.getBoolean("reset"));
+        assertEquals(0, sameCursorJson.getJSONArray("lines").size());
+        assertEquals(totalNextByte, sameCursorJson.getLong("nextByte"));
+
+        long partialStart = Math.max(0L, totalNextByte - 12L);
+        Page deltaPage = aliceWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log?job=AC/FP-1/log-app&build=1&nodeId="
+                        + buildNodeId + "&startByte=" + partialStart));
+        assertEquals(200, deltaPage.getWebResponse().getStatusCode());
+        JSONObject deltaJson = JSONObject.fromObject(deltaPage.getWebResponse().getContentAsString());
+        assertFalse(deltaJson.getBoolean("reset"));
+        assertTrue(deltaJson.getJSONArray("lines").size() >= 1);
+        assertEquals(totalNextByte, deltaJson.getLong("nextByte"));
+
+        Page overflowPage = aliceWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log?job=AC/FP-1/log-app&build=1&nodeId="
+                        + buildNodeId + "&startByte=" + (totalNextByte + 500L)));
+        assertEquals(200, overflowPage.getWebResponse().getStatusCode());
+        JSONObject overflowJson = JSONObject.fromObject(overflowPage.getWebResponse().getContentAsString());
+        assertTrue(overflowJson.getBoolean("reset"));
+        assertTrue(overflowJson.getJSONArray("lines").size() >= 3);
+
+        // 5. Raw stage log download endpoint + RBAC (#A55)
+        Page rawPage = aliceWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log-raw?job=AC/FP-1/log-app&build=1&nodeId=" + buildNodeId));
+        assertEquals(200, rawPage.getWebResponse().getStatusCode());
+        assertTrue(rawPage.getWebResponse().getContentType().contains("text/plain"));
+        String disp = rawPage.getWebResponse().getResponseHeaderValue("Content-Disposition");
+        assertTrue("Expected attachment .log disposition, got " + disp,
+                disp != null && disp.contains("attachment") && disp.contains(".log"));
+        String rawText = rawPage.getWebResponse().getContentAsString();
+        assertTrue(rawText.contains("line-alpha"));
+        assertTrue(rawText.contains("line-gamma"));
+
+        Page bobRawPage = bobWc.getPage(new URL(
+                j.getURL(),
+                "job/AC/fleet-stages/api/stage-log-raw?job=AC/FP-1/log-app&build=1&nodeId=" + buildNodeId));
+        int bobRawStatus = bobRawPage.getWebResponse().getStatusCode();
+        assertTrue("Expected 403 or 404 for bob raw, got " + bobRawStatus, bobRawStatus == 403 || bobRawStatus == 404);
+    }
+
+    @Test
+    public void capsUltraLongSingleLineWithoutNewlines() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "huge-line-app");
+        int hugeLen = StageLogService.MAX_LINE_CHARS + 5000;
+        job.setDefinition(new CpsFlowDefinition(
+                "stage('Huge') {\n"
+                        + "  echo('X'.multiply(" + hugeLen + "))\n"
+                        + "}\n",
+                true));
+        WorkflowRun run = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        List<StageNodeDto> stages = StageTreeExtractor.extractStages(run);
+        assertEquals(1, stages.size());
+
+        StageLogDto dto = StageLogService.getStageLog(run, stages.get(0).getNodeId(), StageLogService.FULL_MAX_BYTES);
+        assertFalse(dto.getLines().isEmpty());
+        String line = dto.getLines().get(0);
+        assertTrue("Expected line to be capped near MAX_LINE_CHARS, was " + line.length(),
+                line.length() <= StageLogService.MAX_LINE_CHARS + 64);
+        assertTrue("Expected truncation marker, got: " + line.substring(Math.max(0, line.length() - 60)),
+                line.contains("[line truncated,"));
+    }
+
+    @Test
+    public void scopesParentHubLogsToOwnStepsAndPrioritizesFailedErrorSummary() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "nested-hub-app");
+        job.setDefinition(new CpsFlowDefinition(
+                "stage('Build') {\n"
+                        + "  echo 'parent-own-step-before'\n"
+                        + "  parallel(\n"
+                        + "    'api': {\n"
+                        + "      stage('Build: api') {\n"
+                        + "        echo 'inner-api-line'\n"
+                        + "        catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {\n"
+                        + "          error 'WARNING: outdated base image'\n"
+                        + "        }\n"
+                        + "      }\n"
+                        + "    },\n"
+                        + "    'worker': {\n"
+                        + "      stage('Build: worker') {\n"
+                        + "        echo 'inner-worker-line'\n"
+                        + "        error 'worker compile failed'\n"
+                        + "      }\n"
+                        + "    }\n"
+                        + "  )\n"
+                        + "}\n",
+                true));
+        WorkflowRun run = j.assertBuildStatus(hudson.model.Result.FAILURE, job.scheduleBuild2(0));
+        List<StageNodeDto> stages = StageTreeExtractor.extractStages(run);
+        assertEquals(1, stages.size());
+        StageNodeDto buildStage = stages.get(0);
+        assertEquals("FAILED", buildStage.getStatus());
+        assertTrue("Expected FAILED summary over caught UNSTABLE warning, got: " + buildStage.getErrorSummary(),
+                buildStage.getErrorSummary() != null && buildStage.getErrorSummary().contains("worker compile failed"));
+
+        StageLogDto parentLog = StageLogService.getStageLog(run, buildStage.getNodeId());
+        String joinedParent = String.join("\n", parentLog.getLines());
+        assertTrue("Expected parent's own step before parallel", joinedParent.contains("parent-own-step-before"));
+        assertFalse("Did not expect inner api stage logs in parent hub", joinedParent.contains("inner-api-line"));
+        assertFalse("Did not expect inner worker stage logs in parent hub", joinedParent.contains("inner-worker-line"));
     }
 }

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { wrapStageLabel, labelExtraAbove } from '../src/main/webapp/js/icon-pack-c.js';
 import { renderSubwaySvg } from '../src/main/webapp/js/subway-renderer.js';
 
 const safeUrl = (u) => (u && u.startsWith('/') ? u : '');
@@ -51,4 +52,175 @@ test('renderSubwaySvg renders single-branch parallel inline without fork arc', (
   const svg = renderSubwaySvg(run, new Map(), safeUrl, 'auto');
   assert.ok(svg.includes('Unit'));
   assert.equal(svg.includes('A 22 22'), false);
+});
+
+test('wrapStageLabel wraps long stage names into stacked lines and caps at 3 lines', () => {
+  assert.deepEqual(wrapStageLabel('Build'), ['Build']);
+  assert.deepEqual(wrapStageLabel('Declarative: Checkout SCM'), ['Declarative:', 'Checkout SCM']);
+  assert.deepEqual(wrapStageLabel('deploy_production_service_v2'), ['deploy_production_', 'service_v2']);
+  const capped = wrapStageLabel('Build, Test, Package and Deploy to Kubernetes Production Cluster');
+  assert.equal(capped.length, 3);
+  assert.ok(capped[2].endsWith('…'));
+  assert.ok(labelExtraAbove('Declarative: Checkout SCM') > 0);
+  assert.equal(labelExtraAbove('Build'), 0);
+});
+
+test('renderSubwaySvg renders multi-line tspan labels and expands top margin for long stage names', () => {
+  const shortSvg = renderSubwaySvg({
+    uid: 'job#short',
+    status: 'SUCCESS',
+    stages: [{ id: 's1', name: 'Build', status: 'SUCCESS', durationMillis: 500 }]
+  }, new Map(), safeUrl, 'auto');
+  const longSvg = renderSubwaySvg({
+    uid: 'job#long',
+    status: 'SUCCESS',
+    stages: [{ id: 's1', name: 'Build and Push Docker Image to Production Registry', status: 'SUCCESS', durationMillis: 500 }]
+  }, new Map(), safeUrl, 'auto');
+
+  assert.equal(shortSvg.includes('<tspan'), false);
+  assert.ok(longSvg.includes('<tspan'));
+  assert.ok(longSvg.includes('dy="13"'));
+  assert.ok(longSvg.includes('data-stage-name="Build and Push Docker Image to Production Registry"'));
+  const shortH = Number(shortSvg.match(/height="(\d+)"/)[1]);
+  const longH = Number(longSvg.match(/height="(\d+)"/)[1]);
+  assert.ok(longH > shortH, `expected taller SVG for wrapped label (${longH} > ${shortH})`);
+});
+
+test('renderSubwaySvg splits hub click: circle opens logs (data-stage-node) and +/- pill toggles branches (data-hub-id)', () => {
+  const svg = renderSubwaySvg({
+    uid: 'job#hub',
+    jobFullName: 'AC/app',
+    buildNumber: 7,
+    status: 'FAILED',
+    stages: [{
+      nodeId: '18',
+      name: 'Build',
+      status: 'FAILED',
+      durationMillis: 1200,
+      parallelBranches: [
+        { name: 'api', stages: [{ nodeId: '60', name: 'Build: api', status: 'SUCCESS', durationMillis: 400 }] },
+        { name: 'worker', stages: [{ nodeId: '62', name: 'Build: worker', status: 'FAILED', durationMillis: 800 }] }
+      ]
+    }]
+  }, new Map(), safeUrl, 'auto');
+
+  assert.ok(svg.includes('data-stage-node="1" data-job="AC/app" data-build="7" data-node-id="18" data-stage-name="Build"'));
+  assert.ok(svg.includes('class="jfs-node-hit jfs-hub-toggle" data-hub-id="job#hub::18"'));
+  assert.ok(svg.includes('width="34" height="34" rx="9"'));
+});
+
+test('renderSubwaySvg draws opaque color-mix rails by priority, splits chevron colors, and hides dashed yMain near center', () => {
+  const svg = renderSubwaySvg({
+    uid: 'job#rails',
+    status: 'FAILED',
+    stages: [
+      {
+        nodeId: '10',
+        name: 'Build SCA SAST',
+        status: 'FAILED',
+        durationMillis: 7000,
+        parallelBranches: [
+          { name: 'Build', stages: [{ nodeId: '11', name: 'Build', status: 'FAILED', durationMillis: 3000 }] },
+          { name: 'SCA', stages: [{ nodeId: '12', name: 'SCA', status: 'SUCCESS', durationMillis: 1000 }] },
+          { name: 'UnitTest', stages: [{ nodeId: '13', name: 'UnitTest', status: 'SUCCESS', durationMillis: 1000 }] },
+          { name: 'SAST', stages: [{ nodeId: '14', name: 'SAST', status: 'SUCCESS', durationMillis: 1000 }] },
+          { name: 'Secret Scan', stages: [{ nodeId: '15', name: 'Secret Scan', status: 'SUCCESS', durationMillis: 1000 }] }
+        ]
+      },
+      { nodeId: '20', name: 'Deploy', status: 'SKIPPED', durationMillis: 0 }
+    ]
+  }, new Map(), safeUrl, 'auto');
+
+  const okRail = 'stroke="color-mix(in srgb, var(--jfs-ok) 58%, var(--jfs-card))"';
+  const errRail = 'stroke="color-mix(in srgb, var(--jfs-err) 85%, var(--jfs-card))"';
+  assert.ok(svg.includes(okRail));
+  assert.ok(svg.includes(errRail));
+  assert.ok(svg.indexOf(errRail) > svg.indexOf(okRail), 'FAILED rail must render after SUCCESS rail');
+  assert.equal(svg.includes('stroke-opacity="0.48"'), false);
+  assert.equal(svg.includes('stroke-opacity="0.72"'), false);
+  assert.ok(svg.includes('<g stroke="var(--jfs-ok)" stroke-width="1.8"'));
+  assert.ok(svg.includes('<g stroke="var(--jfs-err)" stroke-width="1.8"'));
+  assert.equal(svg.includes('stroke-dasharray="5 5"'), false);
+});
+
+test('renderSubwaySvg omits redundant Declarative parallel branch badges and fits multi-stage parallel badges to text', () => {
+  const dedupSvg = renderSubwaySvg({
+    uid: 'job#dedup',
+    status: 'SUCCESS',
+    stages: [{
+      nodeId: '10',
+      name: 'Build SCA SAST',
+      status: 'SUCCESS',
+      durationMillis: 2000,
+      parallelBranches: [
+        { name: 'UnitTest', stages: [{ nodeId: '11', name: 'UnitTest', status: 'SUCCESS', durationMillis: 1000 }] },
+        { name: 'SAST', stages: [{ nodeId: '12', name: 'SAST', status: 'SUCCESS', durationMillis: 1000 }] }
+      ]
+    }]
+  }, new Map(), safeUrl, 'auto');
+
+  assert.equal(dedupSvg.includes('parallel branch'), false);
+  const dedupW = Number(dedupSvg.match(/viewBox="0 0 (\d+)/)[1]);
+
+  const multiSvg = renderSubwaySvg({
+    uid: 'job#multi',
+    status: 'SUCCESS',
+    stages: [{
+      nodeId: '10',
+      name: 'Build',
+      status: 'SUCCESS',
+      durationMillis: 2000,
+      parallelBranches: [
+        {
+          name: 'api',
+          stages: [
+            { nodeId: '11', name: 'Build: api', status: 'SUCCESS', durationMillis: 500 },
+            { nodeId: '12', name: 'SCA: api', status: 'SUCCESS', durationMillis: 500 }
+          ]
+        },
+        {
+          name: 'frontend-gateway-service',
+          stages: [
+            { nodeId: '13', name: 'Build: web', status: 'SUCCESS', durationMillis: 500 },
+            { nodeId: '14', name: 'SCA: web', status: 'SUCCESS', durationMillis: 500 }
+          ]
+        }
+      ]
+    }]
+  }, new Map(), safeUrl, 'auto');
+
+  assert.ok(multiSvg.includes('parallel branch'));
+  assert.ok(multiSvg.includes('width="56" height="24" rx="6"'), 'short thread badge should fit own text');
+  assert.ok(multiSvg.includes('width="174" height="24" rx="6"'), 'long thread badge should fit own text');
+  assert.ok(dedupW < 500, `expected compact width without duplicate badges (got ${dedupW})`);
+});
+
+test('renderSubwaySvg spaces adjacent stages with errorSummary so reason pills never overlap horizontally', () => {
+  const svg = renderSubwaySvg({
+    uid: 'job#pills',
+    status: 'FAILED',
+    stages: [{
+      nodeId: '10',
+      name: 'Run Pipe2',
+      status: 'FAILED',
+      durationMillis: 5000,
+      downstream: [{
+        jobFullName: 'fleet-demo/demo-logs-and-errors',
+        buildNumber: 2,
+        status: 'FAILED',
+        durationMillis: 4000,
+        stages: [
+          { nodeId: '11', name: 'Build & Prep', status: 'SUCCESS', durationMillis: 2000 },
+          { nodeId: '12', name: 'Warn & Unstable', status: 'UNSTABLE', durationMillis: 1000, errorSummary: 'script returned exit code 1' },
+          { nodeId: '13', name: 'Deploy & Fail', status: 'FAILED', durationMillis: 800, errorSummary: 'script returned exit code 2' }
+        ]
+      }]
+    }]
+  }, new Map(), safeUrl, 'auto');
+
+  const pillRects = [...svg.matchAll(/<rect x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="17" rx="8\.5"/g)]
+    .map((m) => ({ x: Number(m[1]), w: Number(m[2]) }));
+  assert.equal(pillRects.length, 2);
+  assert.ok(pillRects[0].x + pillRects[0].w + 4 <= pillRects[1].x,
+    `expected gap between reason pills: [${pillRects[0].x}..${pillRects[0].x + pillRects[0].w}] vs ${pillRects[1].x}`);
 });

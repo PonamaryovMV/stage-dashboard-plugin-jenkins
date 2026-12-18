@@ -15,6 +15,7 @@ public class StageNodeDto {
     private String nodeId;
     private String name;
     private String status;
+    private long startTimeMillis;
     private long durationMillis;
     private String iconHint;
     private String errorSummary;
@@ -23,6 +24,7 @@ public class StageNodeDto {
     private List<ParallelBranchDto> parallelBranches = new ArrayList<>();
     private int overflowCount;
     private FleetStageNoteAction note;
+    private String description;
 
     public StageNodeDto() {
     }
@@ -85,6 +87,9 @@ public class StageNodeDto {
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
 
+    public long getStartTimeMillis() { return startTimeMillis; }
+    public void setStartTimeMillis(long startTimeMillis) { this.startTimeMillis = Math.max(0L, startTimeMillis); }
+
     public long getDurationMillis() { return durationMillis; }
     public void setDurationMillis(long durationMillis) { this.durationMillis = durationMillis; }
 
@@ -121,11 +126,15 @@ public class StageNodeDto {
     public FleetStageNoteAction getNote() { return note; }
     public void setNote(FleetStageNoteAction note) { this.note = note; }
 
+    public String getDescription() { return description; }
+    public void setDescription(String description) { this.description = description; }
+
     public JSONObject toJson() {
         JSONObject obj = new JSONObject();
         obj.put("nodeId", nodeId != null ? nodeId : JSONNull.getInstance());
         obj.put("name", name != null ? name : JSONNull.getInstance());
         obj.put("status", status != null ? status : JSONNull.getInstance());
+        obj.put("startTimeMillis", startTimeMillis);
         obj.put("durationMillis", durationMillis);
         obj.put("iconHint", iconHint != null ? iconHint : "default");
         obj.put("errorSummary", errorSummary != null ? errorSummary : JSONNull.getInstance());
@@ -142,6 +151,7 @@ public class StageNodeDto {
         obj.put("parallelBranches", branchesArray);
         obj.put("overflowCount", overflowCount);
         obj.put("note", note != null ? note.toJson() : JSONNull.getInstance());
+        obj.put("description", description != null ? description : JSONNull.getInstance());
         return obj;
     }
 }

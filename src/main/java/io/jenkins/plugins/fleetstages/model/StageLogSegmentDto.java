@@ -15,6 +15,7 @@ public class StageLogSegmentDto {
     private String stepId;
     private String command;
     private String detail;
+    private String fullCommand;
     private String status;
     private long durationMillis;
     private List<String> lines = new ArrayList<>();
@@ -29,9 +30,21 @@ public class StageLogSegmentDto {
             String status,
             long durationMillis,
             List<String> lines) {
+        this(stepId, command, detail, null, status, durationMillis, lines);
+    }
+
+    public StageLogSegmentDto(
+            String stepId,
+            String command,
+            String detail,
+            String fullCommand,
+            String status,
+            long durationMillis,
+            List<String> lines) {
         this.stepId = stepId;
         this.command = command;
         this.detail = detail;
+        this.fullCommand = fullCommand;
         this.status = status;
         this.durationMillis = Math.max(0L, durationMillis);
         setLines(lines);
@@ -59,6 +72,14 @@ public class StageLogSegmentDto {
 
     public void setDetail(String detail) {
         this.detail = detail;
+    }
+
+    public String getFullCommand() {
+        return fullCommand;
+    }
+
+    public void setFullCommand(String fullCommand) {
+        this.fullCommand = fullCommand;
     }
 
     public String getStatus() {
@@ -90,6 +111,7 @@ public class StageLogSegmentDto {
         obj.put("stepId", stepId != null ? stepId : JSONNull.getInstance());
         obj.put("command", command != null ? command : JSONNull.getInstance());
         obj.put("detail", detail != null ? detail : JSONNull.getInstance());
+        obj.put("fullCommand", fullCommand != null ? fullCommand : JSONNull.getInstance());
         obj.put("status", status != null ? status : "SUCCESS");
         obj.put("durationMillis", durationMillis);
         JSONArray linesArray = new JSONArray();

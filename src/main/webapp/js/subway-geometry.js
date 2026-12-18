@@ -3,7 +3,7 @@
  * for the Fleet Stages Subway Graph renderer.
  */
 
-import { normalizeStatus } from './icon-pack-c.js';
+import { normalizeStatus, wrapStageLabel, labelExtraAbove } from './icon-pack-c.js';
 
 export const R_REGULAR = 11.5;
 export const R_CHILD = 10;
@@ -27,8 +27,9 @@ export function formatDuration(ms) {
   return `${hr}h ${String(min % 60).padStart(2, '0')}m`;
 }
 
-export function stageLabelSpan(name, note = null) {
-  const len = name ? String(name).length : 0;
+export function stageLabelSpan(name, note = null, errorSummary = null) {
+  const lines = wrapStageLabel(name);
+  const len = lines.reduce((m, l) => Math.max(m, l.length), 0);
   let span = Math.max(82, Math.min(148, Math.round(len * 6.6 + 22)));
   if (note && (note.text || note.title)) {
     const lineLen = Math.max(
@@ -38,11 +39,16 @@ export function stageLabelSpan(name, note = null) {
     const noteSpan = Math.min(206, Math.max(118, Math.round(lineLen * 6.0 + 30)));
     span = Math.max(span, noteSpan);
   }
+  if (errorSummary) {
+    const clippedLen = Math.min(26, String(errorSummary).length);
+    const reasonSpan = Math.max(76, Math.min(184, Math.round(clippedLen * 6.1 + 16))) + 10;
+    span = Math.max(span, reasonSpan);
+  }
   return span;
 }
 
-export function stepBetweenNames(nameA, nameB, extra = 0, noteA = null, noteB = null) {
-  return Math.max(82, Math.round((stageLabelSpan(nameA, noteA) + stageLabelSpan(nameB, noteB)) / 2) + extra);
+export function stepBetweenNames(nameA, nameB, extra = 0, noteA = null, noteB = null, errA = null, errB = null) {
+  return Math.max(82, Math.round((stageLabelSpan(nameA, noteA, errA) + stageLabelSpan(nameB, noteB, errB)) / 2) + extra);
 }
 
 export function shortJobName(jobFullName) {
@@ -160,7 +166,7 @@ export function computeBranchColumns(tracks, badgeEndX) {
   const firstPad = Math.max(34, ...tracks.map((t) => {
     const sl = t.stageLayouts && t.stageLayouts[0];
     if (sl) return sl.leftPad;
-    return t.stages[0] ? Math.round(stageLabelSpan(t.stages[0].name, t.stages[0].note) / 2) + 8 : 34;
+    return t.stages[0] ? Math.round(stageLabelSpan(t.stages[0].name, t.stages[0].note, t.stages[0].errorSummary) / 2) + 8 : 34;
   }));
   colX.push(badgeEndX + firstPad);
   for (let c = 1; c < maxCols; c += 1) {
@@ -171,7 +177,11 @@ export function computeBranchColumns(tracks, badgeEndX) {
       if (prevL && prevL.expanded) {
         return prevL.rightPad + (curL ? curL.leftPad : 40) + 12;
       }
-      return stepBetweenNames(t.stages[c - 1].name, t.stages[c].name, 0, t.stages[c - 1].note, t.stages[c].note);
+      return stepBetweenNames(
+        t.stages[c - 1].name, t.stages[c].name, 0,
+        t.stages[c - 1].note, t.stages[c].note,
+        t.stages[c - 1].errorSummary, t.stages[c].errorSummary
+      );
     }));
     colX.push(colX[c - 1] + step);
   }
@@ -182,7 +192,7 @@ export function computeBranchColumns(tracks, badgeEndX) {
     const lastL = t.stageLayouts && t.stageLayouts[lastIdx];
     const tailPad = lastL
       ? lastL.rightPad
-      : Math.round(stageLabelSpan(t.stages[lastIdx].name, t.stages[lastIdx].note) / 2) + 8;
+      : Math.round(stageLabelSpan(t.stages[lastIdx].name, t.stages[lastIdx].note, t.stages[lastIdx].errorSummary) / 2) + 8;
     const endX = colX[lastIdx] + tailPad;
     if (endX > trackEndX) trackEndX = endX;
   }
@@ -260,21 +270,37 @@ export function stackTrackOffsets(measuredTracks, isTopLevel = false) {
   return { dys, above: maxAbove, below: maxBelow };
 }
 
+export function isRedundantParallelBadge(tr) {
+  return Boolean(
+    tr && tr.kind === 'parallel'
+    && Array.isArray(tr.stages) && tr.stages.length === 1
+    && String(tr.stages[0].name || '').trim() === String(tr.label || '').trim()
+  );
+}
+
+export function trackBadgeWidth(tr) {
+  if (isRedundantParallelBadge(tr)) return 0;
+  const shownLen = Math.min(26, String((tr && tr.label) || '').length);
+  return Math.max(56, Math.min(188, Math.round(shownLen * 6.5 + 18)));
+}
+
 export function measureStageLayout(stage, fallbackKey, ctx, depth) {
   const pbs = Array.isArray(stage.parallelBranches) ? stage.parallelBranches : [];
   const ds = Array.isArray(stage.downstream) ? stage.downstream : [];
   const isHub = depth < MAX_NEST_DEPTH && (pbs.length > 0 || ds.length > 0);
   const expanded = isHub && isHubExpanded(ctx.run.uid, stage, fallbackKey, ctx.hubOverrides, ctx.hubMode, depth);
   const noteAbove = (stage.note && (stage.note.text || stage.note.title)) ? 42 : 0;
-  const halfSpan = Math.round(stageLabelSpan(stage.name, stage.note) / 2);
+  const labelAbove = labelExtraAbove(stage.name);
+  const reasonBelow = (!expanded && stage.errorSummary) ? (isHub ? 28 : 22) : 0;
+  const halfSpan = Math.round(stageLabelSpan(stage.name, stage.note, !expanded ? stage.errorSummary : null) / 2);
 
   if (!expanded) {
     const pad = halfSpan + (isHub ? 12 : 8);
     return {
       isHub,
       expanded: false,
-      above: HALF_ROW + noteAbove,
-      below: HALF_ROW,
+      above: HALF_ROW + noteAbove + labelAbove,
+      below: HALF_ROW + reasonBelow,
       leftPad: pad,
       rightPad: pad,
       subGroup: null
@@ -290,14 +316,14 @@ export function measureStageLayout(stage, fallbackKey, ctx, depth) {
   const forkSpan = isInlineSingle ? 14 : FORK_SPAN;
   const hubRightOffset = 20;
   const trackStartOffset = hubRightOffset + forkSpan;
-  const badgeEndOffset = trackStartOffset + 6 + subGroup.badgeW;
+  const badgeEndOffset = subGroup.badgeW > 0 ? trackStartOffset + 6 + subGroup.badgeW : trackStartOffset;
   const { colX: relColX, trackEndX: relTrackEndX } = computeBranchColumns(subGroup.tracks, badgeEndOffset);
   const relJoinX = relTrackEndX + forkSpan;
 
   return {
     isHub: true,
     expanded: true,
-    above: Math.max(HALF_ROW + noteAbove, subGroup.above),
+    above: Math.max(HALF_ROW + noteAbove + labelAbove, subGroup.above),
     below: Math.max(HALF_ROW, subGroup.below),
     leftPad: Math.max(halfSpan + 12, 34),
     rightPad: relJoinX,
@@ -312,8 +338,7 @@ export function measureStageLayout(stage, fallbackKey, ctx, depth) {
 }
 
 export function measureTrackGroup(trackDescriptors, ctx, depth, isTopLevel = false) {
-  const maxLabelLen = Math.max(10, ...trackDescriptors.map((t) => Math.min(26, t.label.length)));
-  const badgeW = Math.max(104, Math.min(188, Math.round(maxLabelLen * 6.5 + 18)));
+  const badgeW = Math.max(0, ...trackDescriptors.map(trackBadgeWidth));
   const measured = trackDescriptors.map((t, tIdx) => {
     const stageLayouts = t.stages.map((cs, sIdx) =>
       measureStageLayout(cs, `${depth}:${tIdx}:${sIdx}`, ctx, depth));

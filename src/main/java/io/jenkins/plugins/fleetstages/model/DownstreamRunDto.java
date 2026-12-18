@@ -18,6 +18,7 @@ public class DownstreamRunDto {
     private String buildDisplayName;
     private String buildUrl;
     private String status;
+    private long startTimeMillis;
     private long durationMillis;
     private boolean restricted;
     private List<StageNodeDto> stages = new ArrayList<>();
@@ -92,6 +93,14 @@ public class DownstreamRunDto {
         this.status = status;
     }
 
+    public long getStartTimeMillis() {
+        return startTimeMillis;
+    }
+
+    public void setStartTimeMillis(long startTimeMillis) {
+        this.startTimeMillis = Math.max(0L, startTimeMillis);
+    }
+
     public long getDurationMillis() {
         return durationMillis;
     }
@@ -124,6 +133,7 @@ public class DownstreamRunDto {
         obj.put("buildDisplayName", buildDisplayName != null ? buildDisplayName : JSONNull.getInstance());
         obj.put("buildUrl", buildUrl != null ? buildUrl : JSONNull.getInstance());
         obj.put("status", status != null ? status : JSONNull.getInstance());
+        obj.put("startTimeMillis", startTimeMillis);
         obj.put("durationMillis", durationMillis);
         obj.put("restricted", restricted);
         JSONArray stagesArray = new JSONArray();

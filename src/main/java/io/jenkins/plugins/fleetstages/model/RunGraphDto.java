@@ -31,6 +31,9 @@ public class RunGraphDto {
     private String causeSummary;
     private String gitBranch;
     private String gitCommitShort;
+    private int testTotal;
+    private int testFailed;
+    private int testSkipped;
     private boolean queued;
     private Long queueId;
     private String queueWhy;
@@ -122,6 +125,15 @@ public class RunGraphDto {
     public String getGitCommitShort() { return gitCommitShort; }
     public void setGitCommitShort(String gitCommitShort) { this.gitCommitShort = gitCommitShort; }
 
+    public int getTestTotal() { return testTotal; }
+    public int getTestFailed() { return testFailed; }
+    public int getTestSkipped() { return testSkipped; }
+    public void setTestSummary(int total, int failed, int skipped) {
+        this.testTotal = Math.max(0, total);
+        this.testFailed = Math.max(0, failed);
+        this.testSkipped = Math.max(0, skipped);
+    }
+
     public boolean isQueued() { return queued; }
     public void setQueued(boolean queued) { this.queued = queued; }
 
@@ -179,6 +191,38 @@ public class RunGraphDto {
         return withScopeAndPermissions(scopedUid, scopedFp, canAbort, canRebuild);
     }
 
+    /**
+     * Prepends the current request's {@code contextPath} to relative {@code jobUrl} and {@code buildUrl}
+     * on a per-request scoped copy (never on objects stored inside {@code GraphCache}, #A5).
+     */
+    public void applyContextPrefix(String contextPrefix) {
+        if (contextPrefix == null || contextPrefix.isEmpty() || "/".equals(contextPrefix)) {
+            return;
+        }
+        String prefix = contextPrefix.endsWith("/") ? contextPrefix.substring(0, contextPrefix.length() - 1) : contextPrefix;
+        if (jobUrl != null && jobUrl.startsWith("/") && !jobUrl.startsWith(prefix + "/")) {
+            this.jobUrl = prefix + jobUrl;
+        }
+        if (buildUrl != null && buildUrl.startsWith("/") && !buildUrl.startsWith(prefix + "/")) {
+            this.buildUrl = prefix + buildUrl;
+        }
+    }
+
+    /**
+     * Freezes top-level collections so cached instances in {@code GraphCache} cannot be mutated (#A14).
+     */
+    public void freeze() {
+        this.tags = tags == null || tags.isEmpty()
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(tags));
+        this.upstream = upstream == null || upstream.isEmpty()
+                ? Collections.emptyList()
+                : List.copyOf(upstream);
+        this.stages = stages == null || stages.isEmpty()
+                ? Collections.emptyList()
+                : List.copyOf(stages);
+    }
+
     public RunGraphDto withScopeAndPermissions(
             String scopedUid, String scopedFp, boolean abortAllowed, boolean rebuildAllowed) {
         RunGraphDto copy = new RunGraphDto(
@@ -188,6 +232,7 @@ public class RunGraphDto {
         copy.setCauseSummary(causeSummary);
         copy.setGitBranch(gitBranch);
         copy.setGitCommitShort(gitCommitShort);
+        copy.setTestSummary(testTotal, testFailed, testSkipped);
         copy.setQueued(queued);
         copy.setQueueId(queueId);
         copy.setQueueWhy(queueWhy);
@@ -224,6 +269,16 @@ public class RunGraphDto {
         obj.put("causeSummary", orNull(causeSummary));
         obj.put("gitBranch", orNull(gitBranch));
         obj.put("gitCommitShort", orNull(gitCommitShort));
+        if (testTotal > 0) {
+            JSONObject testObj = new JSONObject();
+            testObj.put("total", testTotal);
+            testObj.put("failed", testFailed);
+            testObj.put("skipped", testSkipped);
+            testObj.put("passed", Math.max(0, testTotal - testFailed - testSkipped));
+            obj.put("testSummary", testObj);
+        } else {
+            obj.put("testSummary", JSONNull.getInstance());
+        }
         obj.put("queued", queued);
         obj.put("queueId", queueId != null ? queueId : JSONNull.getInstance());
         obj.put("queueWhy", orNull(queueWhy));

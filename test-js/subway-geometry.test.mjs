@@ -83,3 +83,23 @@ test('measureStageLayout computes positive width for nested parallel + downstrea
   assert.ok(layout.leftPad + layout.rightPad > 120);
   assert.ok(layout.above > 0 && layout.below > 0);
 });
+
+test('measureStageLayout reserves extra vertical space above for wrapped multi-line stage names', () => {
+  const ctx = { run: { uid: 'r2' }, hubOverrides: new Map(), hubMode: 'auto' };
+  const shortLayout = measureStageLayout({ nodeId: 's1', name: 'Build', status: 'SUCCESS' }, 's1', ctx, 1);
+  const longLayout = measureStageLayout({ nodeId: 's2', name: 'Deploy Application to Production Cluster', status: 'SUCCESS' }, 's2', ctx, 1);
+  assert.ok(longLayout.above > shortLayout.above);
+});
+
+test('measureStageLayout reserves extra vertical space below for collapsed hub or leaf errorSummary pill', () => {
+  const ctx = { run: { uid: 'r3' }, hubOverrides: new Map(), hubMode: 'none' };
+  const okHub = measureStageLayout({
+    nodeId: 'h1', name: 'Build', status: 'SUCCESS',
+    parallelBranches: [{ name: 'a', stages: [{ nodeId: 'a1', name: 'A', status: 'SUCCESS' }] }]
+  }, 'h1', ctx, 1);
+  const errHub = measureStageLayout({
+    nodeId: 'h2', name: 'Build', status: 'FAILED', errorSummary: 'script returned exit code 1',
+    parallelBranches: [{ name: 'a', stages: [{ nodeId: 'a1', name: 'A', status: 'FAILED' }] }]
+  }, 'h2', ctx, 1);
+  assert.ok(errHub.below >= okHub.below + 24, `expected extra below for reason pill (${errHub.below} vs ${okHub.below})`);
+});

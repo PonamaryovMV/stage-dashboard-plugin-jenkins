@@ -100,18 +100,30 @@ public final class QueueRunCollector {
             return null;
         }
         String trimmed = rawQuery.trim();
+        if (trimmed.startsWith("apps:")) {
+            String body = trimmed.substring("apps:".length());
+            Set<String> exactApps = new HashSet<>();
+            for (String part : body.split(",")) {
+                String clean = part.trim().toLowerCase(Locale.ROOT);
+                if (!clean.isEmpty()) {
+                    exactApps.add(clean);
+                    if (exactApps.size() >= 500) break;
+                }
+            }
+            return exactApps.isEmpty() ? null : new SearchMatcher(null, exactApps, List.of(), List.of(), Set.of());
+        }
         if (trimmed.startsWith("regex:")) {
             String body = trimmed.substring("regex:".length());
             if (body.isBlank()) return null;
             if (body.length() > MAX_REGEX_LENGTH) {
-                return new SearchMatcher(null, List.of(body.toLowerCase(Locale.ROOT)), List.of(), Set.of());
+                return new SearchMatcher(null, Set.of(), List.of(body.toLowerCase(Locale.ROOT)), List.of(), Set.of());
             }
             try {
                 return new SearchMatcher(
                         Pattern.compile(body, Pattern.CASE_INSENSITIVE),
-                        List.of(), List.of(), Set.of());
+                        Set.of(), List.of(), List.of(), Set.of());
             } catch (PatternSyntaxException ex) {
-                return new SearchMatcher(null, List.of(body.toLowerCase(Locale.ROOT)), List.of(), Set.of());
+                return new SearchMatcher(null, Set.of(), List.of(body.toLowerCase(Locale.ROOT)), List.of(), Set.of());
             }
         }
         List<String> positive = new ArrayList<>();
@@ -136,7 +148,7 @@ public final class QueueRunCollector {
                 positive.add(lower);
             }
         }
-        return new SearchMatcher(null, positive, excluded, excludedStatuses);
+        return new SearchMatcher(null, Set.of(), positive, excluded, excludedStatuses);
     }
 
     public static List<String> splitTokens(String input) {
@@ -176,12 +188,19 @@ public final class QueueRunCollector {
 
     static final class SearchMatcher {
         private final Pattern regex;
+        private final Set<String> exactApps;
         private final List<String> positiveTerms;
         private final List<String> excludedTerms;
         private final Set<String> excludedStatuses;
 
-        private SearchMatcher(Pattern regex, List<String> positiveTerms, List<String> excludedTerms, Set<String> excludedStatuses) {
+        private SearchMatcher(
+                Pattern regex,
+                Set<String> exactApps,
+                List<String> positiveTerms,
+                List<String> excludedTerms,
+                Set<String> excludedStatuses) {
             this.regex = regex;
+            this.exactApps = exactApps;
             this.positiveTerms = positiveTerms;
             this.excludedTerms = excludedTerms;
             this.excludedStatuses = excludedStatuses;
@@ -192,6 +211,10 @@ public final class QueueRunCollector {
         }
 
         boolean matches(String app, String fp, String jobFullName, int buildNumber, String extra, String status) {
+            if (!exactApps.isEmpty()) {
+                return (app != null && exactApps.contains(app.toLowerCase(Locale.ROOT)))
+                        || (jobFullName != null && exactApps.contains(jobFullName.toLowerCase(Locale.ROOT)));
+            }
             if (regex != null) {
                 return safeRegexFind(regex, jobFullName)
                         || safeRegexFind(regex, app)

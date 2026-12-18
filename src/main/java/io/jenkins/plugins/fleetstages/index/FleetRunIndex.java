@@ -12,6 +12,7 @@ import hudson.security.ACLContext;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.index.QueueRunCollector.SearchMatcher;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
+import io.jenkins.plugins.fleetstages.service.RunMetadataExtractor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -21,8 +22,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import jenkins.model.Jenkins;
@@ -43,6 +46,7 @@ public class FleetRunIndex {
     private static final FleetRunIndex INSTANCE = new FleetRunIndex();
 
     private final int customCapacity;
+    private final Predicate<RunRef> testReadablePredicate;
     private final ConcurrentHashMap<String, FolderRingBuffer> buffersByFolder = new ConcurrentHashMap<>();
     private final Map<String, List<RunRef>> downstreamByUpstream = Collections.synchronizedMap(
             new LinkedHashMap<>(128, 0.75f, true) {
@@ -59,17 +63,60 @@ public class FleetRunIndex {
 
     public FleetRunIndex() {
         this.customCapacity = 0;
+        this.testReadablePredicate = null;
     }
 
     public FleetRunIndex(int maxRunsPerFolder) {
+        this(maxRunsPerFolder, null);
+    }
+
+    FleetRunIndex(int maxRunsPerFolder, Predicate<RunRef> testReadablePredicate) {
         if (maxRunsPerFolder < 1) {
             throw new IllegalArgumentException("maxRunsPerFolder must be >= 1");
         }
         this.customCapacity = maxRunsPerFolder;
+        this.testReadablePredicate = testReadablePredicate;
     }
 
     public static FleetRunIndex get() {
         return INSTANCE;
+    }
+
+    /**
+     * Immediately trims all folder ring buffers to the current configured capacity (#A8).
+     */
+    public void trimToCapacity() {
+        for (FolderRingBuffer buffer : buffersByFolder.values()) {
+            buffer.trimToCapacity();
+        }
+    }
+
+    public int folderBufferCount() {
+        return buffersByFolder.size();
+    }
+
+    public int totalBufferedEntries() {
+        int total = 0;
+        for (FolderRingBuffer buffer : buffersByFolder.values()) {
+            total += buffer.size();
+        }
+        return total;
+    }
+
+    public int maxBufferOccupancy() {
+        int max = 0;
+        for (FolderRingBuffer buffer : buffersByFolder.values()) {
+            max = Math.max(max, buffer.size());
+        }
+        return max;
+    }
+
+    public int configuredFolderCapacity() {
+        return resolveFolderCapacity();
+    }
+
+    public int downstreamIndexSize() {
+        return downstreamByUpstream.size();
     }
 
     @Initializer(after = InitMilestone.JOB_LOADED)
@@ -177,6 +224,58 @@ public class FleetRunIndex {
     }
 
     /**
+     * Removes stale ring buffers and cached graphs when a folder or job is deleted (#A10).
+     */
+    public void onItemDeleted(Item item) {
+        if (item == null) {
+            return;
+        }
+        removeByFullName(item.getFullName(), item instanceof AbstractFolder<?>);
+    }
+
+    /**
+     * Cleans up old path entries and re-indexes moved/renamed jobs or invalidates folder warmup (#A10).
+     */
+    public void onItemMovedOrRenamed(Item item, String oldFullName) {
+        if (item == null) {
+            return;
+        }
+        boolean isFolder = item instanceof AbstractFolder<?>;
+        if (oldFullName != null && !oldFullName.isBlank()) {
+            removeByFullName(oldFullName, isFolder);
+        }
+        if (item instanceof WorkflowJob) {
+            indexJobsLatestBuilds(Collections.singletonList((WorkflowJob) item), WARMUP_BUILDS_PER_JOB);
+        } else if (isFolder) {
+            String newKey = item.getFullName();
+            warmedFolders.remove(newKey);
+            folderWarmupLocks.remove(newKey);
+        }
+    }
+
+    private void removeByFullName(String fullName, boolean isFolder) {
+        if (fullName == null || fullName.isBlank()) {
+            return;
+        }
+        if (isFolder) {
+            String childPrefix = fullName + "/";
+            buffersByFolder.keySet().removeIf(k -> k.equals(fullName) || k.startsWith(childPrefix));
+            warmedFolders.removeIf(k -> k.equals(fullName) || k.startsWith(childPrefix));
+            folderWarmupLocks.keySet().removeIf(k -> k.equals(fullName) || k.startsWith(childPrefix));
+            for (FolderRingBuffer buffer : buffersByFolder.values()) {
+                buffer.removeByPrefix(childPrefix);
+            }
+            GraphCache.get().invalidateByPrefix(childPrefix);
+        } else {
+            String runPrefix = fullName + "#";
+            for (FolderRingBuffer buffer : buffersByFolder.values()) {
+                buffer.removeByPrefix(runPrefix);
+            }
+            GraphCache.get().invalidateByPrefix(runPrefix);
+        }
+    }
+
+    /**
      * Returns O(1)-indexed downstream {@link RunRef} entries triggered by {@code upstreamRunKey}
      * ({@code jobFullName#buildNumber}) via {@link Cause.UpstreamCause}.
      */
@@ -209,12 +308,66 @@ public class FleetRunIndex {
     }
 
     /**
-     * Returns recent runs inside {@code folder} with optional cursor ({@code beforeStartTime}) and {@code offset}.
+     * Returns sorted {@code "KEY: value"} tags across all indexed runs in {@code folder}
+     * (or global root if {@code folder == null}), respecting {@link Item#READ} (#A12).
      */
-    public List<RunRef> getRecentRuns(
-            AbstractFolder<?> folder, String fpFilter, String statusFilter, String searchQuery,
-            int limit, boolean latestPerJob, Long beforeStartTime, int offset) {
+    public Set<String> getAvailableTags(AbstractFolder<?> folder) {
         String folderKey = folder != null ? folder.getFullName() : "";
+        ensureFolderBuffer(folder, folderKey);
+        return getAvailableTagsByFolderKey(folderKey);
+    }
+
+    Set<String> getAvailableTagsByFolderKey(String folderKey) {
+        FolderRingBuffer buffer = buffersByFolder.get(folderKey != null ? folderKey : "");
+        Jenkins jenkins = Jenkins.getInstanceOrNull();
+        if (buffer == null || (jenkins == null && testReadablePredicate == null)) {
+            return Collections.emptySet();
+        }
+        Set<String> tags = new TreeSet<>();
+        Map<String, WorkflowJob> readableJobs = testReadablePredicate == null ? new HashMap<>() : Collections.emptyMap();
+        for (RunRef ref : buffer.snapshot()) {
+            if (ref.getTags().isEmpty()) continue;
+            if (testReadablePredicate != null) {
+                if (!testReadablePredicate.test(ref)) continue;
+            } else if (resolveReadableJob(jenkins, readableJobs, ref.getJobFullName()) == null) {
+                continue;
+            }
+            appendFormattedTags(ref.getTags(), tags);
+        }
+        return tags;
+    }
+
+    /**
+     * Returns sorted {@code "KEY: value"} tags across indexed runs for a single {@link WorkflowJob},
+     * respecting {@link Item#READ} (#A12).
+     */
+    public Set<String> getAvailableTagsForJob(WorkflowJob job) {
+        if (job == null || !job.hasPermission(Item.READ)) {
+            return Collections.emptySet();
+        }
+        String jobFullName = job.getFullName();
+        List<String> keys = ancestorFolderKeys(job);
+        String folderKey = keys.isEmpty() ? "" : keys.get(0);
+        FolderRingBuffer buffer = buffersByFolder.get(folderKey);
+        if (buffer == null) {
+            return Collections.emptySet();
+        }
+        Set<String> tags = new TreeSet<>();
+        for (RunRef ref : buffer.snapshot()) {
+            if (jobFullName.equals(ref.getJobFullName()) && !ref.getTags().isEmpty()) {
+                appendFormattedTags(ref.getTags(), tags);
+            }
+        }
+        return tags;
+    }
+
+    private static void appendFormattedTags(Map<String, String> source, Set<String> out) {
+        for (Map.Entry<String, String> entry : source.entrySet()) {
+            out.add(entry.getKey() + ": " + entry.getValue());
+        }
+    }
+
+    private void ensureFolderBuffer(AbstractFolder<?> folder, String folderKey) {
         if (!warmedUp.get() && !warmedFolders.contains(folderKey) && !buffersByFolder.containsKey(folderKey)) {
             if (folder != null) {
                 warmupFromFolder(folder);
@@ -222,9 +375,27 @@ public class FleetRunIndex {
                 ensureWarmedUpAsync();
             }
         }
+    }
+
+    /**
+     * Returns recent runs inside {@code folder} with optional cursor ({@code beforeStartTime}) and {@code offset}.
+     */
+    public List<RunRef> getRecentRuns(
+            AbstractFolder<?> folder, String fpFilter, String statusFilter, String searchQuery,
+            int limit, boolean latestPerJob, Long beforeStartTime, int offset) {
+        String folderKey = folder != null ? folder.getFullName() : "";
+        ensureFolderBuffer(folder, folderKey);
+        return getRecentRunsByFolderKey(
+                folderKey, fpFilter, statusFilter, searchQuery, limit, latestPerJob, beforeStartTime, offset);
+    }
+
+    List<RunRef> getRecentRunsByFolderKey(
+            String rawFolderKey, String fpFilter, String statusFilter, String searchQuery,
+            int limit, boolean latestPerJob, Long beforeStartTime, int offset) {
+        String folderKey = rawFolderKey != null ? rawFolderKey : "";
         FolderRingBuffer buffer = buffersByFolder.get(folderKey);
         Jenkins jenkins = Jenkins.getInstanceOrNull();
-        if (buffer == null || jenkins == null) {
+        if (buffer == null || (jenkins == null && testReadablePredicate == null)) {
             return Collections.emptyList();
         }
         String normFp = normalizeFilter(fpFilter);
@@ -237,7 +408,7 @@ public class FleetRunIndex {
         List<RunRef> snapshot = buffer.snapshot();
         snapshot.sort(RUN_REF_ORDER);
 
-        Map<String, WorkflowJob> readableJobs = new HashMap<>();
+        Map<String, WorkflowJob> readableJobs = testReadablePredicate == null ? new HashMap<>() : Collections.emptyMap();
         Set<String> seenJobs = latestPerJob ? new HashSet<>() : null;
         List<RunRef> matched = new ArrayList<>(Math.min(maxResults, snapshot.size()));
         int skipped = 0;
@@ -253,6 +424,24 @@ public class FleetRunIndex {
                 if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, ref.getStatus())) continue;
             }
             if (seenJobs != null && seenJobs.contains(ref.getJobFullName())) continue;
+
+            if (testReadablePredicate != null) {
+                if (!testReadablePredicate.test(ref)) continue;
+                if (ref.isBuilding()) {
+                    if (normStatus != null && !normStatus.equalsIgnoreCase(ref.getStatus())) continue;
+                    if (matcher != null && !matcher.matches(ref.getAppName(), fp, ref.getJobFullName(), ref.getBuildNumber(), null, ref.getStatus())) continue;
+                }
+                if (seenJobs != null) seenJobs.add(ref.getJobFullName());
+                if (skipped < effectiveOffset) {
+                    skipped++;
+                    continue;
+                }
+                matched.add(ref);
+                if (!ref.isBuilding() && matched.size() >= maxResults) {
+                    break;
+                }
+                continue;
+            }
 
             WorkflowJob job = resolveReadableJob(jenkins, readableJobs, ref.getJobFullName());
             WorkflowRun run = job != null ? job.getBuildByNumber(ref.getBuildNumber()) : null;
@@ -271,7 +460,8 @@ public class FleetRunIndex {
                 }
                 matched.add(new RunRef(
                         ref.getKey(), ref.getJobFullName(), ref.getAppName(),
-                        ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus));
+                        ref.getBuildNumber(), run.getStartTimeInMillis(), liveBuilding, liveStatus,
+                        RunMetadataExtractor.extractTags(run)));
             } else {
                 if (seenJobs != null) seenJobs.add(ref.getJobFullName());
                 if (skipped < effectiveOffset) {
@@ -412,14 +602,16 @@ public class FleetRunIndex {
                 if (last != null) {
                     RunRef ref = new RunRef(
                             runKey(last), job.getFullName(), job.getName(),
-                            last.getNumber(), last.getStartTimeInMillis(), last.isBuilding(), resolveRunStatus(last));
+                            last.getNumber(), last.getStartTimeInMillis(), last.isBuilding(), resolveRunStatus(last),
+                            RunMetadataExtractor.extractTags(last));
                     entries.add(new IndexedEntry(ref, folderKeys, extractUpstreamKey(last)));
                 }
             } else {
                 for (WorkflowRun run : job.getBuilds().limit(maxPerJob)) {
                     RunRef ref = new RunRef(
                             runKey(run), job.getFullName(), job.getName(),
-                            run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run));
+                            run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run),
+                            RunMetadataExtractor.extractTags(run));
                     entries.add(new IndexedEntry(ref, folderKeys, extractUpstreamKey(run)));
                 }
             }
@@ -437,11 +629,12 @@ public class FleetRunIndex {
         WorkflowJob job = run.getParent();
         RunRef ref = new RunRef(
                 runKey(run), job.getFullName(), job.getName(),
-                run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run));
+                run.getNumber(), run.getStartTimeInMillis(), run.isBuilding(), resolveRunStatus(run),
+                RunMetadataExtractor.extractTags(run));
         upsertEntry(ref, ancestorFolderKeys(job), extractUpstreamKey(run));
     }
 
-    private void upsertEntry(RunRef ref, List<String> folderKeys, String upstreamKey) {
+    void upsertEntry(RunRef ref, List<String> folderKeys, String upstreamKey) {
         for (String folderKey : folderKeys) {
             buffersByFolder.computeIfAbsent(folderKey, k -> new FolderRingBuffer(this::resolveFolderCapacity)).upsert(ref);
         }
