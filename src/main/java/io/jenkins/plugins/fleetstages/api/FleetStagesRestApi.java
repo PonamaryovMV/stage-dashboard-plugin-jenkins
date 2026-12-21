@@ -278,7 +278,8 @@ public class FleetStagesRestApi {
             @QueryParameter String nodeId,
             @QueryParameter(fixEmpty = true) Integer maxBytes,
             @QueryParameter(fixEmpty = true) Boolean full,
-            @QueryParameter(fixEmpty = true) Long startByte) {
+            @QueryParameter(fixEmpty = true) Long startByte,
+            @QueryParameter(fixEmpty = true) String cursors) {
         Jenkins jenkins = Jenkins.get();
         checkRootPermission(jenkins);
         if (job == null || job.isBlank() || nodeId == null || nodeId.isBlank() || build <= 0) {
@@ -294,7 +295,7 @@ public class FleetStagesRestApi {
                 ? StageLogService.FULL_MAX_BYTES : StageLogService.DEFAULT_MAX_BYTES;
         int effectiveMaxBytes = clamp(
                 (maxBytes != null && maxBytes > 0) ? maxBytes : defaultBudget, 1, MAX_STAGE_LOG_BYTES);
-        StageLogDto dto = StageLogService.getStageLog(run, nodeId, effectiveMaxBytes, startByte);
+        StageLogDto dto = StageLogService.getStageLog(run, nodeId, effectiveMaxBytes, startByte, cursors);
         return FleetPresetSupport.jsonResponse(HttpServletResponse.SC_OK, dto.toJson().toString());
     }
 

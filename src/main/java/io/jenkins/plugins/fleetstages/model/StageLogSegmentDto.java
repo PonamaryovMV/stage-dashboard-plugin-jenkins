@@ -18,6 +18,7 @@ public class StageLogSegmentDto {
     private String fullCommand;
     private String status;
     private long durationMillis;
+    private long byteLength;
     private List<String> lines = new ArrayList<>();
 
     public StageLogSegmentDto() {
@@ -30,7 +31,7 @@ public class StageLogSegmentDto {
             String status,
             long durationMillis,
             List<String> lines) {
-        this(stepId, command, detail, null, status, durationMillis, lines);
+        this(stepId, command, detail, null, status, durationMillis, lines, 0L);
     }
 
     public StageLogSegmentDto(
@@ -41,12 +42,25 @@ public class StageLogSegmentDto {
             String status,
             long durationMillis,
             List<String> lines) {
+        this(stepId, command, detail, fullCommand, status, durationMillis, lines, 0L);
+    }
+
+    public StageLogSegmentDto(
+            String stepId,
+            String command,
+            String detail,
+            String fullCommand,
+            String status,
+            long durationMillis,
+            List<String> lines,
+            long byteLength) {
         this.stepId = stepId;
         this.command = command;
         this.detail = detail;
         this.fullCommand = fullCommand;
         this.status = status;
         this.durationMillis = Math.max(0L, durationMillis);
+        this.byteLength = Math.max(0L, byteLength);
         setLines(lines);
     }
 
@@ -98,6 +112,14 @@ public class StageLogSegmentDto {
         this.durationMillis = Math.max(0L, durationMillis);
     }
 
+    public long getByteLength() {
+        return byteLength;
+    }
+
+    public void setByteLength(long byteLength) {
+        this.byteLength = Math.max(0L, byteLength);
+    }
+
     public List<String> getLines() {
         return Collections.unmodifiableList(lines);
     }
@@ -114,6 +136,7 @@ public class StageLogSegmentDto {
         obj.put("fullCommand", fullCommand != null ? fullCommand : JSONNull.getInstance());
         obj.put("status", status != null ? status : "SUCCESS");
         obj.put("durationMillis", durationMillis);
+        obj.put("byteLength", byteLength);
         JSONArray linesArray = new JSONArray();
         linesArray.addAll(lines);
         obj.put("lines", linesArray);

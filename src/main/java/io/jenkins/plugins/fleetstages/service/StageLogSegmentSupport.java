@@ -5,6 +5,7 @@ import io.jenkins.plugins.fleetstages.model.StageLogSegmentDto;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.jenkinsci.plugins.workflow.actions.ArgumentsAction;
@@ -105,10 +106,21 @@ final class StageLogSegmentSupport {
         return isTailRunning ? "RUNNING" : "SUCCESS";
     }
 
+    static Map<String, List<FlowNode>> buildChildrenById(List<FlowNode> allNodes) {
+        Map<String, List<FlowNode>> childrenById = new HashMap<>();
+        for (FlowNode node : allNodes) {
+            for (FlowNode parent : node.getParents()) {
+                if (parent != null) {
+                    childrenById.computeIfAbsent(parent.getId(), k -> new ArrayList<>(2)).add(node);
+                }
+            }
+        }
+        return childrenById;
+    }
+
     static long computeStepDuration(
             FlowNode node,
-            int indexInAllNodes,
-            List<FlowNode> allNodes,
+            Map<String, List<FlowNode>> childrenById,
             Map<String, BlockEndNode> endNodesByStartId,
             boolean runBuilding,
             long now) {
@@ -124,13 +136,45 @@ final class StageLogSegmentSupport {
             }
             return runBuilding ? Math.max(0L, now - startMs) : 0L;
         }
-        for (int i = indexInAllNodes + 1; i < allNodes.size(); i++) {
-            long nextMs = timingMillis(allNodes.get(i));
+        FlowNode curr = node;
+        for (int hop = 0; hop < 64; hop++) {
+            List<FlowNode> children = childrenById.get(curr.getId());
+            if (children == null || children.isEmpty()) {
+                break;
+            }
+            FlowNode next = children.get(0);
+            if (next == null) {
+                break;
+            }
+            long nextMs = timingMillis(next);
             if (nextMs >= startMs) {
                 return nextMs - startMs;
             }
+            curr = next;
         }
         return runBuilding ? Math.max(0L, now - startMs) : 0L;
+    }
+
+    static int utf8ByteLength(String s) {
+        if (s == null || s.isEmpty()) {
+            return 0;
+        }
+        int count = 0;
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            char c = s.charAt(i);
+            if (c <= 0x7F) {
+                count++;
+            } else if (c <= 0x7FF) {
+                count += 2;
+            } else if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
+                count += 4;
+                i++;
+            } else {
+                count += 3;
+            }
+        }
+        return count;
     }
 
     static TrimResult trimSegmentsToBudget(
@@ -153,14 +197,14 @@ final class StageLogSegmentSupport {
             boolean hitBudget = false;
             for (int j = segLines.size() - 1; j >= 0; j--) {
                 String line = segLines.get(j);
-                byte[] lineBytes = line.getBytes(StandardCharsets.UTF_8);
+                int lineByteLen = utf8ByteLength(line);
                 int sep = (usedBytes == 0 && segKeptReversed.isEmpty()) ? 0 : 1;
-                if (usedBytes + sep + lineBytes.length <= maxBytes) {
+                if (usedBytes + sep + lineByteLen <= maxBytes) {
                     segKeptReversed.add(line);
-                    usedBytes += sep + lineBytes.length;
+                    usedBytes += sep + lineByteLen;
                 } else {
                     if (usedBytes == 0 && segKeptReversed.isEmpty()) {
-                        segKeptReversed.add(tailUtf8(lineBytes, maxBytes));
+                        segKeptReversed.add(tailUtf8(line.getBytes(StandardCharsets.UTF_8), maxBytes));
                         usedBytes = maxBytes;
                     }
                     truncated = true;
@@ -172,7 +216,7 @@ final class StageLogSegmentSupport {
                 Collections.reverse(segKeptReversed);
                 keptReversed.add(new StageLogSegmentDto(
                         seg.getStepId(), seg.getCommand(), seg.getDetail(), seg.getFullCommand(),
-                        seg.getStatus(), seg.getDurationMillis(), segKeptReversed));
+                        seg.getStatus(), seg.getDurationMillis(), segKeptReversed, seg.getByteLength()));
             }
             if (hitBudget) {
                 break;
@@ -180,11 +224,7 @@ final class StageLogSegmentSupport {
         }
 
         Collections.reverse(keptReversed);
-        List<String> flatLines = new ArrayList<>();
-        for (StageLogSegmentDto seg : keptReversed) {
-            flatLines.addAll(seg.getLines());
-        }
-        return new TrimResult(keptReversed, flatLines, truncated);
+        return new TrimResult(keptReversed, Collections.emptyList(), truncated);
     }
 
     private static long timingMillis(FlowNode node) {

@@ -7,12 +7,13 @@ import io.jenkins.plugins.fleetstages.service.StageLogSegmentSupport.TrimResult;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.io.Writer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.jenkinsci.plugins.workflow.actions.ErrorAction;
@@ -52,6 +53,15 @@ public final class StageLogService {
      * and chronological {@link StageLogSegmentDto} segments for {@code nodeId} and its enclosed steps.
      */
     public static StageLogDto getStageLog(WorkflowRun run, String nodeId, int maxBytes, Long startByte) {
+        return getStageLog(run, nodeId, maxBytes, startByte, null);
+    }
+
+    /**
+     * Reads trailing or incremental (via per-node {@code cursors} or {@code startByte} fallback)
+     * stage log segments for {@code nodeId} and its enclosed steps.
+     */
+    public static StageLogDto getStageLog(
+            WorkflowRun run, String nodeId, int maxBytes, Long startByte, String cursors) {
         if (run == null || run.getParent() == null) {
             return new StageLogDto("", 0, nodeId, null, false, Collections.emptyList(), Collections.emptyList());
         }
@@ -77,8 +87,18 @@ public final class StageLogService {
         String stageName = label != null ? label.getDisplayName() : targetNode.getDisplayName();
 
         List<FlowNode> allNodes = scanTopologically(execution);
+        Set<String> activeHeadIds = collectActiveHeadIds(execution);
         Map<String, BlockEndNode> endNodesByStartId = indexEndNodes(allNodes);
+        Map<String, List<FlowNode>> childrenById = StageLogSegmentSupport.buildChildrenById(allNodes);
         long totalBytes = computeStageLogBytes(allNodes, nodeId);
+
+        Map<String, CursorEntry> parsedCursors = parseCursors(cursors);
+        if (!parsedCursors.isEmpty()) {
+            return readIncrementalWithCursors(
+                    run, jobFullName, buildNumber, nodeId, stageName,
+                    allNodes, activeHeadIds, endNodesByStartId, childrenById,
+                    parsedCursors, effectiveMaxBytes, totalBytes);
+        }
 
         if (startByte != null && startByte >= 0L) {
             if (startByte == totalBytes) {
@@ -91,19 +111,19 @@ public final class StageLogService {
             if (startByte < totalBytes && (totalBytes - startByte) <= effectiveMaxBytes) {
                 return readIncremental(
                         run, jobFullName, buildNumber, nodeId, stageName,
-                        allNodes, endNodesByStartId, startByte, totalBytes);
+                        allNodes, activeHeadIds, endNodesByStartId, childrenById, startByte, totalBytes);
             }
             // Log shrank/rolled over or delta exceeded budget: fall back to trailing fetch with reset=true
             StageLogDto resetDto = readTrailing(
                     run, jobFullName, buildNumber, nodeId, stageName,
-                    allNodes, endNodesByStartId, effectiveMaxBytes, totalBytes);
+                    allNodes, activeHeadIds, endNodesByStartId, childrenById, effectiveMaxBytes, totalBytes);
             resetDto.setReset(true);
             return resetDto;
         }
 
         return readTrailing(
                 run, jobFullName, buildNumber, nodeId, stageName,
-                allNodes, endNodesByStartId, effectiveMaxBytes, totalBytes);
+                allNodes, activeHeadIds, endNodesByStartId, childrenById, effectiveMaxBytes, totalBytes);
     }
 
     private static StageLogDto readTrailing(
@@ -113,7 +133,9 @@ public final class StageLogService {
             String nodeId,
             String stageName,
             List<FlowNode> allNodes,
+            Set<String> activeHeadIds,
             Map<String, BlockEndNode> endNodesByStartId,
+            Map<String, List<FlowNode>> childrenById,
             int effectiveMaxBytes,
             long totalBytes) {
         List<StageLogSegmentDto> rawSegmentsReversed = new ArrayList<>();
@@ -124,22 +146,25 @@ public final class StageLogService {
 
         for (int i = allNodes.size() - 1; i >= 0; i--) {
             FlowNode node = allNodes.get(i);
-            if (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId)) {
+            if (node instanceof BlockEndNode || (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId))) {
                 continue;
             }
             LogAction logAction = node.getAction(LogAction.class);
             ErrorAction errAction = node.getAction(ErrorAction.class);
             WarningAction warnAction = node.getAction(WarningAction.class);
-            if (logAction == null && (node instanceof BlockEndNode || (errAction == null && warnAction == null))) {
+            boolean isActiveHead = runBuilding && activeHeadIds.contains(node.getId());
+            if (logAction == null && !isActiveHead && errAction == null && warnAction == null) {
                 continue;
             }
 
             List<String> stepLines;
+            long nodeByteLength = 0L;
             if (logAction != null) {
                 if (remainingBytes <= 0) {
                     truncated = true;
                     break;
                 }
+                nodeByteLength = Math.max(0L, logAction.getLogText().length());
                 NodeReadResult result = readNodeLog(logAction.getLogText(), remainingBytes);
                 if (result.truncated) {
                     truncated = true;
@@ -150,16 +175,17 @@ public final class StageLogService {
                 stepLines = syntheticMessageLines(errAction, warnAction);
             }
 
-            boolean isTailRunning = runBuilding && i == allNodes.size() - 1;
+            boolean isNodeRunning = isActiveHead
+                    || (runBuilding && node instanceof BlockStartNode && !endNodesByStartId.containsKey(node.getId()));
             String command = StageLogSegmentSupport.extractCommand(node);
             String detail = StageLogSegmentSupport.extractDetail(node);
             String fullCommand = StageLogSegmentSupport.extractFullCommand(node, command);
-            String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isTailRunning);
+            String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isNodeRunning);
             long duration = StageLogSegmentSupport.computeStepDuration(
-                    node, i, allNodes, endNodesByStartId, runBuilding, now);
+                    node, childrenById, endNodesByStartId, runBuilding, now);
 
             rawSegmentsReversed.add(new StageLogSegmentDto(
-                    node.getId(), command, detail, fullCommand, status, duration, stepLines));
+                    node.getId(), command, detail, fullCommand, status, duration, stepLines, nodeByteLength));
         }
 
         Collections.reverse(rawSegmentsReversed);
@@ -180,7 +206,9 @@ public final class StageLogService {
             String nodeId,
             String stageName,
             List<FlowNode> allNodes,
+            Set<String> activeHeadIds,
             Map<String, BlockEndNode> endNodesByStartId,
+            Map<String, List<FlowNode>> childrenById,
             long startByte,
             long totalBytes) {
         List<StageLogSegmentDto> deltaSegments = new ArrayList<>();
@@ -191,14 +219,14 @@ public final class StageLogService {
 
         for (int i = 0; i < allNodes.size(); i++) {
             FlowNode node = allNodes.get(i);
-            if (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId)) {
+            if (node instanceof BlockEndNode || (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId))) {
                 continue;
             }
             LogAction logAction = node.getAction(LogAction.class);
             if (logAction == null) {
                 continue;
             }
-            long nodeLen = logAction.getLogText().length();
+            long nodeLen = Math.max(0L, logAction.getLogText().length());
             long nodeEnd = cursor + nodeLen;
             if (nodeEnd <= startByte) {
                 cursor = nodeEnd;
@@ -208,24 +236,132 @@ public final class StageLogService {
             cursor = nodeEnd;
 
             List<String> stepLines = readNodeLogFromOffset(logAction.getLogText(), localStart);
-            boolean isTailRunning = runBuilding && i == allNodes.size() - 1;
+            boolean isNodeRunning = runBuilding && (activeHeadIds.contains(node.getId())
+                    || (node instanceof BlockStartNode && !endNodesByStartId.containsKey(node.getId())));
             String command = StageLogSegmentSupport.extractCommand(node);
             String detail = StageLogSegmentSupport.extractDetail(node);
             String fullCommand = StageLogSegmentSupport.extractFullCommand(node, command);
-            String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isTailRunning);
+            String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isNodeRunning);
             long duration = StageLogSegmentSupport.computeStepDuration(
-                    node, i, allNodes, endNodesByStartId, runBuilding, now);
+                    node, childrenById, endNodesByStartId, runBuilding, now);
 
             deltaSegments.add(new StageLogSegmentDto(
-                    node.getId(), command, detail, fullCommand, status, duration, stepLines));
+                    node.getId(), command, detail, fullCommand, status, duration, stepLines, nodeLen));
             deltaLines.addAll(stepLines);
+        }
+
+        List<String> topLines = deltaSegments.isEmpty() ? deltaLines : Collections.emptyList();
+        StageLogDto dto = new StageLogDto(
+                jobFullName, buildNumber, nodeId, stageName,
+                false, topLines, deltaSegments);
+        dto.setNextByte(totalBytes);
+        return dto;
+    }
+
+    private static StageLogDto readIncrementalWithCursors(
+            WorkflowRun run,
+            String jobFullName,
+            int buildNumber,
+            String nodeId,
+            String stageName,
+            List<FlowNode> allNodes,
+            Set<String> activeHeadIds,
+            Map<String, BlockEndNode> endNodesByStartId,
+            Map<String, List<FlowNode>> childrenById,
+            Map<String, CursorEntry> parsedCursors,
+            int effectiveMaxBytes,
+            long totalBytes) {
+        List<StageLogSegmentDto> deltaSegments = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        boolean runBuilding = run.isBuilding();
+        long totalDeltaBytes = 0L;
+
+        for (FlowNode node : allNodes) {
+            if (node instanceof BlockEndNode || (!nodeId.equals(node.getId()) && !isEnclosedBy(node, nodeId))) {
+                continue;
+            }
+            LogAction logAction = node.getAction(LogAction.class);
+            ErrorAction errAction = node.getAction(ErrorAction.class);
+            WarningAction warnAction = node.getAction(WarningAction.class);
+            boolean isActiveHead = runBuilding && activeHeadIds.contains(node.getId());
+            boolean isNodeRunning = isActiveHead
+                    || (runBuilding && node instanceof BlockStartNode && !endNodesByStartId.containsKey(node.getId()));
+
+            CursorEntry prev = parsedCursors.get(node.getId());
+            if (logAction != null) {
+                long nodeLen = Math.max(0L, logAction.getLogText().length());
+                if (prev != null && prev.byteLen > nodeLen) {
+                    StageLogDto resetDto = readTrailing(
+                            run, jobFullName, buildNumber, nodeId, stageName,
+                            allNodes, activeHeadIds, endNodesByStartId, childrenById, effectiveMaxBytes, totalBytes);
+                    resetDto.setReset(true);
+                    return resetDto;
+                }
+                long localStart = prev != null ? prev.byteLen : 0L;
+                if (nodeLen > localStart) {
+                    totalDeltaBytes += (nodeLen - localStart);
+                    if (totalDeltaBytes > effectiveMaxBytes) {
+                        StageLogDto resetDto = readTrailing(
+                                run, jobFullName, buildNumber, nodeId, stageName,
+                                allNodes, activeHeadIds, endNodesByStartId, childrenById, effectiveMaxBytes, totalBytes);
+                        resetDto.setReset(true);
+                        return resetDto;
+                    }
+                    List<String> stepLines = readNodeLogFromOffset(logAction.getLogText(), localStart);
+                    deltaSegments.add(buildSegment(
+                            node, stepLines, nodeLen, isNodeRunning, endNodesByStartId, childrenById, runBuilding, now));
+                } else {
+                    String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isNodeRunning);
+                    if ((prev != null && prev.wasRunning && !"RUNNING".equals(status))
+                            || (prev == null && isActiveHead)) {
+                        deltaSegments.add(buildSegment(
+                                node, Collections.emptyList(), nodeLen, isNodeRunning,
+                                endNodesByStartId, childrenById, runBuilding, now));
+                    }
+                }
+            } else {
+                if (!isActiveHead && errAction == null && warnAction == null) {
+                    continue;
+                }
+                String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isNodeRunning);
+                if (prev == null) {
+                    List<String> stepLines = isActiveHead
+                            ? Collections.emptyList()
+                            : syntheticMessageLines(errAction, warnAction);
+                    deltaSegments.add(buildSegment(
+                            node, stepLines, 0L, isNodeRunning, endNodesByStartId, childrenById, runBuilding, now));
+                } else if (prev.wasRunning && !"RUNNING".equals(status)) {
+                    List<String> stepLines = syntheticMessageLines(errAction, warnAction);
+                    deltaSegments.add(buildSegment(
+                            node, stepLines, 0L, isNodeRunning, endNodesByStartId, childrenById, runBuilding, now));
+                }
+            }
         }
 
         StageLogDto dto = new StageLogDto(
                 jobFullName, buildNumber, nodeId, stageName,
-                false, deltaLines, deltaSegments);
+                false, Collections.emptyList(), deltaSegments);
         dto.setNextByte(totalBytes);
         return dto;
+    }
+
+    private static StageLogSegmentDto buildSegment(
+            FlowNode node,
+            List<String> stepLines,
+            long byteLength,
+            boolean isNodeRunning,
+            Map<String, BlockEndNode> endNodesByStartId,
+            Map<String, List<FlowNode>> childrenById,
+            boolean runBuilding,
+            long now) {
+        String command = StageLogSegmentSupport.extractCommand(node);
+        String detail = StageLogSegmentSupport.extractDetail(node);
+        String fullCommand = StageLogSegmentSupport.extractFullCommand(node, command);
+        String status = StageLogSegmentSupport.resolveStepStatus(node, endNodesByStartId, isNodeRunning);
+        long duration = StageLogSegmentSupport.computeStepDuration(
+                node, childrenById, endNodesByStartId, runBuilding, now);
+        return new StageLogSegmentDto(
+                node.getId(), command, detail, fullCommand, status, duration, stepLines, byteLength);
     }
 
     /**
@@ -303,9 +439,72 @@ public final class StageLogService {
     private static int estimateLinesBytes(List<String> lines) {
         int bytes = 0;
         for (int i = 0; i < lines.size(); i++) {
-            bytes += lines.get(i).getBytes(StandardCharsets.UTF_8).length + (i > 0 ? 1 : 0);
+            bytes += StageLogSegmentSupport.utf8ByteLength(lines.get(i)) + (i > 0 ? 1 : 0);
         }
         return bytes;
+    }
+
+    private static Set<String> collectActiveHeadIds(FlowExecution execution) {
+        List<FlowNode> heads = execution.getCurrentHeads();
+        if (heads == null || heads.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> ids = new HashSet<>(heads.size() * 2);
+        for (FlowNode head : heads) {
+            if (head != null) {
+                ids.add(head.getId());
+            }
+        }
+        return ids;
+    }
+
+    private static Map<String, CursorEntry> parseCursors(String cursors) {
+        if (cursors == null || cursors.isBlank()) {
+            return Collections.emptyMap();
+        }
+        Map<String, CursorEntry> map = new HashMap<>();
+        int len = cursors.length();
+        int start = 0;
+        while (start < len) {
+            int comma = cursors.indexOf(',', start);
+            int end = comma >= 0 ? comma : len;
+            String token = cursors.substring(start, end).trim();
+            if (!token.isEmpty()) {
+                int firstColon = token.indexOf(':');
+                if (firstColon > 0 && firstColon + 1 < token.length()) {
+                    String stepId = token.substring(0, firstColon).trim();
+                    int secondColon = token.indexOf(':', firstColon + 1);
+                    String lenPart = (secondColon >= 0
+                            ? token.substring(firstColon + 1, secondColon)
+                            : token.substring(firstColon + 1)).trim();
+                    boolean wasRunning = secondColon >= 0
+                            && "R".equals(token.substring(secondColon + 1).trim());
+                    try {
+                        long byteLen = Long.parseLong(lenPart);
+                        if (!stepId.isEmpty() && byteLen >= 0L) {
+                            map.put(stepId, new CursorEntry(byteLen, wasRunning));
+                        }
+                    } catch (NumberFormatException ignored) {
+                        // Skip malformed cursor entry
+                    }
+                }
+            }
+            if (comma < 0) {
+                break;
+            }
+            start = comma + 1;
+        }
+        return map;
+    }
+
+    private static final class CursorEntry {
+        private final long byteLen;
+        private final boolean wasRunning;
+
+        private CursorEntry(long byteLen, boolean wasRunning) {
+            this.byteLen = byteLen;
+            this.wasRunning = wasRunning;
+        }
     }
 
     private static FlowNode lookupNode(FlowExecution execution, String nodeId) {
@@ -390,7 +589,7 @@ public final class StageLogService {
             return new NodeReadResult(Collections.emptyList(), false);
         }
 
-        long window = Math.max(4096L, maxBytes * 4L);
+        long window = Math.max(4096L, (long) maxBytes + 65_536L);
         long startOffset = len > window ? len - window : 0L;
         boolean truncated = startOffset > 0L;
 
@@ -430,10 +629,20 @@ public final class StageLogService {
         if (text == null || text.isEmpty()) {
             return Collections.emptyList();
         }
-        String[] raw = text.split("\\r?\\n");
-        List<String> lines = new ArrayList<>(raw.length);
-        for (String line : raw) {
-            lines.add(capLineLength(line));
+        List<String> lines = new ArrayList<>();
+        int len = text.length();
+        int start = 0;
+        while (start < len) {
+            int nl = text.indexOf('\n', start);
+            int end = nl >= 0 ? nl : len;
+            if (end > start && text.charAt(end - 1) == '\r') {
+                end--;
+            }
+            lines.add(capLineLength(text.substring(start, end)));
+            if (nl < 0) {
+                break;
+            }
+            start = nl + 1;
         }
         return lines;
     }

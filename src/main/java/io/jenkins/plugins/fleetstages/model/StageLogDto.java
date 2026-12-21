@@ -79,12 +79,19 @@ public class StageLogDto {
 
     public List<String> getLines() { return Collections.unmodifiableList(lines); }
     public void setLines(List<String> lines) {
+        if (!this.segments.isEmpty()) {
+            this.lines = new ArrayList<>();
+            return;
+        }
         this.lines = lines != null ? new ArrayList<>(lines) : new ArrayList<>();
     }
 
     public List<StageLogSegmentDto> getSegments() { return Collections.unmodifiableList(segments); }
     public void setSegments(List<StageLogSegmentDto> segments) {
         this.segments = segments != null ? new ArrayList<>(segments) : new ArrayList<>();
+        if (!this.segments.isEmpty()) {
+            this.lines = new ArrayList<>();
+        }
     }
 
     public JSONObject toJson() {
@@ -98,7 +105,9 @@ public class StageLogDto {
         obj.put("reset", reset);
         obj.put("hasMore", hasMore);
         JSONArray linesArray = new JSONArray();
-        linesArray.addAll(lines);
+        if (segments.isEmpty()) {
+            linesArray.addAll(lines);
+        }
         obj.put("lines", linesArray);
         JSONArray segmentsArray = new JSONArray();
         for (StageLogSegmentDto seg : segments) {

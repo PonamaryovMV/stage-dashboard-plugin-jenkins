@@ -11,7 +11,10 @@ import io.jenkins.plugins.fleetstages.model.StageLogSegmentDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import jenkins.model.Jenkins;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
@@ -65,7 +68,8 @@ public class StageLogServiceTest {
         assertEquals(buildNodeId, buildLog.getNodeId());
         assertEquals("Build", buildLog.getStageName());
         assertFalse(buildLog.isTruncated());
-        String joinedBuildLines = String.join("\n", buildLog.getLines());
+        assertTrue("P1: top-level lines must be empty when segments is non-empty", buildLog.getLines().isEmpty());
+        String joinedBuildLines = String.join("\n", flattenSegmentLines(buildLog));
         assertTrue(joinedBuildLines.contains("line-alpha"));
         assertTrue(joinedBuildLines.contains("line-gamma"));
         assertFalse(joinedBuildLines.contains("deploy-line-"));
@@ -78,14 +82,17 @@ public class StageLogServiceTest {
         assertEquals("echo line-alpha", firstSeg.getFullCommand());
         assertEquals("SUCCESS", firstSeg.getStatus());
         assertTrue(firstSeg.getDurationMillis() >= 0L);
+        assertTrue(firstSeg.getByteLength() > 0L);
         assertTrue(String.join("\n", firstSeg.getLines()).contains("line-alpha"));
 
         // 2. maxBytes truncates to trailing lines within byte budget
         int budget = 120;
         StageLogDto truncatedLog = StageLogService.getStageLog(run, deployNodeId, budget);
         assertTrue(truncatedLog.isTruncated());
-        assertFalse(truncatedLog.getLines().isEmpty());
-        String joinedDeploy = String.join("\n", truncatedLog.getLines());
+        assertTrue(truncatedLog.getLines().isEmpty());
+        List<String> truncatedSegLines = flattenSegmentLines(truncatedLog);
+        assertFalse(truncatedSegLines.isEmpty());
+        String joinedDeploy = String.join("\n", truncatedSegLines);
         assertTrue(joinedDeploy.getBytes(StandardCharsets.UTF_8).length <= budget);
         assertTrue(joinedDeploy.contains("deploy-line-2800-payload"));
 
@@ -114,14 +121,7 @@ public class StageLogServiceTest {
         assertEquals("Build", json.getString("stageName"));
         assertFalse(json.getBoolean("truncated"));
         JSONArray lines = json.getJSONArray("lines");
-        boolean foundBeta = false;
-        for (int i = 0; i < lines.size(); i++) {
-            if (lines.getString(i).contains("line-beta")) {
-                foundBeta = true;
-                break;
-            }
-        }
-        assertTrue(foundBeta);
+        assertEquals(0, lines.size());
 
         JSONArray segments = json.getJSONArray("segments");
         assertTrue(segments.size() >= 3);
@@ -129,7 +129,9 @@ public class StageLogServiceTest {
         assertEquals("echo", firstSegJson.getString("command"));
         assertEquals("SUCCESS", firstSegJson.getString("status"));
         assertTrue(firstSegJson.getLong("durationMillis") >= 0L);
+        assertTrue(firstSegJson.getLong("byteLength") > 0L);
         assertTrue(firstSegJson.getJSONArray("lines").getString(0).contains("line-alpha"));
+        assertTrue(String.join("\n", flattenSegmentLines(json)).contains("line-beta"));
 
         // Default 128KB cap truncates >160KB deploy log; full=true returns full log beyond 128KB
         Page defaultDeployPage = aliceWc.getPage(new URL(
@@ -152,7 +154,8 @@ public class StageLogServiceTest {
         String fullDeployBody = fullDeployPage.getWebResponse().getContentAsString();
         assertTrue(fullDeployBody.contains("deploy-line-1-payload"));
         assertTrue(fullDeployBody.contains("deploy-line-2800-payload"));
-        assertTrue(fullDeployJson.getJSONArray("lines").size() >= 2800);
+        assertEquals(0, fullDeployJson.getJSONArray("lines").size());
+        assertTrue(flattenSegmentLines(fullDeployJson).size() >= 2800);
         assertTrue(fullDeployBody.getBytes(StandardCharsets.UTF_8).length > StageLogService.DEFAULT_MAX_BYTES);
 
         // Invalid parameters return HTTP 400
@@ -210,7 +213,8 @@ public class StageLogServiceTest {
         assertEquals(200, deltaPage.getWebResponse().getStatusCode());
         JSONObject deltaJson = JSONObject.fromObject(deltaPage.getWebResponse().getContentAsString());
         assertFalse(deltaJson.getBoolean("reset"));
-        assertTrue(deltaJson.getJSONArray("lines").size() >= 1);
+        assertEquals(0, deltaJson.getJSONArray("lines").size());
+        assertTrue(flattenSegmentLines(deltaJson).size() >= 1);
         assertEquals(totalNextByte, deltaJson.getLong("nextByte"));
 
         Page overflowPage = aliceWc.getPage(new URL(
@@ -220,7 +224,8 @@ public class StageLogServiceTest {
         assertEquals(200, overflowPage.getWebResponse().getStatusCode());
         JSONObject overflowJson = JSONObject.fromObject(overflowPage.getWebResponse().getContentAsString());
         assertTrue(overflowJson.getBoolean("reset"));
-        assertTrue(overflowJson.getJSONArray("lines").size() >= 3);
+        assertEquals(0, overflowJson.getJSONArray("lines").size());
+        assertTrue(flattenSegmentLines(overflowJson).size() >= 3);
 
         // 5. Raw stage log download endpoint + RBAC (#A55)
         Page rawPage = aliceWc.getPage(new URL(
@@ -256,8 +261,10 @@ public class StageLogServiceTest {
         assertEquals(1, stages.size());
 
         StageLogDto dto = StageLogService.getStageLog(run, stages.get(0).getNodeId(), StageLogService.FULL_MAX_BYTES);
-        assertFalse(dto.getLines().isEmpty());
-        String line = dto.getLines().get(0);
+        assertTrue(dto.getLines().isEmpty());
+        List<String> segLines = flattenSegmentLines(dto);
+        assertFalse(segLines.isEmpty());
+        String line = segLines.get(0);
         assertTrue("Expected line to be capped near MAX_LINE_CHARS, was " + line.length(),
                 line.length() <= StageLogService.MAX_LINE_CHARS + 64);
         assertTrue("Expected truncation marker, got: " + line.substring(Math.max(0, line.length() - 60)),
@@ -297,9 +304,145 @@ public class StageLogServiceTest {
                 buildStage.getErrorSummary() != null && buildStage.getErrorSummary().contains("worker compile failed"));
 
         StageLogDto parentLog = StageLogService.getStageLog(run, buildStage.getNodeId());
-        String joinedParent = String.join("\n", parentLog.getLines());
+        String joinedParent = String.join("\n", flattenSegmentLines(parentLog));
         assertTrue("Expected parent's own step before parallel", joinedParent.contains("parent-own-step-before"));
         assertFalse("Did not expect inner api stage logs in parent hub", joinedParent.contains("inner-api-line"));
         assertFalse("Did not expect inner worker stage logs in parent hub", joinedParent.contains("inner-worker-line"));
+    }
+
+    @Test
+    public void supportsPerNodeCursorsAndFinishedStatusTransitions() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "cursors-app");
+        job.setDefinition(new CpsFlowDefinition(
+                "stage('Steps') {\n"
+                        + "  echo 'step-one-alpha'\n"
+                        + "  echo 'step-two-beta'\n"
+                        + "}\n",
+                true));
+        WorkflowRun run = j.assertBuildStatusSuccess(job.scheduleBuild2(0));
+        List<StageNodeDto> stages = StageTreeExtractor.extractStages(run);
+        assertEquals(1, stages.size());
+        String stageId = stages.get(0).getNodeId();
+
+        StageLogDto initial = StageLogService.getStageLog(run, stageId);
+        List<StageLogSegmentDto> segs = initial.getSegments();
+        assertTrue(segs.size() >= 2);
+        StageLogSegmentDto seg1 = segs.get(0);
+        StageLogSegmentDto seg2 = segs.get(1);
+        assertTrue(seg1.getByteLength() > 0L);
+        assertTrue(seg2.getByteLength() > 0L);
+
+        // Simulate earlier node (seg1) having partial cursor while later node (seg2) is already at full cursor,
+        // and seg2 was previously marked RUNNING (:R) -> should read seg1's remaining bytes and emit seg2 metadata
+        long seg1Partial = Math.max(0L, seg1.getByteLength() - 6L);
+        String cursors = seg1.getStepId() + ":" + seg1Partial + "," + seg2.getStepId() + ":" + seg2.getByteLength() + ":R";
+        StageLogDto delta = StageLogService.getStageLog(
+                run, stageId, StageLogService.DEFAULT_MAX_BYTES, null, cursors);
+        assertFalse(delta.isReset());
+        assertTrue(delta.getLines().isEmpty());
+        assertEquals(2, delta.getSegments().size());
+
+        StageLogSegmentDto deltaSeg1 = delta.getSegments().get(0);
+        assertEquals(seg1.getStepId(), deltaSeg1.getStepId());
+        assertFalse(deltaSeg1.getLines().isEmpty());
+        assertEquals(seg1.getByteLength(), deltaSeg1.getByteLength());
+
+        StageLogSegmentDto deltaSeg2 = delta.getSegments().get(1);
+        assertEquals(seg2.getStepId(), deltaSeg2.getStepId());
+        assertTrue("Expected metadata-only update with empty lines", deltaSeg2.getLines().isEmpty());
+        assertEquals("SUCCESS", deltaSeg2.getStatus());
+
+        // REST endpoint accepts cursors param
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        wc.getOptions().setCssEnabled(false);
+        Page page = wc.getPage(new URL(
+                j.getURL(),
+                "fleet-stages/api/stage-log?job=cursors-app&build=1&nodeId=" + stageId
+                        + "&cursors=" + seg1.getStepId() + ":" + seg1.getByteLength()
+                        + "," + seg2.getStepId() + ":" + seg2.getByteLength()));
+        assertEquals(200, page.getWebResponse().getStatusCode());
+        JSONObject json = JSONObject.fromObject(page.getWebResponse().getContentAsString());
+        assertEquals(0, json.getJSONArray("segments").size());
+        assertEquals(0, json.getJSONArray("lines").size());
+    }
+
+    @Test
+    public void includesSilentActiveHeadStepsWhileBuilding() throws Exception {
+        WorkflowJob job = j.createProject(WorkflowJob.class, "silent-head-app");
+        job.setDefinition(new CpsFlowDefinition(
+                "node {\n"
+                        + "  stage('Wait') {\n"
+                        + "    echo 'before-silent'\n"
+                        + "    sh(script: 'sleep 30', returnStdout: true)\n"
+                        + "  }\n"
+                        + "}\n",
+                true));
+        WorkflowRun run = job.scheduleBuild2(0).waitForStart();
+        j.waitForMessage("before-silent", run);
+
+        List<StageNodeDto> stages = StageTreeExtractor.extractStages(run);
+        assertEquals(1, stages.size());
+        String stageId = stages.get(0).getNodeId();
+
+        boolean foundRunningSilentSh = false;
+        long deadline = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+        while (System.currentTimeMillis() < deadline && !foundRunningSilentSh) {
+            StageLogDto liveLog = StageLogService.getStageLog(run, stageId);
+            for (StageLogSegmentDto seg : liveLog.getSegments()) {
+                if ("sh".equals(seg.getCommand()) && "RUNNING".equals(seg.getStatus())) {
+                    foundRunningSilentSh = true;
+                    assertTrue(seg.getLines().isEmpty());
+                    assertEquals(0L, seg.getByteLength());
+                    break;
+                }
+            }
+            if (!foundRunningSilentSh) {
+                Thread.sleep(100L);
+            }
+        }
+        assertTrue("Expected silent active head sh(returnStdout:true) step in segments", foundRunningSilentSh);
+
+        run.doStop();
+        j.waitForCompletion(run);
+    }
+
+    @Test
+    public void dtoClearsLinesWhenSegmentsNonEmptyAndUtf8HelperMatchesGetBytes() {
+        StageLogSegmentDto seg = new StageLogSegmentDto("5", "echo", "hi", "echo hi", "SUCCESS", 10L, List.of("hi"), 3L);
+        StageLogDto withSegs = new StageLogDto("job", 1, "4", "Build", false, List.of("hi"), List.of(seg));
+        assertTrue(withSegs.getLines().isEmpty());
+        assertEquals(0, withSegs.toJson().getJSONArray("lines").size());
+
+        StageLogDto withoutSegs = new StageLogDto("job", 1, "4", "Build", false, List.of("hi"), Collections.emptyList());
+        assertEquals(1, withoutSegs.getLines().size());
+        assertEquals(1, withoutSegs.toJson().getJSONArray("lines").size());
+
+        String sample = "ascii-\u00e9-\u4e2d-\uD83D\uDE80";
+        assertEquals(
+                sample.getBytes(StandardCharsets.UTF_8).length,
+                StageLogSegmentSupport.utf8ByteLength(sample));
+        assertEquals(0, StageLogSegmentSupport.utf8ByteLength(""));
+        assertEquals(0, StageLogSegmentSupport.utf8ByteLength(null));
+    }
+
+    private static List<String> flattenSegmentLines(StageLogDto dto) {
+        List<String> out = new ArrayList<>();
+        for (StageLogSegmentDto seg : dto.getSegments()) {
+            out.addAll(seg.getLines());
+        }
+        return out;
+    }
+
+    private static List<String> flattenSegmentLines(JSONObject json) {
+        List<String> out = new ArrayList<>();
+        JSONArray segs = json.getJSONArray("segments");
+        for (int i = 0; i < segs.size(); i++) {
+            JSONArray segLines = segs.getJSONObject(i).getJSONArray("lines");
+            for (int j = 0; j < segLines.size(); j++) {
+                out.add(segLines.getString(j));
+            }
+        }
+        return out;
     }
 }
