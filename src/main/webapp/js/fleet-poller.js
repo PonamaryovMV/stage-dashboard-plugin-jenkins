@@ -134,6 +134,7 @@ export function createFleetPoller({ endpoints, rootUrl, compact, runPage, dom, s
       });
       if (resp.status === 304) {
         ui.updateLiveBadge();
+        drawers.liveTail();
         return;
       }
       if (isAuthExpiredResponse(resp)) {

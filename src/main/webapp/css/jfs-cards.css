@@ -34,6 +34,11 @@
   padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
   content-visibility: auto; contain-intrinsic-size: auto 156px;
 }
+.jfs-run-card:has(.jfs-log-drawer),
+.jfs-run-card.has-open-log {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
 .jfs-run-main { display: flex; align-items: flex-start; gap: 16px; width: 100%; min-width: 0; }
 .jfs-run-meta { width: 196px; flex-shrink: 0; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .jfs-run-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; min-width: 0; }

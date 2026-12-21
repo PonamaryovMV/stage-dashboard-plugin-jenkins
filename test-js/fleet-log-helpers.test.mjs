@@ -26,10 +26,25 @@ test('splitLineTimestamp parses ISO timestamp and falls back to line index', () 
   assert.equal(noTs.rest, 'plain log line');
 });
 
-test('isErrorOrWarnLine detects error/warn patterns and failed segment status', () => {
+test('isErrorOrWarnLine detects error/warn patterns without painting all FAILED step lines red (U1)', () => {
   assert.equal(isErrorOrWarnLine('Build succeeded', 'SUCCESS'), false);
   assert.equal(isErrorOrWarnLine('Caused by: NullPointerException', 'SUCCESS'), true);
-  assert.equal(isErrorOrWarnLine('anything', 'FAILED'), true);
+  assert.equal(isErrorOrWarnLine('anything', 'FAILED'), false);
+  assert.equal(isErrorOrWarnLine('ERROR: boom', 'FAILED'), true);
+});
+
+test('buildDisplayItems onlyErrors falls back to last 15 lines of FAILED step when no error line matches (U1)', () => {
+  const lines = Array.from({ length: 25 }, (_, i) => `step output ${i + 1}`);
+  const items = buildDisplayItems(lines, 'FAILED', {
+    onlyErrors: true,
+    queryLower: '',
+    stepKey: 's-fail',
+    expandedNoise: new Set()
+  });
+  const indices = items.filter((x) => x.type === 'line').map((x) => x.index);
+  assert.equal(indices.length, 15);
+  assert.equal(indices[0], 10);
+  assert.equal(indices[14], 24);
 });
 
 test('buildDisplayItems filters onlyErrors with +-3 context and collapses repetitive download noise', () => {
@@ -121,4 +136,24 @@ test('mergeIncrementalLogData appends lines/segments and honors reset=true', () 
 
   const resetDelta = { lines: ['fresh'], segments: [], nextByte: 5, reset: true };
   assert.equal(mergeIncrementalLogData(existing, resetDelta), resetDelta);
+});
+
+test('mergeIncrementalLogData enforces rolling buffer cap and sets truncated/trimmed (P3)', () => {
+  const existing = {
+    lines: [],
+    segments: [{ stepId: 's1', status: 'RUNNING', lines: ['line-1', 'line-2', 'line-3'] }],
+    nextByte: 20,
+    hasMore: false,
+    reset: false
+  };
+  const merged = mergeIncrementalLogData(existing, {
+    lines: [],
+    segments: [{ stepId: 's1', status: 'RUNNING', lines: ['line-4', 'line-5'] }],
+    nextByte: 40,
+    hasMore: false,
+    reset: false
+  }, { maxLines: 3, maxBytes: 1024 });
+  assert.deepEqual(merged.segments[0].lines, ['line-3', 'line-4', 'line-5']);
+  assert.equal(merged.truncated, true);
+  assert.equal(merged.trimmed, true);
 });

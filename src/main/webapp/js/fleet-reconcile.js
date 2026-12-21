@@ -4,6 +4,7 @@
 
 import { applyZoom, showStageDescriptionPopover, syncSubwayRovingTabindex } from './fleet-actions.js';
 import { buildRunCardElement, computeRunSignature, renderCardGraphHtml } from './fleet-dom.js';
+import { formatDuration } from './subway-geometry.js';
 
 function captureScrollPositions(runsByUid) {
   const saved = new Map();
@@ -22,7 +23,7 @@ function captureScrollPositions(runsByUid) {
   return saved;
 }
 
-function restoreScrollPositions(runsByUid, savedScrolls) {
+function restoreScrollPositions(runsByUid, savedScrolls, preservedLogUids) {
   for (const [uid, pos] of savedScrolls.entries()) {
     const entry = runsByUid.get(uid);
     if (!entry) continue;
@@ -31,6 +32,7 @@ function restoreScrollPositions(runsByUid, savedScrolls) {
       wrap.scrollLeft = pos.left;
       wrap.scrollTop = pos.top;
     }
+    if (preservedLogUids && preservedLogUids.has(uid)) continue;
     const logUnified = entry.el.querySelector('.jfs-log-unified');
     if (logUnified && (pos.logTop || pos.logLeft)) {
       logUnified.scrollTop = pos.logTop;
@@ -42,6 +44,7 @@ function restoreScrollPositions(runsByUid, savedScrolls) {
 export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, onTriggerAction }) {
   function reconcileRuns(runs) {
     const savedScrolls = captureScrollPositions(state.runsByUid);
+    const preservedLogUids = new Set();
 
     const nextUids = new Set(runs.map((r) => r.uid));
     for (const [uid, entry] of state.runsByUid.entries()) {
@@ -60,6 +63,17 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
       if (existing && existing.sig === sig) {
         cardEl = existing.el;
         existing.run = run;
+        if (run.building) {
+          const durEl = cardEl.querySelector('.jfs-run-dur');
+          if (durEl) {
+            durEl.textContent = `${formatDuration(run.durationMillis)}…`;
+            if (run.startTimeMillis > 0) durEl.dataset.startMs = String(run.startTimeMillis);
+          }
+        }
+        const open = drawers.openDrawers.get(run.uid);
+        if (open && open.drawer.el.parentElement === existing.el) {
+          preservedLogUids.add(run.uid);
+        }
       } else {
         cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n, { runPage, tilesMode: state.tilesMode });
         syncSubwayRovingTabindex(cardEl);
@@ -67,6 +81,7 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
         const drawerEl = open && open.drawer.el;
         if (existing && drawerEl && drawerEl.parentElement === existing.el) {
           // Keep existing card and drawer mounted so .jfs-log-unified scroll & input focus are never reset.
+          preservedLogUids.add(run.uid);
           for (const child of Array.from(existing.el.children)) {
             if (child !== drawerEl) child.remove();
           }
@@ -74,7 +89,10 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
           cardEl = existing.el;
         } else {
           if (existing) existing.el.replaceWith(cardEl);
-          if (open) cardEl.append(drawerEl);
+          if (open) {
+            cardEl.classList.add('has-open-log');
+            cardEl.append(drawerEl);
+          }
         }
         state.runsByUid.set(run.uid, { sig, el: cardEl, run });
       }
@@ -96,9 +114,9 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
     applyZoom(dom.runsContainer, state.zoom, state.tilesMode);
 
     if (savedScrolls.size > 0) {
-      restoreScrollPositions(state.runsByUid, savedScrolls);
+      restoreScrollPositions(state.runsByUid, savedScrolls, preservedLogUids);
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => restoreScrollPositions(state.runsByUid, savedScrolls));
+        requestAnimationFrame(() => restoreScrollPositions(state.runsByUid, savedScrolls, preservedLogUids));
       }
     }
   }

@@ -29,6 +29,9 @@
 .jfs-log-unified {
   max-height: 380px; overflow-y: auto; overflow-x: hidden; background: var(--jfs-code-bg); color: var(--jfs-code-fg);
 }
+.jfs-log-unified.is-expanded { max-height: 75vh; }
+.jfs-log-unified.jfs-no-wrap { overflow-x: auto; }
+.jfs-log-unified.jfs-no-wrap .jfs-log-line { white-space: pre; word-break: normal; }
 .jfs-log-trunc-banner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
   padding: 6px 12px; border-bottom: 1px solid var(--jfs-border);

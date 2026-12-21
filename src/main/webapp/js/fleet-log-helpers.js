@@ -39,7 +39,8 @@ const ICON_PATHS = {
   up: ['M3.5 8.5L7 5l3.5 3.5'],
   down: ['M3.5 5.5L7 9l3.5-3.5'],
   eye: ['M1.5 7s2.2-3.8 5.5-3.8S12.5 7 12.5 7s-2.2 3.8-5.5 3.8S1.5 7 1.5 7z', 'M7 5.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6z'],
-  user: ['M7 6.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z', 'M2.5 12c0-2 2-3.2 4.5-3.2s4.5 1.2 4.5 3.2']
+  user: ['M7 6.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z', 'M2.5 12c0-2 2-3.2 4.5-3.2s4.5 1.2 4.5 3.2'],
+  wrap: ['M2 3.5h10M2 7h7.5a2 2 0 1 1 0 4H5.5', 'M7 9.5L5.5 11 7 12.5']
 };
 
 export function el(tag, className, text) {
@@ -91,10 +92,8 @@ export function splitLineTimestamp(rawLine, lineIndex) {
   return { ts: `#${String(lineIndex).padStart(3, '0')}`, rest: str };
 }
 
-export function isErrorOrWarnLine(plain, segStatus) {
-  const st = normalizeStatus(segStatus);
-  return st === 'FAILED' || st === 'ABORTED' || st === 'UNSTABLE'
-    || ERR_LINE_RE.test(plain) || WARN_LINE_RE.test(plain);
+export function isErrorOrWarnLine(plain, _segStatus) {
+  return ERR_LINE_RE.test(plain) || WARN_LINE_RE.test(plain);
 }
 
 function appendMarkedText(parent, text, queryLower, onMark) {
@@ -169,10 +168,17 @@ export function buildDisplayItems(lines, segStatus, opts) {
   const { onlyErrors, queryLower, stepKey, expandedNoise } = opts;
   const keep = new Array(lines.length).fill(!onlyErrors);
   if (onlyErrors) {
+    let anyMatched = false;
     for (let i = 0; i < lines.length; i += 1) {
       if (isErrorOrWarnLine(stripAnsi(lines[i]), segStatus)) {
+        anyMatched = true;
         for (let k = Math.max(0, i - 3); k <= Math.min(lines.length - 1, i + 3); k += 1) keep[k] = true;
       }
+    }
+    const st = normalizeStatus(segStatus);
+    if (!anyMatched && (st === 'FAILED' || st === 'ABORTED') && lines.length > 0) {
+      const tailStart = Math.max(0, lines.length - 15);
+      for (let k = tailStart; k < lines.length; k += 1) keep[k] = true;
     }
   }
 
@@ -283,8 +289,10 @@ export function parseLogPermalink(searchStr) {
   return { job, build, nodeId, line: Math.floor(line) };
 }
 
-export function mergeIncrementalLogData(existing, delta) {
+export function mergeIncrementalLogData(existing, delta, opts = {}) {
   if (!existing || !delta || delta.reset) return delta;
+  const maxBytes = Number.isFinite(opts.maxBytes) ? opts.maxBytes : (opts.fullLoaded ? 2097152 : 131072);
+  const maxLines = Number.isFinite(opts.maxLines) ? opts.maxLines : (opts.fullLoaded ? 20000 : 2000);
   const nextLines = Array.isArray(existing.lines) ? existing.lines.slice() : [];
   if (Array.isArray(delta.lines) && delta.lines.length > 0) {
     nextLines.push(...delta.lines);
@@ -304,6 +312,7 @@ export function mergeIncrementalLogData(existing, delta) {
         if (dSeg.fullCommand && !prev.fullCommand) prev.fullCommand = dSeg.fullCommand;
         if (dSeg.status) prev.status = dSeg.status;
         if (Number.isFinite(dSeg.durationMillis)) prev.durationMillis = dSeg.durationMillis;
+        if (Number.isFinite(dSeg.byteLength)) prev.byteLength = dSeg.byteLength;
       } else {
         const clone = { ...dSeg, lines: Array.isArray(dSeg.lines) ? dSeg.lines.slice() : [] };
         nextSegments.push(clone);
@@ -311,12 +320,48 @@ export function mergeIncrementalLogData(existing, delta) {
       }
     }
   }
+
+  let trimmed = false;
+  if (nextSegments.length > 0) {
+    let totalLines = 0;
+    let totalBytes = 0;
+    for (const s of nextSegments) {
+      for (const l of s.lines) {
+        totalLines += 1;
+        totalBytes += String(l || '').length + 1;
+      }
+    }
+    while (nextSegments.length > 0 && (totalLines > maxLines || (totalLines > 1 && totalBytes > maxBytes))) {
+      const first = nextSegments[0];
+      if (!first.lines || first.lines.length === 0) {
+        if (nextSegments.length > 1) nextSegments.shift();
+        else break;
+        continue;
+      }
+      const removed = first.lines.shift();
+      totalLines -= 1;
+      totalBytes -= String(removed || '').length + 1;
+      trimmed = true;
+      if (first.lines.length === 0 && nextSegments.length > 1) nextSegments.shift();
+    }
+  } else if (nextLines.length > 0) {
+    let totalBytes = 0;
+    for (const l of nextLines) totalBytes += String(l || '').length + 1;
+    while (nextLines.length > maxLines || (nextLines.length > 1 && totalBytes > maxBytes)) {
+      const removed = nextLines.shift();
+      totalBytes -= String(removed || '').length + 1;
+      trimmed = true;
+    }
+  }
+
   return {
     ...existing,
     lines: nextLines,
     segments: nextSegments,
     nextByte: Number.isFinite(delta.nextByte) ? delta.nextByte : existing.nextByte,
     hasMore: Boolean(delta.hasMore),
+    truncated: Boolean(existing.truncated || delta.truncated || trimmed),
+    trimmed,
     reset: false
   };
 }

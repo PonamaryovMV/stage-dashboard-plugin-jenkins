@@ -453,7 +453,9 @@ export function createDrawerManager(stageLogEndpoint, runsByUid, getI18n = () =>
     const entry = openDrawers.get(runUid);
     if (!entry) return;
     if (entry.abortCtrl) entry.abortCtrl.abort();
+    const card = entry.drawer.el.parentElement;
     entry.drawer.el.remove();
+    if (card && card.classList) card.classList.remove('has-open-log');
     openDrawers.delete(runUid);
   }
 
@@ -474,7 +476,18 @@ export function createDrawerManager(stageLogEndpoint, runsByUid, getI18n = () =>
     a.remove();
   }
 
-  async function fetchDrawerLog(runUid, full = false) {
+  function buildCursorsParam(stepCursors) {
+    if (!stepCursors || stepCursors.size === 0) return '';
+    const parts = [];
+    for (const [sid, cur] of stepCursors.entries()) {
+      const len = Number.isFinite(cur.byteLength) ? cur.byteLength : 0;
+      const isR = normalizeStatus(cur.status) === 'RUNNING';
+      parts.push(isR ? `${sid}:${len}:R` : `${sid}:${len}`);
+    }
+    return parts.join(',');
+  }
+
+  async function fetchDrawerLog(runUid, requestFull = false) {
     const entry = openDrawers.get(runUid);
     if (!entry) return;
     const { stageInfo } = entry.drawer.state;
@@ -482,18 +495,28 @@ export function createDrawerManager(stageLogEndpoint, runsByUid, getI18n = () =>
       entry.drawer.setData({ lines: stageInfo.errorSummary ? [stageInfo.errorSummary] : [], segments: [], truncated: false });
       return;
     }
+    const reqKey = `${stageInfo.job}|${stageInfo.build}|${stageInfo.nodeId}`;
+    if (entry.abortCtrl && entry.inFlightKey === reqKey && !requestFull) {
+      return;
+    }
     if (entry.abortCtrl) entry.abortCtrl.abort();
     const ctrl = new AbortController();
     entry.abortCtrl = ctrl;
+    entry.inFlightKey = reqKey;
     const url = new URL(stageLogEndpoint.href);
     url.searchParams.set('job', stageInfo.job);
     url.searchParams.set('build', stageInfo.build);
     url.searchParams.set('nodeId', stageInfo.nodeId);
-    if (full || entry.drawer.state.fullLoaded) url.searchParams.set('full', 'true');
-    const isIncremental = !full
-      && entry.drawer.state.nextByte !== null
+    if (requestFull) url.searchParams.set('full', 'true');
+    const cursorsStr = buildCursorsParam(entry.drawer.state.stepCursors);
+    const hasCursor = Boolean(cursorsStr) || entry.drawer.state.nextByte !== null;
+    const isIncremental = !requestFull
+      && hasCursor
       && normalizeStatus(stageInfo.stageStatus) === 'RUNNING';
-    if (isIncremental) url.searchParams.set('startByte', String(entry.drawer.state.nextByte));
+    if (isIncremental) {
+      if (cursorsStr) url.searchParams.set('cursors', cursorsStr);
+      if (entry.drawer.state.nextByte !== null) url.searchParams.set('startByte', String(entry.drawer.state.nextByte));
+    }
 
     try {
       const resp = await fetch(url.toString(), { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', signal: ctrl.signal });
@@ -512,7 +535,10 @@ export function createDrawerManager(stageLogEndpoint, runsByUid, getI18n = () =>
       const loadErr = i18n['log.loadError'] || 'Unable to load stage log';
       entry.drawer.setError(stageInfo.errorSummary || `${loadErr}: ${err.message || i18n['error.network'] || 'Network error'}`);
     } finally {
-      if (entry.abortCtrl === ctrl) entry.abortCtrl = null;
+      if (entry.abortCtrl === ctrl) {
+        entry.abortCtrl = null;
+        entry.inFlightKey = null;
+      }
     }
   }
 
@@ -525,11 +551,13 @@ export function createDrawerManager(stageLogEndpoint, runsByUid, getI18n = () =>
         onDownloadRaw: downloadRawLog,
         i18n: getI18n() || {}
       });
-      entry = { drawer, abortCtrl: null };
+      entry = { drawer, abortCtrl: null, inFlightKey: null };
       openDrawers.set(runUid, entry);
+      cardEl.classList.add('has-open-log');
       cardEl.append(drawer.el);
     } else {
       entry.drawer.setStage(stageInfo);
+      cardEl.classList.add('has-open-log');
       if (entry.drawer.el.parentElement !== cardEl) cardEl.append(entry.drawer.el);
     }
     if (requestFull) entry.drawer.state.fullLoaded = true;
@@ -606,7 +634,7 @@ export function createDrawerManager(stageLogEndpoint, runsByUid, getI18n = () =>
         entry.drawer.syncStageInfo({ stageStatus: run.status || 'UNKNOWN' });
       }
       if (wasRunning) {
-        fetchDrawerLog(uid, entry.drawer.state.fullLoaded);
+        fetchDrawerLog(uid, false);
       }
     }
   }

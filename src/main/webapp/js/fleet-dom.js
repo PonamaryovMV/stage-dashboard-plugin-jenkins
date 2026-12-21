@@ -36,14 +36,15 @@ function formatStartTime(ms) {
 
 function stageSig(s, runUid, idxKey, hubOverrides, hubMode, depth = 0) {
   const noteSig = s.note ? `${s.note.title || ''}:${s.note.text || ''}:${s.note.tone || ''}` : '';
-  const base = `${s.nodeId}:${s.status}:${s.startTimeMillis || 0}:${s.durationMillis}:${s.errorSummary || ''}:${s.nodeName || ''}:${s.description || ''}:${s.overflowCount || 0}:${noteSig}`;
+  const stDur = normalizeStatus(s.status) === 'RUNNING' ? '' : s.durationMillis;
+  const base = `${s.nodeId}:${s.status}:${s.startTimeMillis || 0}:${stDur}:${s.errorSummary || ''}:${s.nodeName || ''}:${s.description || ''}:${s.overflowCount || 0}:${noteSig}`;
   if (depth >= 5) return base;
   const pbs = Array.isArray(s.parallelBranches) ? s.parallelBranches : [];
   const ds = Array.isArray(s.downstream) ? s.downstream : [];
   if (!pbs.length && !ds.length) return base;
   const exp = isHubExpanded(runUid, s, idxKey, hubOverrides, hubMode, depth) ? '1' : '0';
   const pbSig = pbs.map((pb, pIdx) => `${pb.name || ''}:${pb.status || ''}[${(pb.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:${pIdx}:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
-  const dsSig = ds.map((d) => `${d.buildNumber}:${d.buildDisplayName || ''}:${d.status}:${d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:d:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
+  const dsSig = ds.map((d) => `${d.buildNumber}:${d.buildDisplayName || ''}:${d.status}:${d.startTimeMillis || 0}:${normalizeStatus(d.status) === 'RUNNING' ? '' : d.durationMillis}:${d.restricted ? 1 : 0}[${(d.stages || []).map((cs, cIdx) => stageSig(cs, runUid, `${depth + 1}:d:${cIdx}`, hubOverrides, hubMode, depth + 1)).join(',')}]`).join(';');
   return `${base}:${exp}(${pbSig})(${dsSig})`;
 }
 
@@ -56,7 +57,8 @@ export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMod
   const upSig = `${run.upstreamOverflowCount || 0}:${(run.upstream || []).map((u) => `${u.jobFullName || ''}:${u.buildNumber || 0}:${u.buildDisplayName || ''}:${u.status || ''}:${u.restricted ? 1 : 0}`).join(',')}`;
   const testSig = run.testSummary ? `${run.testSummary.total || 0}:${run.testSummary.failed || 0}:${run.testSummary.skipped || 0}` : '';
   const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['action.compare'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}:${i18n['run.queued'] || ''}:${i18n['argo.collapseTree'] || ''}`;
-  return `${viewMode}|${tilesMode ? 1 : 0}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.durationMillis}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${testSig}|${tags}|${upSig}|${argo}|${stagePart}`;
+  const runDurSig = (run.building || normalizeStatus(run.status) === 'RUNNING') ? '' : run.durationMillis;
+  return `${viewMode}|${tilesMode ? 1 : 0}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.startTimeMillis || 0}|${runDurSig}|${run.nodeName || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitCommitShort || ''}|${run.sharedLibVersion || ''}|${testSig}|${tags}|${upSig}|${argo}|${stagePart}`;
 }
 
 function mkBtn(text, cls, dataset = {}, iconName = null, tip = null) {
