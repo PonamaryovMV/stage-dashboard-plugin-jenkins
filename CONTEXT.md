@@ -1,7 +1,7 @@
 # CONTEXT.md — Jenkins Fleet Stages Plugin
 
 ## Project Goal
-Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `target/fleet-stages.hpi`, version `0.4.0`) that aggregates `WorkflowRun`s across nested `AbstractFolder` hierarchies (`АС -> ФП -> АПП`), `WorkflowJob`, and `WorkflowRun` pages; visualizes stages as a Subway SVG Graph (Icon Pack C + Animation #1), Gantt Timeline, or Accessible Tile View; and attaches downstream `build job` sub-pipelines inline without modifying `Jenkinsfile`s.
+Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `target/fleet-stages.hpi`, version `0.4.0-rc1`) that aggregates `WorkflowRun`s across nested `AbstractFolder` hierarchies (`АС -> ФП -> АПП`), `WorkflowJob`, and `WorkflowRun` pages; visualizes stages as a Subway SVG Graph (Icon Pack C + Animation #1), Gantt Timeline, or Accessible Tile View; and attaches downstream `build job` sub-pipelines inline without modifying `Jenkinsfile`s.
 
 ## Architectural Constraints & Decisions (ADR-001)
 - **Stable Jenkins APIs only:** `workflow-api`, `workflow-job`, `workflow-cps`, `workflow-support`, `pipeline-graph-analysis`, `pipeline-stage-tags-metadata`, `pipeline-build-step`, `cloudbees-folder`, `credentials`, `plain-credentials`.
@@ -23,7 +23,7 @@ Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `ta
 - Two-level `GraphCache`: 3000-entry LRU (6h TTL) for completed runs + 3s `ConcurrentHashMap` micro-cache for active runs, Single-Flight `inFlight` deduplication, `RunGraphDto#freeze()` immutability, and RBAC-scoped assembled `Downstream`/`Upstream` caching for completed runs.
 - Lightweight `sinceRev` polling (`GET api/runs?sinceRev=N` -> `HTTP 304 Not Modified`, driven by `FleetQueueListener` + `FleetEventBus` even while builds are `RUNNING`, with 1s client-side duration ticker) replaces blocking `EventSource` in `fleet-app.js`; Jelly templates append `?v=${it.assetVersion}` for CSS/JS cache-busting.
 - `ArgoCdService`: 500-entry LRU (scoped by credential digest) + 4-thread Async SWR + 1.5s cold-miss timeout + 30s per-cluster Circuit Breaker + parallel App-of-Apps expansion (6 threads, 4s budget, `MAX_CHILD_APPS = 20`) + SSRF URL validation, `Redirect.NEVER`, item-scoped credentials, and optional custom PEM CA (`ArgoHttpSupport` / `ArgoClusterConfig`).
-- Lazy stage logs via `GET api/stage-log` (`DEFAULT_MAX_BYTES = 131_072`, `full=true` -> `2_097_152`) using reverse node scan scoped to the stage's own steps (`StageLogService`).
+- Lazy stage logs via `GET api/stage-log` (`DEFAULT_MAX_BYTES = 131_072`, `full=true` -> `2_097_152`, per-node `cursors`, no 2x `lines` duplication when `segments` are present) using reverse node scan scoped to the stage's own steps (`StageLogService`), with active silent head steps, parallel branch-local durations, `HTTP 304` live-tail (`fleet-poller.js`), two-phase virtualization, and `Wrap`/`Expand` toggles (`fleet-log.js`).
 - Strict RBAC: `Item.READ` (`restricted: true` placeholder when denied), `Item.CANCEL` (`api/abort`), `Item.BUILD` (`api/rebuild*`), `Jenkins.ADMINISTER` (`GET api/diagnostics` JSON & Prometheus metrics via `FleetDiagnosticsSupport`), FR-24 `hasDashboardAccess()` (`allowAllAuthenticated` / `allowedGroups`).
 
 ## Repository Layout
@@ -40,6 +40,7 @@ Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `ta
 - `graphify-out/` — Codebase AST knowledge graph (`graph.json`, `GRAPH_REPORT.md`).
 
 ## Current Status
+- **Release Candidate `0.4.0-rc1` (`#A83`–`#A86`, `#A56`):** Stage Log Audit fixes landed — per-node `cursors`, active silent head steps, parallel branch-local durations, no 2x `lines` duplication in `StageLogDto`, live-tail on `HTTP 304`, flicker-free card updates, two-phase log virtualization, and `Wrap`/`Expand` toggles.
 - **Release `0.4.0`:** All Stage 4 backlog items, UX/a11y polish (`#A60`–`#A63`, `#A73`–`#A82`), Run Compare (`#A50`), JUnit test badges (`#A52`), honest Gantt `startTimeMillis` (`#A46`), downstream failure clustering (`#A48`), `GET api/diagnostics` (`#A65`), `Jenkinsfile` (`#A66`), `SpotBugs`/`FindSecBugs` (`#A70`), and `FleetScaleBenchmarkTest` (`#A69`) implemented.
 - **Remaining Backlog (`BACKLOG.md`):** `#3` (folder regex filter), `#12` (pin/star favorite jobs).
 - **Details:** See [docs/ARCHITECTURE_DETAILS.md](docs/ARCHITECTURE_DETAILS.md) and [docs/TEST_INVENTORY.md](docs/TEST_INVENTORY.md).

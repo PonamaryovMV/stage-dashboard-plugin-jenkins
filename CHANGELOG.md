@@ -3,9 +3,37 @@
 Все заметные изменения в `jenkins-fleet-stages-plugin` фиксируются здесь.
 Секция `## [Unreleased]
 
+## [0.4.0-rc1] - 2026-12-21
+
+### Added
+- **Кнопки `Wrap` и `Expand`/`Collapse` в инспекторе логов (`#A56`, `#A86`):** в `fleet-log.js`, `jfs-log-drawer.css` (`.jfs-no-wrap`, `.is-expanded` до `75vh`) и `Messages*.properties` (`log.wrap`, `log.expand`, `log.collapse`) добавлены переключатели переноса строк и расширенной высоты лог-панели.
+- **Поузловые курсоры и активные шаги без вывода (`#A83`):** в `FleetStagesRestApi#doStageLog` добавлен параметр `cursors`, `StageLogService` отслеживает курсоры чтения по отдельным узлам, а `StageLogSegmentSupport` отображает активные «тихие» шаги (`sh(returnStdout: true)`, `sleep`) до появления вывода.
+
+### Changed
+- **Оптимизация больших стадий в `StageLogService` и инспекторе логов (`#A85`):** в `StageLogDto` убрано 2x дублирование `lines` при наличии `segments`, в `StageLogSegmentDto` добавлено поле `byteLength`, в `StageLogService` сокращено окно чтения (`maxBytes + 65_536`), а в `fleet-log-helpers.js` / `fleet-log.js` добавлены скользящий лимит буфера в `mergeIncrementalLogData`, ленивое копирование текста шага и debounce поиска.
+- **UX-точность ошибок и свёрнутого шума (`#A86`):** в `fleet-log.js`, `fleet-log-helpers.js` и `Messages*.properties` убрано сплошное окрашивание всех строк `FAILED`-шага, уточнён таргетинг `To error` / `Only errors`, а подпись свёрнутого шума (`log.hiddenNoiseSuffix`) обновлена на нейтральный формат (`progress/noise lines (show)`).
+
+### Fixed
+- **Live-tail при `HTTP 304`, Abort Loop и длительности `parallel`-веток (`#A83`):** `fleet-poller.js` запускает `drawers.liveTail()` при `HTTP 304 Not Modified`, `fleet-log.js` предотвращает abort loop при `full=true`, а `StageLogService` вычисляет локальные длительности внутри `parallel`-веток.
+- **Устранение моргания карточек и скачков скролла в области логов (`#A84`):** в `fleet-dom.js` (`computeRunSignature`, `stageSig`) исключён live `durationMillis` для `RUNNING`-стадий и билдов, в `fleet-reconcile.js` / `fleet-actions.js` добавлено in-place обновление длительности без пересборки карточки, в `jfs-cards.css` отключён `content-visibility: auto` при открытом логе (`.jfs-run-card:has(.jfs-log-drawer)` / `.has-open-log`), а в `fleet-log.js` реализованы инкрементальный DOM-аппенд и двухфазная виртуализация.
+
 ## [0.4.0] - 2026-12-18` используется как готовый список изменений перед `git push`, PR или публикацией релиза на GitHub.
 
 ## [Unreleased]
+
+## [0.4.0-rc1] - 2026-12-21
+
+### Added
+- **Кнопки `Wrap` и `Expand`/`Collapse` в инспекторе логов (`#A56`, `#A86`):** в `fleet-log.js`, `jfs-log-drawer.css` (`.jfs-no-wrap`, `.is-expanded` до `75vh`) и `Messages*.properties` (`log.wrap`, `log.expand`, `log.collapse`) добавлены переключатели переноса строк и расширенной высоты лог-панели.
+- **Поузловые курсоры и активные шаги без вывода (`#A83`):** в `FleetStagesRestApi#doStageLog` добавлен параметр `cursors`, `StageLogService` отслеживает курсоры чтения по отдельным узлам, а `StageLogSegmentSupport` отображает активные «тихие» шаги (`sh(returnStdout: true)`, `sleep`) до появления вывода.
+
+### Changed
+- **Оптимизация больших стадий в `StageLogService` и инспекторе логов (`#A85`):** в `StageLogDto` убрано 2x дублирование `lines` при наличии `segments`, в `StageLogSegmentDto` добавлено поле `byteLength`, в `StageLogService` сокращено окно чтения (`maxBytes + 65_536`), а в `fleet-log-helpers.js` / `fleet-log.js` добавлены скользящий лимит буфера в `mergeIncrementalLogData`, ленивое копирование текста шага и debounce поиска.
+- **UX-точность ошибок и свёрнутого шума (`#A86`):** в `fleet-log.js`, `fleet-log-helpers.js` и `Messages*.properties` убрано сплошное окрашивание всех строк `FAILED`-шага, уточнён таргетинг `To error` / `Only errors`, а подпись свёрнутого шума (`log.hiddenNoiseSuffix`) обновлена на нейтральный формат (`progress/noise lines (show)`).
+
+### Fixed
+- **Live-tail при `HTTP 304`, Abort Loop и длительности `parallel`-веток (`#A83`):** `fleet-poller.js` запускает `drawers.liveTail()` при `HTTP 304 Not Modified`, `fleet-log.js` предотвращает abort loop при `full=true`, а `StageLogService` вычисляет локальные длительности внутри `parallel`-веток.
+- **Устранение моргания карточек и скачков скролла в области логов (`#A84`):** в `fleet-dom.js` (`computeRunSignature`, `stageSig`) исключён live `durationMillis` для `RUNNING`-стадий и билдов, в `fleet-reconcile.js` / `fleet-actions.js` добавлено in-place обновление длительности без пересборки карточки, в `jfs-cards.css` отключён `content-visibility: auto` при открытом логе (`.jfs-run-card:has(.jfs-log-drawer)` / `.has-open-log`), а в `fleet-log.js` реализованы инкрементальный DOM-аппенд и двухфазная виртуализация.
 
 ## [0.4.0] - 2026-12-18
 
