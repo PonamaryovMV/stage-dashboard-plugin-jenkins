@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-## [0.4.0-rc1] - 2026-12-22
+## [0.5.0-rc1] - 2026-12-22
 
 ### Added
 - **Осмысленные Empty States с контекстными кнопками выхода из тупика (`#A89`):** в `FleetStagesJobAction` (`getJobUrl`, `isCanBuild`, `isParameterized`, `isCanConfigure`), `jobMain.jelly` / `index.jelly`, `fleet-app.js`, `fleet-dom.js` (`renderEmptyState`), `fleet-reconcile.js`, `fleet-poller.js` (`triggerFirstBuild`, `.jfs-error.is-empty-card`), `fleet-controls.js`, `jfs-cards.css` и `Messages*.properties` реализованы 4 контекстных состояния пустого экрана (активные фильтры с кнопками сброса/снятия статуса/поиска/`My Runs`/`Hide Queued`, позитивный экран `FAILED = 0`, страница пайплайна без сборок с запуском первого билда и ссылкой на настройки, а также карточка сетевой ошибки с `[Повторить сейчас]`); добавлен `test-js/empty-states.test.mjs` (4 теста).
