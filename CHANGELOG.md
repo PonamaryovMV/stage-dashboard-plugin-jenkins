@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.5.0-rc2] - 2026-12-22
+
 ### Fixed
 - **Устранение моргания, 60 FPS стробоскопа и самопроизвольного ухода скролла вниз в инспекторе логов (`#A91`):**
   - В `fleet-log-helpers.js` ограничен `startIdx <= totalCount` в `computeVirtualWindow` (убран бесконечный рост `topSpacer` и разгон `scrollTop` вниз на многошаговых логах), добавлен `computeVariableVirtualWindow` для строк переменной высоты и `pauseTrim`/`trimHeadroom` в `mergeIncrementalLogData`.
