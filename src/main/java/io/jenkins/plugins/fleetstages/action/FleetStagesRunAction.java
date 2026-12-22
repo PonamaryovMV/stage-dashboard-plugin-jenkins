@@ -55,6 +55,10 @@ public class FleetStagesRunAction implements Action {
         return FleetStagesActionSupport.getAssetVersion();
     }
 
+    public int getParallelCollapseThreshold() {
+        return FleetStagesActionSupport.getParallelCollapseThreshold();
+    }
+
     /**
      * Stapler sub-route for {@code /job/<job>/<build>/fleet-stages/api/...}.
      */

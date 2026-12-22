@@ -47,6 +47,10 @@ public class FleetStagesFolderAction implements Action {
         return FleetStagesActionSupport.getDefaultRunLimit();
     }
 
+    public int getParallelCollapseThreshold() {
+        return FleetStagesActionSupport.getParallelCollapseThreshold();
+    }
+
     public String getAssetVersion() {
         return FleetStagesActionSupport.getAssetVersion();
     }

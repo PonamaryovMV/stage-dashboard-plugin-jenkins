@@ -173,6 +173,11 @@ final class StageNodeSupport {
         } else if (sb.description != null) {
             dto.setDescription(sb.description);
         }
+        long clampedPause = durationMillis > 0L ? Math.min(sb.pauseMillis, durationMillis) : sb.pauseMillis;
+        dto.setPauseMillis(clampedPause);
+        dto.setWaitReason(sb.waitReason);
+        dto.setWaitTarget(sb.waitTarget);
+        dto.setWaiting(sb.waiting && "RUNNING".equals(status));
         return dto;
     }
 
@@ -356,6 +361,10 @@ final class StageNodeSupport {
         String caughtErrorSummary;
         String nodeName;
         String description;
+        long pauseMillis;
+        String waitReason;
+        String waitTarget;
+        boolean waiting;
 
         StageBuilder(BlockStartNode startNode, String name, boolean threadBranch) {
             this.startNode = startNode;
@@ -375,6 +384,25 @@ final class StageNodeSupport {
         void recordCaughtErrorSummary(String summary) {
             if (this.caughtErrorSummary == null && summary != null) {
                 this.caughtErrorSummary = summary;
+            }
+        }
+
+        void recordWait(long ms, String reason, String target, boolean active) {
+            if (ms > 0L) {
+                this.pauseMillis += ms;
+            }
+            if (active) {
+                this.waiting = true;
+            }
+            if (this.waitReason == null || active || "lock".equals(reason)) {
+                if (reason != null) {
+                    this.waitReason = reason;
+                }
+                if (target != null) {
+                    this.waitTarget = target;
+                }
+            } else if (this.waitTarget == null && target != null) {
+                this.waitTarget = target;
             }
         }
 

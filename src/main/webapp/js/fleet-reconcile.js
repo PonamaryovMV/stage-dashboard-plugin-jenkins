@@ -3,7 +3,7 @@
  */
 
 import { applyZoom, showStageDescriptionPopover, syncSubwayRovingTabindex } from './fleet-actions.js';
-import { buildRunCardElement, computeRunSignature, renderCardGraphHtml } from './fleet-dom.js';
+import { buildRunCardElement, computeRunSignature, renderCardGraphHtml, renderEmptyState } from './fleet-dom.js';
 import { formatDuration } from './subway-geometry.js';
 
 function captureScrollPositions(runsByUid) {
@@ -41,7 +41,7 @@ function restoreScrollPositions(runsByUid, savedScrolls, preservedLogUids) {
   }
 }
 
-export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, onTriggerAction }) {
+export function createRunsReconciler({ rootUrl, runPage, jobMeta = {}, dom, state, drawers, onTriggerAction }) {
   function reconcileRuns(runs) {
     const savedScrolls = captureScrollPositions(state.runsByUid);
     const preservedLogUids = new Set();
@@ -57,7 +57,7 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
 
     runs.forEach((run, index) => {
       const vm = state.viewModes.get(run.uid) || 'subway';
-      const sig = computeRunSignature(run, state.hubOverrides, state.hubMode, vm, state.i18n, state.tilesMode);
+      const sig = computeRunSignature(run, state.hubOverrides, state.hubMode, vm, state.i18n, state.tilesMode, state.parallelThreshold);
       const existing = state.runsByUid.get(run.uid);
       let cardEl;
       if (existing && existing.sig === sig) {
@@ -75,7 +75,9 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
           preservedLogUids.add(run.uid);
         }
       } else {
-        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n, { runPage, tilesMode: state.tilesMode });
+        cardEl = buildRunCardElement(run, state.hubOverrides, rootUrl, state.hubMode, vm, state.i18n, {
+          runPage, tilesMode: state.tilesMode, parallelThreshold: state.parallelThreshold
+        });
         syncSubwayRovingTabindex(cardEl);
         const open = drawers.openDrawers.get(run.uid);
         const drawerEl = open && open.drawer.el;
@@ -101,13 +103,8 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
       }
     });
 
-    const hasFilters = Boolean(state.tagTokens.length > 0 || state.mine || state.status || state.q);
     if (runs.length === 0) {
-      dom.emptyText.textContent = hasFilters
-        ? (state.i18n['empty.noMatch'] || 'No pipeline runs match the active filters.')
-        : (state.i18n['empty.noRuns'] || 'No pipeline runs indexed in this scope yet.');
-      dom.resetBtn.classList.toggle('jfs-hidden', !hasFilters);
-      dom.emptyBox.classList.remove('jfs-hidden');
+      renderEmptyState(dom, state, { rootUrl, runPage, jobMeta });
     } else {
       dom.emptyBox.classList.add('jfs-hidden');
     }
@@ -141,11 +138,13 @@ export function createRunsReconciler({ rootUrl, runPage, dom, state, drawers, on
       return;
     }
 
-    wrap.innerHTML = renderCardGraphHtml(entry.run, state.hubOverrides, rootUrl, state.hubMode, vm, state.tilesMode, state.i18n);
+    wrap.innerHTML = renderCardGraphHtml(entry.run, state.hubOverrides, rootUrl, state.hubMode, vm, state.tilesMode, state.i18n, {
+      parallelThreshold: state.parallelThreshold
+    });
     const newHub = Array.from(wrap.querySelectorAll('[data-hub-id]')).find((el) => el.dataset.hubId === hubId) || null;
     syncSubwayRovingTabindex(wrap, newHub);
     if (wasFocused && newHub && typeof newHub.focus === 'function') newHub.focus();
-    entry.sig = computeRunSignature(entry.run, state.hubOverrides, state.hubMode, vm, state.i18n, state.tilesMode);
+    entry.sig = computeRunSignature(entry.run, state.hubOverrides, state.hubMode, vm, state.i18n, state.tilesMode, state.parallelThreshold);
     applyZoom(entry.el, state.zoom, state.tilesMode);
 
     const restoreHubScroll = () => {

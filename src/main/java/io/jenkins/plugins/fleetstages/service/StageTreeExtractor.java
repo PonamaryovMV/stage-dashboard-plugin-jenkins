@@ -72,9 +72,12 @@ public final class StageTreeExtractor {
 
         dto.setNodeName(extracted.runNodeName);
         dto.setCauseSummary(RunMetadataExtractor.extractCauseSummary(run.getCauses()));
-        RunEnvInfo envInfo = RunMetadataExtractor.extractEnvInfo(run);
+        RunEnvInfo envInfo = RunMetadataExtractor.extractEnvInfo(run, extracted.nodes);
+        dto.setBuildUser(envInfo.buildUser);
         dto.setGitBranch(envInfo.branch);
         dto.setGitCommitShort(envInfo.commitShort);
+        dto.setGitBranchUrl(envInfo.branchUrl);
+        dto.setGitCommitUrl(envInfo.commitUrl);
         dto.setArgoClusterName(envInfo.clusterName);
         dto.setArgoAppName(envInfo.argoAppName);
         dto.setArgoChildApps(envInfo.argoChildApps);
@@ -113,15 +116,15 @@ public final class StageTreeExtractor {
 
     private static ExtractionResult extractStagesWithMetadata(WorkflowRun run) {
         if (run == null) {
-            return new ExtractionResult(Collections.emptyList(), null);
+            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList());
         }
         FlowExecution execution = run.getExecution();
         if (execution == null) {
-            return new ExtractionResult(Collections.emptyList(), null);
+            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList());
         }
         List<FlowNode> heads = execution.getCurrentHeads();
         if (heads == null || heads.isEmpty()) {
-            return new ExtractionResult(Collections.emptyList(), null);
+            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList());
         }
 
         List<FlowNode> nodes = scanTopologically(heads);
@@ -147,21 +150,22 @@ public final class StageTreeExtractor {
             runNodeName = findAnyWorkspaceNode(nodes);
         }
         if (allBuildersById.isEmpty()) {
-            return new ExtractionResult(Collections.emptyList(), runNodeName);
+            return new ExtractionResult(Collections.emptyList(), runNodeName, nodes);
         }
 
         StageNodeSupport.applyScopedErrorsAndWarnings(nodes, allBuildersById, endNodesByStartId);
         StageNodeSupport.applyStageDescriptions(nodes, allBuildersById);
+        long now = System.currentTimeMillis();
+        StageWaitExtractor.applyStageWaits(nodes, allBuildersById, now);
         filterEmptyPostStages(nodes, trunkStages, allBuildersById, endNodesByStartId);
 
-        long now = System.currentTimeMillis();
         boolean runBuilding = run.isBuilding();
         Result runResult = run.getResult();
         List<StageNodeDto> stages = new ArrayList<>(trunkStages.size());
         for (StageBuilder sb : trunkStages) {
             stages.add(StageNodeSupport.buildStageDto(sb, endNodesByStartId, runBuilding, runResult, now));
         }
-        return new ExtractionResult(stages, runNodeName);
+        return new ExtractionResult(stages, runNodeName, nodes);
     }
 
     private static void filterEmptyPostStages(
@@ -260,7 +264,22 @@ public final class StageTreeExtractor {
         }
     }
 
-    private static List<FlowNode> scanTopologically(List<FlowNode> heads) {
+    static List<FlowNode> scanRunNodes(WorkflowRun run) {
+        if (run == null) {
+            return Collections.emptyList();
+        }
+        FlowExecution execution = run.getExecution();
+        if (execution == null) {
+            return Collections.emptyList();
+        }
+        List<FlowNode> heads = execution.getCurrentHeads();
+        if (heads == null || heads.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return scanTopologically(heads);
+    }
+
+    static List<FlowNode> scanTopologically(List<FlowNode> heads) {
         ForkScanner scanner = new ForkScanner();
         scanner.setup(heads);
         List<FlowNode> nodes = new ArrayList<>();
@@ -283,10 +302,12 @@ public final class StageTreeExtractor {
     private static final class ExtractionResult {
         private final List<StageNodeDto> stages;
         private final String runNodeName;
+        private final List<FlowNode> nodes;
 
-        private ExtractionResult(List<StageNodeDto> stages, String runNodeName) {
+        private ExtractionResult(List<StageNodeDto> stages, String runNodeName, List<FlowNode> nodes) {
             this.stages = stages;
             this.runNodeName = runNodeName;
+            this.nodes = nodes;
         }
     }
 }

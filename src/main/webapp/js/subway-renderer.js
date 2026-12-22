@@ -8,10 +8,12 @@ import { escapeXml, normalizeStatus, statusColor, renderStageNode, renderHubNode
 import { computeArgoTailSize, renderArgoInlineTail } from './subway-argo.js';
 import {
   R_REGULAR, R_CHILD, R_HUB, ARC_R, FORK_SPAN, HALF_ROW,
+  DEFAULT_PARALLEL_COLLAPSE_THRESHOLD,
   formatDuration, formatDownstreamLabel, stageLabelSpan, stepBetweenNames,
   buildTip, worstStatus, isHubExpanded, isArgoExpanded,
   buildBranchPath, computeBranchColumns, trackBadgeWidth,
-  buildParallelTrackDescriptors, buildDownstreamTrackDescriptors, measureTrackGroup
+  buildHubTrackDescriptors, formatParallelSummaryLabel, parallelSummaryPillWidth, measureTrackGroup,
+  hasWaitBadge, waitBadgeLabel, waitLeadWidth, formatWaitTooltip, stageWorkDurationMillis
 } from './subway-geometry.js';
 
 export { formatDuration, isHubExpanded, isArgoExpanded };
@@ -66,6 +68,27 @@ const R_TERMINAL = 8;
 function renderNeutralRail(x1, x2, yMain) {
   if (x2 <= x1 + 2) return '';
   return `<line x1="${x1}" y1="${yMain}" x2="${x2}" y2="${yMain}" stroke="var(--jfs-border)" stroke-opacity="0.7" stroke-width="3" stroke-linecap="round"/>`;
+}
+
+function renderWaitLeadSegment(x1, x2, y, stage, i18n = {}) {
+  if (x2 <= x1 + 2 || !hasWaitBadge(stage)) return '';
+  const cls = stage.waiting ? ' class="jfs-wait-rail-active"' : '';
+  const rail = `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="var(--jfs-warn)" stroke-opacity="0.88" stroke-width="3" stroke-dasharray="5 4" stroke-linecap="round"${cls}/>`;
+  const label = waitBadgeLabel(stage);
+  const pillW = Math.max(54, Math.min(96, Math.round(label.length * 6.0 + 18)));
+  const mx = Math.round((x1 + x2) / 2);
+  const px = Math.round(mx - pillW / 2);
+  const tip = formatWaitTooltip(stage, i18n);
+  const rawTarget = stage.waitTarget ? String(stage.waitTarget).trim() : '';
+  const targetShown = rawTarget.length > 14 ? `${rawTarget.slice(0, 13)}…` : rawTarget;
+  const targetSvg = targetShown
+    ? `<text x="${mx}" y="${y + 20}" text-anchor="middle" fill="var(--jfs-muted)" font-size="8.5" font-family="var(--jfs-font-mono)">${escapeXml(targetShown)}</text>`
+    : '';
+  return `${rail}<g class="jfs-wait-badge" data-tip="${escapeXml(tip)}">
+    <rect x="${px}" y="${y - 9}" width="${pillW}" height="18" rx="9" fill="var(--jfs-card)" stroke="var(--jfs-warn)" stroke-opacity="0.88" stroke-width="1.4"/>
+    <text x="${mx}" y="${y + 3.2}" text-anchor="middle" fill="var(--jfs-warn)" font-size="9.5" font-family="var(--jfs-font-mono)" font-weight="700">${escapeXml(label)}</text>
+    ${targetSvg}
+  </g>`;
 }
 
 function renderTrunkSegment(x1, x2, yMain, prevStatus, nextStatus) {
@@ -181,8 +204,26 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
     }
     railsSvg += buildTrackRailSvg(
       hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext,
-      railStrokeColor(dst, col), isRunning, skipSpans
+      tr.kind === 'parallel-summary' && tr.expanded ? 'var(--jfs-border)' : railStrokeColor(dst, col),
+      isRunning, skipSpans
     );
+
+    if (tr.kind === 'parallel-summary') {
+      const pillX = badgeX;
+      const pillW = tr.pillW || parallelSummaryPillWidth(tr, ctx.i18n);
+      const label = formatParallelSummaryLabel(tr, ctx.i18n);
+      const names = Array.isArray(tr.branchNames) ? tr.branchNames : [];
+      const preview = names.slice(0, 8).join(', ') + (names.length > 8 ? `… (+${names.length - 8})` : '');
+      const tip = tr.expanded ? label : (preview ? `${label}: ${preview}` : label);
+      const strokeCol = tr.expanded ? 'var(--jfs-border)' : col;
+      const textCol = tr.expanded ? 'var(--jfs-muted)' : 'var(--jfs-fg)';
+      nodesSvg += `<g class="jfs-node-hit jfs-parallel-summary" data-hub-id="${escapeXml(tr.groupKey)}" data-gx="${Math.round(pillX + pillW / 2)}" data-gy="${Math.round(branchY)}" data-tip="${escapeXml(tip)}" role="button" tabindex="0" aria-expanded="${tr.expanded ? 'true' : 'false'}" aria-label="${escapeXml(label)}">
+      <rect class="jfs-summary-box" x="${pillX}" y="${branchY - 13}" width="${pillW}" height="26" rx="13" fill="var(--jfs-card)" stroke="${strokeCol}" stroke-opacity="0.8" stroke-width="1.5"/>
+      <circle cx="${pillX + 12}" cy="${branchY}" r="4" fill="${col}"/>
+      <text x="${pillX + 22}" y="${branchY + 3.5}" fill="${textCol}" font-size="10.5" font-weight="600">${escapeXml(label)}</text>
+    </g>`;
+      continue;
+    }
 
     const trBadgeW = tr.kind === 'parallel' ? trackBadgeWidth(tr) : badgeW;
     if (trBadgeW > 0) {
@@ -207,18 +248,26 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
       const cs = tr.stages[c];
       const cst = normalizeStatus(cs.status);
       const sl = tr.stageLayouts && tr.stageLayouts[c];
-      const durText = cst === 'RUNNING' ? `${formatDuration(cs.durationMillis)}…` : formatDuration(cs.durationMillis);
+      const csHasWait = hasWaitBadge(cs);
+      const csWorkMs = csHasWait ? stageWorkDurationMillis(cs) : cs.durationMillis;
+      const durText = cst === 'RUNNING' ? `${formatDuration(csWorkMs)}…` : formatDuration(csWorkMs);
+      const csWaitTip = csHasWait ? formatWaitTooltip(cs, ctx.i18n) : '';
 
       if (sl && sl.isHub) {
         const hasParallel = Array.isArray(cs.parallelBranches) && cs.parallelBranches.length > 0;
         const pbLen = hasParallel ? cs.parallelBranches.length : 0;
         const dsLen = Array.isArray(cs.downstream) ? cs.downstream.length : 0;
         const count = pbLen + dsLen;
-        const hubType = (cs.iconHint && cs.iconHint !== 'default') ? cs.iconHint : (hasParallel ? 'parallel' : 'argo');
+        const hubType = (cs.iconHint && cs.iconHint !== 'default') ? cs.iconHint : (hasParallel ? 'parallel' : 'default');
         const unit = hasParallel && dsLen === 0 ? 'branch' : 'build job';
-        const tip = buildTip(cs.name, cs.status, durText, `${count} ${unit}${count > 1 ? (unit === 'branch' ? 'es' : 's') : ''} · click circle for logs`);
+        const hubExtra = [`${count} ${unit}${count > 1 ? (unit === 'branch' ? 'es' : 's') : ''}`, csWaitTip, 'click circle for logs'].filter(Boolean).join(' · ');
+        const tip = buildTip(cs.name, cs.status, durText, hubExtra);
         const hubId = `${ctx.run.uid}::${cs.nodeId || `${depth}:${i}:${c}`}`;
 
+        if (csHasWait) {
+          const wLen = waitLeadWidth(cs);
+          badgesSvg += renderWaitLeadSegment(colX[c] - R_HUB - wLen + 10, colX[c] - R_HUB - 2, branchY, cs, ctx.i18n);
+        }
         nodesSvg += renderHubNode({
           x: colX[c], y: branchY, hubType, status: cs.status, name: cs.name,
           durationText: durText, errorSummary: cs.errorSummary, description: cs.description,
@@ -247,7 +296,11 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
       } else {
         const cr = (cst === 'FAILED' || cst === 'ABORTED' || cst === 'UNSTABLE' || cst === 'RUNNING') ? 11 : R_CHILD;
         const nestedDs = Array.isArray(cs.downstream) ? cs.downstream.length : 0;
-        const tipParts = [cs.nodeName ? `node: ${cs.nodeName}` : '', nestedDs > 0 ? `${nestedDs} downstream` : '', cs.errorSummary || ''].filter(Boolean).join(' · ');
+        const tipParts = [cs.nodeName ? `node: ${cs.nodeName}` : '', csWaitTip, nestedDs > 0 ? `${nestedDs} downstream` : '', cs.errorSummary || ''].filter(Boolean).join(' · ');
+        if (csHasWait) {
+          const wLen = waitLeadWidth(cs);
+          badgesSvg += renderWaitLeadSegment(colX[c] - cr - wLen + 10, colX[c] - cr - 2, branchY, cs, ctx.i18n);
+        }
         nodesSvg += renderStageNode({
           x: colX[c], y: branchY, r: cr, status: cs.status, iconHint: cs.iconHint,
           name: cs.name, durationText: durText, errorSummary: cs.errorSummary, description: cs.description,
@@ -291,7 +344,7 @@ function renderHubBranches(hubX, yMain, stage, tracks, hasNext, ctx, safeUrlReso
   const trackStartX = hubRightX + forkSpan;
   const badgeX = trackStartX + 6;
   const badgeW = Math.max(0, ...tracks.map(trackBadgeWidth));
-  const { colX, trackEndX } = computeBranchColumns(tracks, badgeW > 0 ? badgeX + badgeW : trackStartX);
+  const { colX, trackEndX } = computeBranchColumns(tracks, badgeW > 0 ? badgeX + badgeW : trackStartX, badgeX);
   const joinX = trackEndX + forkSpan;
   const overflowCount = stage.overflowCount || 0;
 
@@ -358,7 +411,7 @@ function renderUpstreamPrefix(run, yMain, safeUrlResolver) {
   return { svg, startX: x + R_TERMINAL + 2 };
 }
 
-export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto', i18n = {}) {
+export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto', i18n = {}, opts = {}) {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   if (stages.length === 0) {
     const emptyMsg = (run && (run.queued || normalizeStatus(run.status) === 'QUEUED'))
@@ -369,7 +422,11 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     </svg>`;
   }
 
-  const ctx = { run, hubOverrides, hubMode };
+  const rawThr = opts && opts.parallelThreshold;
+  const parallelThreshold = (rawThr !== undefined && rawThr !== null && rawThr !== '' && Number.isFinite(Number(rawThr)))
+    ? Math.max(0, Number(rawThr))
+    : DEFAULT_PARALLEL_COLLAPSE_THRESHOLD;
+  const ctx = { run, hubOverrides, hubMode, i18n, parallelThreshold };
   let maxParallelAbove = 0, maxParallelBelow = 0, hasOverflow = false;
   let mainAboveNeed = 58;
   const stageMeta = stages.map((st, idx) => {
@@ -383,10 +440,7 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     const expanded = isHub && isHubExpanded(run.uid, st, idx, hubOverrides, hubMode, 0);
     let trackGroup = null;
     if (expanded) {
-      const descriptors = [
-        ...buildParallelTrackDescriptors(run, pbs),
-        ...buildDownstreamTrackDescriptors(ds)
-      ];
+      const descriptors = buildHubTrackDescriptors(run, st, idx, ctx);
       if (descriptors.length > 0) {
         trackGroup = measureTrackGroup(descriptors, ctx, 1, true);
         const aboveNeed = Math.max(0, trackGroup.above - HALF_ROW);
@@ -406,9 +460,15 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
   const startX = upPrefix.startX;
   const firstRadius = stageMeta[0].isHub ? R_HUB : R_REGULAR;
   const firstErr = !stageMeta[0].expanded ? stages[0].errorSummary : null;
-  let curX = Math.max(startX + R_TERMINAL + firstRadius + 28, startX + Math.round(stageLabelSpan(stages[0].name, stages[0].note, firstErr) / 2) + 10);
+  const firstWaitW = waitLeadWidth(stages[0]);
+  let curX = Math.max(
+    startX + R_TERMINAL + firstRadius + 28 + firstWaitW,
+    startX + Math.round(stageLabelSpan(stages[0].name, stages[0].note, firstErr) / 2) + 10 + firstWaitW
+  );
   let maxX = curX, lastRightEdge = curX, argoRightX = 0, argoBottomY = 0;
-  let trunkSvg = upPrefix.svg + renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain);
+  let trunkSvg = upPrefix.svg + (hasWaitBadge(stages[0])
+    ? renderWaitLeadSegment(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain, stages[0], i18n)
+    : renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain));
   let branchesSvg = '', nodesSvg = renderTerminalNode(startX, yMain, 'Start', 'start'), argoSvg = '';
   const argoAnchorIndex = (run && run.argoCd) ? resolveArgoAnchorIndex(stages, run.argoStageName) : -1;
 
@@ -416,7 +476,10 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
     const stage = stages[i];
     const { isHub, expanded, trackGroup } = stageMeta[i];
     const hasNext = i < stages.length - 1;
-    const durText = normalizeStatus(stage.status) === 'RUNNING' ? `${formatDuration(stage.durationMillis)}…` : formatDuration(stage.durationMillis);
+    const stHasWait = hasWaitBadge(stage);
+    const stWorkMs = stHasWait ? stageWorkDurationMillis(stage) : stage.durationMillis;
+    const durText = normalizeStatus(stage.status) === 'RUNNING' ? `${formatDuration(stWorkMs)}…` : formatDuration(stWorkMs);
+    const waitTip = stHasWait ? formatWaitTooltip(stage, i18n) : '';
     let stageRightEdge = curX + R_REGULAR + 2;
 
     if (isHub) {
@@ -424,9 +487,10 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       const tracks = buildStageTracks(yMain, trackGroup);
       const hasParallel = Array.isArray(stage.parallelBranches) && stage.parallelBranches.length > 0;
       const totalCount = (hasParallel ? stage.parallelBranches.length : 0) + (Array.isArray(stage.downstream) ? stage.downstream.length : 0);
-      const hubType = (stage.iconHint && stage.iconHint !== 'default') ? stage.iconHint : (hasParallel ? 'parallel' : 'argo');
+      const hubType = (stage.iconHint && stage.iconHint !== 'default') ? stage.iconHint : (hasParallel ? 'parallel' : 'default');
       const unit = hasParallel && (!stage.downstream || !stage.downstream.length) ? 'branch' : 'build job';
-      const tip = buildTip(stage.name, stage.status, durText, `${totalCount} ${unit}${totalCount > 1 ? (unit === 'branch' ? 'es' : 's') : ''} · click circle for logs`);
+      const hubExtra = [`${totalCount} ${unit}${totalCount > 1 ? (unit === 'branch' ? 'es' : 's') : ''}`, waitTip, 'click circle for logs'].filter(Boolean).join(' · ');
+      const tip = buildTip(stage.name, stage.status, durText, hubExtra);
 
       nodesSvg += renderHubNode({
         x: curX, y: yMain, hubType, status: stage.status, name: stage.name,
@@ -442,7 +506,7 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
         stageRightEdge = br.endX;
       } else stageRightEdge = curX + R_HUB + 2;
     } else {
-      const stageExtra = [stage.nodeName ? `node: ${stage.nodeName}` : '', stage.errorSummary || ''].filter(Boolean).join(' · ');
+      const stageExtra = [stage.nodeName ? `node: ${stage.nodeName}` : '', waitTip, stage.errorSummary || ''].filter(Boolean).join(' · ');
       nodesSvg += renderStageNode({
         x: curX, y: yMain, r: R_REGULAR, status: stage.status, iconHint: stage.iconHint,
         name: stage.name, durationText: durText, errorSummary: stage.errorSummary, description: stage.description,
@@ -462,20 +526,30 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
       lastRightEdge = argoTail.rightX;
       if (argoTail.rightX > maxX) maxX = argoTail.rightX;
       if (hasNext) {
+        const nextStage = stages[i + 1];
         const nextIsHub = stageMeta[i + 1].isHub;
-        const nextErr = !stageMeta[i + 1].expanded ? stages[i + 1].errorSummary : null;
-        const nextX = argoTail.rightX + Math.max(46, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note, nextErr) / 2) + 14);
-        trunkSvg += renderTrunkSegment(argoTail.rightX, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
+        const nextErr = !stageMeta[i + 1].expanded ? nextStage.errorSummary : null;
+        const nextWaitW = waitLeadWidth(nextStage);
+        const nextX = argoTail.rightX + Math.max(46, Math.round(stageLabelSpan(nextStage.name, nextStage.note, nextErr) / 2) + 14) + nextWaitW;
+        const nextLeftEdge = nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2;
+        trunkSvg += hasWaitBadge(nextStage)
+          ? renderWaitLeadSegment(argoTail.rightX, nextLeftEdge, yMain, nextStage, i18n)
+          : renderTrunkSegment(argoTail.rightX, nextLeftEdge, yMain, stage.status, nextStage.status);
         curX = nextX;
       }
     } else if (hasNext) {
+      const nextStage = stages[i + 1];
       const nextIsHub = stageMeta[i + 1].isHub;
       const curErr = !expanded ? stage.errorSummary : null;
-      const nextErr = !stageMeta[i + 1].expanded ? stages[i + 1].errorSummary : null;
+      const nextErr = !stageMeta[i + 1].expanded ? nextStage.errorSummary : null;
+      const nextWaitW = waitLeadWidth(nextStage);
       const nextX = (isHub && expanded)
-        ? stageRightEdge + Math.max(34, Math.round(stageLabelSpan(stages[i + 1].name, stages[i + 1].note, nextErr) / 2) + 8)
-        : curX + stepBetweenNames(stage.name, stages[i + 1].name, isHub ? 8 : (nextIsHub ? 4 : 0), stage.note, stages[i + 1].note, curErr, nextErr);
-      trunkSvg += renderTrunkSegment(stageRightEdge, nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2, yMain, stage.status, stages[i + 1].status);
+        ? stageRightEdge + Math.max(34, Math.round(stageLabelSpan(nextStage.name, nextStage.note, nextErr) / 2) + 8) + nextWaitW
+        : curX + stepBetweenNames(stage.name, nextStage.name, (isHub ? 8 : (nextIsHub ? 4 : 0)) + nextWaitW, stage.note, nextStage.note, curErr, nextErr);
+      const nextLeftEdge = nextX - (nextIsHub ? R_HUB : R_REGULAR) - 2;
+      trunkSvg += hasWaitBadge(nextStage)
+        ? renderWaitLeadSegment(stageRightEdge, nextLeftEdge, yMain, nextStage, i18n)
+        : renderTrunkSegment(stageRightEdge, nextLeftEdge, yMain, stage.status, nextStage.status);
       curX = nextX;
     }
   }

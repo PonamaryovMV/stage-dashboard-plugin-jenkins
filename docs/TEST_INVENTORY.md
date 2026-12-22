@@ -8,7 +8,9 @@
    - `test-js/fleet-log-helpers.test.mjs` — `stripAnsi`, `splitLineTimestamp`, `isErrorOrWarnLine`, `buildDisplayItems` (`±3` error context & repetitive noise collapsing).
    - `test-js/icon-registry.test.mjs` — 61+ icon registry entries, `ALLOWED_HINTS`, `renderRegistryGlyph` SVG output & fallback.
    - `test-js/timeline-tiles.test.mjs` — `renderTimelineSvg` and `renderTilesHtml` (downstream `displayName`, XSS escaping).
-   - `test-js/fleet-app.test.mjs` — zero-dependency mock-DOM (`test-js/helpers/mock-dom.mjs`) integration tests for `fleet-app` + `fleet-controls` + `fleet-poller` + `fleet-reconcile` + `fleet-actions` + `fleet-dom` (initial fetch & `304` DOM preservation, status/tag `AND`/`!tag` filters & URL sync, view/hub/log-drawer reconciliation, CSRF `rebuild` & `Load More`, error banner & `Pause`).
+   - `test-js/fleet-app.test.mjs` — zero-dependency mock-DOM (`test-js/helpers/mock-dom.mjs`) integration tests for `fleet-app` + `fleet-controls` + `fleet-poller` + `fleet-reconcile` + `fleet-actions` + `fleet-dom` (initial fetch & `304` DOM preservation, status/tag `AND`/`!tag` filters & URL sync, view/hub/log-drawer reconciliation, CSRF `rebuild` & `Load More`, error banner & `Pause`, `HTTP 403`, `.jfs-parallel-summary` toggle).
+   - `test-js/fleet-modals-tiles.test.mjs` — end-to-end mock-DOM integration tests (`#A67`) for parameterized `Rebuild` modal (`fleet-rebuild-modal.js`), `Compare` modal via card action (`fleet-compare-modal.js`), `Tiles` mode toggle & stage-click log drawer, and Bento C `RUNNING -> ABORTED` Stop transition.
+   - `test-js/empty-states.test.mjs` — mock-DOM integration tests (`#A89`) for 4 contextual empty states (active filters + `hideQueued`, `FAILED=0` all-green state, job page with no builds + `Start first build` / `Configure`, and network error empty card).
    - `test-js/i18n-a11y.test.mjs` — end-to-end i18n (`#A44`), focus trap & focus return in Rebuild modal and tag popover (`#A60`), Subway roving tabindex & 2D arrow navigation (`#A61`), and viewport-aware tooltip positioning (`#A63`).
    - `test-js/batch11-features.test.mjs` — honest Gantt `startTimeMillis` timeline (`#A46`), JUnit test badges & signature (`#A52`), stage `?` description popover (`#A73`), and Compare Builds modal (`#A50`).
 3. **Contract Audits (`scripts/verify.ps1`):**
@@ -23,6 +25,8 @@
 - `index/FleetRunIndexTest.java` — RingBuffer eviction, `FleetRunListener` updates, sorting, folder scoping, filters, `latestPerJob`, ReDoS guard, and multi-threaded `ExecutorService` concurrency stress test.
 - `index/FleetScaleBenchmarkTest.java` — scalability & constant-memory benchmark (`#A69`): 100 folders × 300 `RunRef`s (45,000 inserts), parameterized query modes (`unfiltered`, `latestPerJob`, `FP+FAILED`, ReDoS-safe `regex:`, `apps:` + tags), and parallel readers/writers asserting `< 15 ms` p50/p95 latency.
 - `service/StageTreeExtractorTest.java` — `JenkinsRule` pipelines, synthetic filtering, `SKIPPED`, `UNSTABLE`, caught-error `UNSTABLE`, `parallelBranches`, nested `parallel` + downstream `build job`.
+- `service/StageWaitExtractorTest.java` — `StageWaitExtractor` (`#A87`) unit tests for `PauseAction` (`Queue`/`Executor`/`Agent`/`Node`/`Lock`, ignoring `Input`), wait reason/target extraction, and innermost stage attribution.
+- `config/FleetStagesConfigurationTest.java` — `FleetStagesConfiguration` (`#A76`) `parallelCollapseThreshold` validation/defaults and persistence tests.
 - `service/DownstreamStageAssemblerTest.java` — `JenkinsRule` `parallel build job`, `maxDepth`, `upstreamOverflowCount`, RBAC `restricted: true`.
 - `service/StageLogServiceTest.java` — `JenkinsRule` stage log tail, `segments[]`, `maxBytes` truncation, `GET api/stage-log?full=true`, RBAC.
 - `service/ArgoCdServiceTest.java` — Argo CD cluster lookup, `ArgoJsonParser`, `doTestConnection`, caching, and `FLEET_ARGOCD_*` enrichment.

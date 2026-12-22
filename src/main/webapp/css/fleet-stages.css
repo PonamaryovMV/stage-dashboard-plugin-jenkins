@@ -1,8 +1,8 @@
 /* Jenkins Fleet Stages Plugin — Modular Stylesheet Entry Point */
 
-@import url('./jfs-tokens.css');
-@import url('./jfs-toolbar.css');
-@import url('./jfs-cards.css');
-@import url('./jfs-log-drawer.css');
-@import url('./jfs-tiles.css');
-@import url('./jfs-modal.css');
+@import url('./jfs-tokens.css?v=a83');
+@import url('./jfs-toolbar.css?v=a83');
+@import url('./jfs-cards.css?v=a83');
+@import url('./jfs-log-drawer.css?v=a83');
+@import url('./jfs-tiles.css?v=a83');
+@import url('./jfs-modal.css?v=a83');

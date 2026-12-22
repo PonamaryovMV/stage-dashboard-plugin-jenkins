@@ -51,8 +51,28 @@ public class FleetStagesJobAction implements Action {
         return job.getFullName();
     }
 
+    public String getJobUrl() {
+        return job.getUrl();
+    }
+
+    public boolean isCanBuild() {
+        return job.isBuildable() && job.hasPermission(Item.BUILD);
+    }
+
+    public boolean isParameterized() {
+        return job.isParameterized();
+    }
+
+    public boolean isCanConfigure() {
+        return job.hasPermission(Item.CONFIGURE);
+    }
+
     public int getDefaultRunLimit() {
         return FleetStagesActionSupport.getDefaultRunLimit();
+    }
+
+    public int getParallelCollapseThreshold() {
+        return FleetStagesActionSupport.getParallelCollapseThreshold();
     }
 
     public String getAssetVersion() {

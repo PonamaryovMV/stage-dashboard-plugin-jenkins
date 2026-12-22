@@ -2,15 +2,15 @@
  * Polling, pagination, live duration ticker, and run action requests (abort/rebuild).
  */
 
-import { applyI18nToShell, openRebuildModal, postRunAction } from './fleet-actions.js';
+import { applyI18nToShell, getJenkinsCrumb, openRebuildModal, postRunAction } from './fleet-actions.js';
 import { openCompareModal } from './fleet-compare-modal.js';
-import { renderClusterBanner, renderTagPicker, resolveAvailableTags } from './fleet-dom.js';
+import { renderClusterBanner, renderTagPicker, resolveAvailableTags, safeJenkinsUrl } from './fleet-dom.js';
 import { formatDuration } from './subway-geometry.js';
 
 export const POLL_RUNNING_MS = 5000;
 export const POLL_IDLE_MS = 15000;
 
-export function createFleetPoller({ endpoints, rootUrl, compact, runPage, dom, state, drawers, reconciler, ui }) {
+export function createFleetPoller({ endpoints, rootUrl, compact, runPage, jobMeta = {}, dom, state, drawers, reconciler, ui }) {
   function syncRunningTicker() {
     const shouldTick = state.hasRunning && !state.paused && !document.hidden && !state.jobHidden;
     if (!shouldTick) {
@@ -59,24 +59,30 @@ export function createFleetPoller({ endpoints, rootUrl, compact, runPage, dom, s
   function clearErrorBanner() {
     state.authExpired = false;
     dom.errorBanner.classList.add('jfs-hidden');
-    dom.errorBanner.classList.remove('is-auth-expired');
+    dom.errorBanner.classList.remove('is-auth-expired', 'is-empty-card');
     setRetryBtnLabel(state.i18n['btn.retry'] || 'Retry');
   }
 
   function showErrorBanner(fallbackMessage, err) {
     const authExpired = isAuthExpiredError(err);
+    const asEmptyCard = state.runsByUid.size === 0;
     state.authExpired = authExpired;
     dom.errorBanner.classList.toggle('is-auth-expired', authExpired);
+    dom.errorBanner.classList.toggle('is-empty-card', asEmptyCard);
     if (authExpired) {
       const ru = isRuLocale();
+      if (dom.errorTitle) dom.errorTitle.textContent = '';
       dom.errorText.textContent = state.i18n['error.sessionExpired']
         || (ru
           ? 'Сессия авторизации истекла. Обновите страницу, чтобы продолжить.'
           : 'Your session has expired. Reload the page to continue.');
       setRetryBtnLabel(state.i18n['btn.reloadPage'] || (ru ? 'Обновить страницу' : 'Reload page'));
     } else {
+      if (dom.errorTitle) {
+        dom.errorTitle.textContent = state.i18n['error.loadRunsTitle'] || 'Unable to load pipeline runs';
+      }
       dom.errorText.textContent = fallbackMessage;
-      setRetryBtnLabel(state.i18n['btn.retry'] || 'Retry');
+      setRetryBtnLabel(state.i18n['btn.retryNow'] || state.i18n['btn.retry'] || 'Retry now');
     }
     dom.errorBanner.classList.remove('jfs-hidden');
   }
@@ -307,5 +313,40 @@ export function createFleetPoller({ endpoints, rootUrl, compact, runPage, dom, s
     }
   }
 
-  return { syncRunningTicker, scheduleNextPoll, buildRunsUrl, fetchRuns, loadMoreRuns, triggerRunAction, stopTimers };
+  async function triggerFirstBuild(btn) {
+    if (!jobMeta || !jobMeta.jobUrl || !jobMeta.canBuild) return;
+    const targetUrl = safeJenkinsUrl(`${jobMeta.jobUrl.replace(/\/+$/, '')}/build?delay=0sec`, rootUrl);
+    if (!targetUrl) return;
+    if (jobMeta.parameterized) {
+      if (typeof window !== 'undefined' && window.location) window.location.assign(targetUrl);
+      return;
+    }
+    const lbl = btn ? (btn.querySelector('.jfs-btn-label') || btn) : null;
+    const origText = lbl ? lbl.textContent : '';
+    if (btn) btn.disabled = true;
+    if (lbl) lbl.textContent = state.i18n['action.starting'] || 'Starting…';
+    try {
+      const headers = {};
+      const crumb = await getJenkinsCrumb(rootUrl);
+      if (crumb) headers[crumb.field] = crumb.value;
+      const resp = await fetch(targetUrl, { method: 'POST', headers, credentials: 'same-origin' });
+      if (isAuthExpiredResponse(resp)) {
+        const authErr = new Error(`HTTP ${resp.status} ${resp.statusText}`.trim());
+        authErr.authExpired = true;
+        throw authErr;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`.trim());
+      await fetchRuns();
+    } catch (err) {
+      showErrorBanner(
+        `${state.i18n['error.actionFailed'] || 'Action failed'} (build): ${err.message || state.i18n['error.requestFailed'] || 'Request failed'}`,
+        err
+      );
+    } finally {
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = origText;
+    }
+  }
+
+  return { syncRunningTicker, scheduleNextPoll, buildRunsUrl, fetchRuns, loadMoreRuns, triggerRunAction, triggerFirstBuild, stopTimers };
 }

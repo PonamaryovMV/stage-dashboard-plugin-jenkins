@@ -1,33 +1,23 @@
 # Changelog
 
 Все заметные изменения в `jenkins-fleet-stages-plugin` фиксируются здесь.
-Секция `## [Unreleased]
-
-## [0.4.0-rc1] - 2026-12-21
-
-### Added
-- **Кнопки `Wrap` и `Expand`/`Collapse` в инспекторе логов (`#A56`, `#A86`):** в `fleet-log.js`, `jfs-log-drawer.css` (`.jfs-no-wrap`, `.is-expanded` до `75vh`) и `Messages*.properties` (`log.wrap`, `log.expand`, `log.collapse`) добавлены переключатели переноса строк и расширенной высоты лог-панели.
-- **Поузловые курсоры и активные шаги без вывода (`#A83`):** в `FleetStagesRestApi#doStageLog` добавлен параметр `cursors`, `StageLogService` отслеживает курсоры чтения по отдельным узлам, а `StageLogSegmentSupport` отображает активные «тихие» шаги (`sh(returnStdout: true)`, `sleep`) до появления вывода.
-
-### Changed
-- **Оптимизация больших стадий в `StageLogService` и инспекторе логов (`#A85`):** в `StageLogDto` убрано 2x дублирование `lines` при наличии `segments`, в `StageLogSegmentDto` добавлено поле `byteLength`, в `StageLogService` сокращено окно чтения (`maxBytes + 65_536`), а в `fleet-log-helpers.js` / `fleet-log.js` добавлены скользящий лимит буфера в `mergeIncrementalLogData`, ленивое копирование текста шага и debounce поиска.
-- **UX-точность ошибок и свёрнутого шума (`#A86`):** в `fleet-log.js`, `fleet-log-helpers.js` и `Messages*.properties` убрано сплошное окрашивание всех строк `FAILED`-шага, уточнён таргетинг `To error` / `Only errors`, а подпись свёрнутого шума (`log.hiddenNoiseSuffix`) обновлена на нейтральный формат (`progress/noise lines (show)`).
-
-### Fixed
-- **Live-tail при `HTTP 304`, Abort Loop и длительности `parallel`-веток (`#A83`):** `fleet-poller.js` запускает `drawers.liveTail()` при `HTTP 304 Not Modified`, `fleet-log.js` предотвращает abort loop при `full=true`, а `StageLogService` вычисляет локальные длительности внутри `parallel`-веток.
-- **Устранение моргания карточек и скачков скролла в области логов (`#A84`):** в `fleet-dom.js` (`computeRunSignature`, `stageSig`) исключён live `durationMillis` для `RUNNING`-стадий и билдов, в `fleet-reconcile.js` / `fleet-actions.js` добавлено in-place обновление длительности без пересборки карточки, в `jfs-cards.css` отключён `content-visibility: auto` при открытом логе (`.jfs-run-card:has(.jfs-log-drawer)` / `.has-open-log`), а в `fleet-log.js` реализованы инкрементальный DOM-аппенд и двухфазная виртуализация.
-
-## [0.4.0] - 2026-12-18` используется как готовый список изменений перед `git push`, PR или публикацией релиза на GitHub.
+Секция `## [Unreleased]` используется как готовый список изменений перед `git push`, PR или публикацией релиза на GitHub.
 
 ## [Unreleased]
 
-## [0.4.0-rc1] - 2026-12-21
+## [0.4.0-rc1] - 2026-12-22
 
 ### Added
+- **Осмысленные Empty States с контекстными кнопками выхода из тупика (`#A89`):** в `FleetStagesJobAction` (`getJobUrl`, `isCanBuild`, `isParameterized`, `isCanConfigure`), `jobMain.jelly` / `index.jelly`, `fleet-app.js`, `fleet-dom.js` (`renderEmptyState`), `fleet-reconcile.js`, `fleet-poller.js` (`triggerFirstBuild`, `.jfs-error.is-empty-card`), `fleet-controls.js`, `jfs-cards.css` и `Messages*.properties` реализованы 4 контекстных состояния пустого экрана (активные фильтры с кнопками сброса/снятия статуса/поиска/`My Runs`/`Hide Queued`, позитивный экран `FAILED = 0`, страница пайплайна без сборок с запуском первого билда и ссылкой на настройки, а также карточка сетевой ошибки с `[Повторить сейчас]`); добавлен `test-js/empty-states.test.mjs` (4 теста).
+- **Индикация времени ожидания агента или блокировки (`⏳ Wait / Lock Badge`) (`#A87`):** добавлены `StageWaitExtractor` (+ `StageWaitExtractorTest`), поля `pauseMillis`/`waitReason`/`waitTarget`/`waiting` в `StageNodeDto` (`StageTreeExtractor`, `StageNodeSupport`), а также пунктирный участок с бейджем `⏳`/`🔒` и чистым временем работы в Subway (`subway-geometry.js`, `subway-renderer.js`), Timeline и Tiles.
+- **Умная группировка сверхшироких `parallel`-блоков (`#A76`):** добавлен параметр `parallelCollapseThreshold` (по умолчанию `6`, `0` отключает) в `FleetStagesConfiguration` (+ `FleetStagesConfigurationTest`, `config.jelly`, `help-parallelCollapseThreshold*.html`, `data-parallel-threshold`), а в `subway-geometry.js` (`buildHubTrackDescriptors`, `isParallelGroupExpanded`) и `subway-renderer.js` `FAILED`/`UNSTABLE`/`ABORTED`/`RUNNING` ветки остаются видимыми, а `SUCCESS`/`SKIPPED` сворачиваются в кликабельную пилюлю `.jfs-parallel-summary`.
+- **Редизайн левой панели карточки запуска Bento C, автор запуска и `environment`/`withEnv` (`#A82`, `#A83`, `#A84`):** в `fleet-dom.js`, `jfs-cards.css`, `jfs-tokens.css`, `jfs-tiles.css` и `Messages*.properties` реализована карточка Bento C (3-штриховой корешок статуса, 3 Bento-секции, `FLEET_GIT_BRANCH_URL`/`FLEET_GIT_COMMIT_URL` со строгой `http`/`https` валидацией, Hero-время и кликабельный JUnit-бар, явный `Агент: <name>`), в `RunMetadataExtractor` / `RunGraphDto` / `StageTreeExtractor` / `QueueRunCollector` добавлено чистое извлечение `buildUser` (`FLEET_BUILD_USER`/`BUILD_USER`/`BUILD_USER_ID` + рекурсивный `Cause.UserIdCause`) и разбор `withEnv` / Declarative `environment { ... }` для `FLEET_GIT_*`, `FLEET_TAG_*`, `FLEET_ARGOCD_*` и `BUILD_USER`.
+- **Расширенные интеграционные DOM-тесты модалок, Tiles и Bento C (`#A67`):** в `test-js/fleet-modals-tiles.test.mjs` добавлены 4 end-to-end теста через `createApp()` + `mock-dom`: параметризованная модалка `Rebuild` (`fleet-rebuild-modal.js`), открытие и переключение режимов модалки `Compare` с кнопки карточки (`fleet-compare-modal.js`), переключение режима `Tiles` с кликом по стадии и открытием лог-дровера, а также переход Bento C карточки из `RUNNING` в `ABORTED` по кнопке `Stop`.
 - **Кнопки `Wrap` и `Expand`/`Collapse` в инспекторе логов (`#A56`, `#A86`):** в `fleet-log.js`, `jfs-log-drawer.css` (`.jfs-no-wrap`, `.is-expanded` до `75vh`) и `Messages*.properties` (`log.wrap`, `log.expand`, `log.collapse`) добавлены переключатели переноса строк и расширенной высоты лог-панели.
 - **Поузловые курсоры и активные шаги без вывода (`#A83`):** в `FleetStagesRestApi#doStageLog` добавлен параметр `cursors`, `StageLogService` отслеживает курсоры чтения по отдельным узлам, а `StageLogSegmentSupport` отображает активные «тихие» шаги (`sh(returnStdout: true)`, `sleep`) до появления вывода.
 
 ### Changed
+- **Нейтральный fallback иконки для стадий и hub-узлов (`#A88`):** в `StageIconMatcher#matchIcon`, `subway-renderer.js` и `icon-pack-c.js` (`renderHubNode`) fallback-иконка для hub-узлов без совпадения с правилами изменена с `"argo"` на нейтральный `"default"` (обновлён `StageIconMatcherTest`).
 - **Оптимизация больших стадий в `StageLogService` и инспекторе логов (`#A85`):** в `StageLogDto` убрано 2x дублирование `lines` при наличии `segments`, в `StageLogSegmentDto` добавлено поле `byteLength`, в `StageLogService` сокращено окно чтения (`maxBytes + 65_536`), а в `fleet-log-helpers.js` / `fleet-log.js` добавлены скользящий лимит буфера в `mergeIncrementalLogData`, ленивое копирование текста шага и debounce поиска.
 - **UX-точность ошибок и свёрнутого шума (`#A86`):** в `fleet-log.js`, `fleet-log-helpers.js` и `Messages*.properties` убрано сплошное окрашивание всех строк `FAILED`-шага, уточнён таргетинг `To error` / `Only errors`, а подпись свёрнутого шума (`log.hiddenNoiseSuffix`) обновлена на нейтральный формат (`progress/noise lines (show)`).
 

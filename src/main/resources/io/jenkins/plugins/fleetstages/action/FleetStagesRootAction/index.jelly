@@ -11,7 +11,8 @@
                  data-api-runs="api/runs"
                  data-root-url="${rootURL}"
                  data-title="${it.displayName}"
-                 data-limit="${it.defaultRunLimit}">
+                 data-limit="${it.defaultRunLimit}"
+                 data-parallel-threshold="${it.parallelCollapseThreshold}">
                 <div class="jfs-loading">Loading Fleet Stages...</div>
             </div>
             <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js?v=${it.assetVersion}"></script>

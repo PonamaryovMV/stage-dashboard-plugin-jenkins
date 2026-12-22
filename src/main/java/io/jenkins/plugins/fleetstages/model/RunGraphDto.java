@@ -29,8 +29,11 @@ public class RunGraphDto {
     private int changesCount;
     private String nodeName;
     private String causeSummary;
+    private String buildUser;
     private String gitBranch;
     private String gitCommitShort;
+    private String gitBranchUrl;
+    private String gitCommitUrl;
     private int testTotal;
     private int testFailed;
     private int testSkipped;
@@ -119,11 +122,20 @@ public class RunGraphDto {
     public String getCauseSummary() { return causeSummary; }
     public void setCauseSummary(String causeSummary) { this.causeSummary = causeSummary; }
 
+    public String getBuildUser() { return buildUser; }
+    public void setBuildUser(String buildUser) { this.buildUser = buildUser; }
+
     public String getGitBranch() { return gitBranch; }
     public void setGitBranch(String gitBranch) { this.gitBranch = gitBranch; }
 
     public String getGitCommitShort() { return gitCommitShort; }
     public void setGitCommitShort(String gitCommitShort) { this.gitCommitShort = gitCommitShort; }
+
+    public String getGitBranchUrl() { return gitBranchUrl; }
+    public void setGitBranchUrl(String gitBranchUrl) { this.gitBranchUrl = gitBranchUrl; }
+
+    public String getGitCommitUrl() { return gitCommitUrl; }
+    public void setGitCommitUrl(String gitCommitUrl) { this.gitCommitUrl = gitCommitUrl; }
 
     public int getTestTotal() { return testTotal; }
     public int getTestFailed() { return testFailed; }
@@ -230,8 +242,11 @@ public class RunGraphDto {
                 status, building, startTimeMillis, durationMillis, sharedLibVersion, changesCount, stages);
         copy.setNodeName(nodeName);
         copy.setCauseSummary(causeSummary);
+        copy.setBuildUser(buildUser);
         copy.setGitBranch(gitBranch);
         copy.setGitCommitShort(gitCommitShort);
+        copy.setGitBranchUrl(gitBranchUrl);
+        copy.setGitCommitUrl(gitCommitUrl);
         copy.setTestSummary(testTotal, testFailed, testSkipped);
         copy.setQueued(queued);
         copy.setQueueId(queueId);
@@ -267,8 +282,17 @@ public class RunGraphDto {
         obj.put("changesCount", changesCount);
         obj.put("nodeName", orNull(nodeName));
         obj.put("causeSummary", orNull(causeSummary));
+        if (buildUser != null) {
+            obj.put("buildUser", buildUser);
+        }
         obj.put("gitBranch", orNull(gitBranch));
         obj.put("gitCommitShort", orNull(gitCommitShort));
+        if (gitBranchUrl != null) {
+            obj.put("gitBranchUrl", gitBranchUrl);
+        }
+        if (gitCommitUrl != null) {
+            obj.put("gitCommitUrl", gitCommitUrl);
+        }
         if (testTotal > 0) {
             JSONObject testObj = new JSONObject();
             testObj.put("total", testTotal);

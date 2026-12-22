@@ -5,7 +5,7 @@
  */
 
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
-import { formatDownstreamLabel, formatDuration } from './subway-geometry.js';
+import { formatDownstreamLabel, formatDuration, hasWaitBadge, formatWaitTooltip } from './subway-geometry.js';
 
 function resolveOriginMs(run, stages) {
   const runStart = Number(run && run.startTimeMillis) || 0;
@@ -120,7 +120,11 @@ function appendStageGanttRows(run, st, fallbackStart, originMs, depth, rows, saf
     jobFullName: run.jobFullName || '',
     buildNumber: run.buildNumber ?? '',
     errorSummary: st.errorSummary || '',
-    nodeName: st.nodeName || ''
+    nodeName: st.nodeName || '',
+    pauseMillis: Number(st.pauseMillis) || 0,
+    waitReason: st.waitReason || null,
+    waitTarget: st.waitTarget || null,
+    waiting: Boolean(st.waiting)
   });
   for (const cr of childRows) rows.push(cr);
   return stageStart + effectiveDur;
@@ -187,7 +191,8 @@ export function renderTimelineSvg(run, safeUrlResolver) {
     const labelCol = (st === 'FAILED' || st === 'ABORTED' || st === 'UNSTABLE') ? col
       : isDs ? 'var(--jfs-primary)' : isChild ? 'var(--jfs-muted)' : 'var(--jfs-fg)';
     const durText = formatDuration(r.durMs);
-    const tip = [r.label, st, durText, r.nodeName ? `node: ${r.nodeName}` : '', r.errorSummary || ''].filter(Boolean).join(' · ');
+    const waitTip = hasWaitBadge(r) ? formatWaitTooltip(r) : '';
+    const tip = [r.label, st, durText, waitTip, r.nodeName ? `node: ${r.nodeName}` : '', r.errorSummary || ''].filter(Boolean).join(' · ');
 
     const labelX = 8 + Math.min(3, r.depth || (isChild ? 1 : 0)) * 12;
     let rowContent = `<rect x="0" y="${y}" width="${svgW}" height="${rowH}" rx="4" fill="transparent"/>`
@@ -198,7 +203,12 @@ export function renderTimelineSvg(run, safeUrlResolver) {
     } else {
       const dash = isDs ? ' stroke="var(--jfs-primary)" stroke-width="1.2" stroke-dasharray="4 2"' : '';
       const cls = st === 'RUNNING' ? ' class="jfs-rail-running"' : '';
-      rowContent += `<rect x="${barX}" y="${y + 5}" width="${barW}" height="18" rx="5" fill="${col}" fill-opacity="${r.critical ? '0.85' : '0.45'}"${dash}${cls}/>
+      const waitFrac = (hasWaitBadge(r) && r.durMs > 0) ? Math.min(1, (Number(r.pauseMillis) || 0) / r.durMs) : 0;
+      const waitW = waitFrac > 0 ? Math.min(barW, Math.max(4, Math.round(barW * waitFrac))) : 0;
+      const waitRect = waitW > 0
+        ? `<rect x="${barX}" y="${y + 5}" width="${waitW}" height="18" rx="4" fill="var(--jfs-warn)" fill-opacity="0.72" stroke="var(--jfs-warn)" stroke-width="1" stroke-dasharray="3 2"/>`
+        : '';
+      rowContent += `<rect x="${barX}" y="${y + 5}" width="${barW}" height="18" rx="5" fill="${col}" fill-opacity="${r.critical ? '0.85' : '0.45'}"${dash}${cls}/>${waitRect}
         <text x="${barX + barW + 8}" y="${y + 18}" fill="${r.critical ? col : 'var(--jfs-muted)'}" font-size="10.5" class="jfs-tabular" font-family="var(--jfs-font-mono)" font-weight="${r.critical ? '700' : '500'}">${escapeXml(durText)}${r.critical ? ' ★' : ''}</text>`;
     }
 

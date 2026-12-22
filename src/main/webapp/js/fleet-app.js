@@ -24,7 +24,18 @@ export function createApp(options = {}) {
   const compact = root.dataset.compact === 'true';
   const runPage = root.dataset.runPage === 'true';
   const jobFullName = root.dataset.jobFullName || '';
+  const jobMeta = {
+    jobFullName,
+    jobUrl: root.dataset.jobUrl || '',
+    canBuild: root.dataset.canBuild === 'true',
+    parameterized: root.dataset.jobParameterized === 'true',
+    canConfigure: root.dataset.canConfigure === 'true'
+  };
   const defaultLimit = clampRunLimit(root.dataset.limit) || 5;
+  const rawThreshold = root.dataset.parallelThreshold;
+  const parallelThreshold = (rawThreshold !== undefined && rawThreshold !== '' && Number.isFinite(Number(rawThreshold)))
+    ? Math.max(0, Math.min(100, Math.round(Number(rawThreshold))))
+    : 6;
   const initFilters = compact
     ? { tagTokens: [], tagMode: 'or', mine: false, latestPerJob: false, hideQueued: null, status: '', q: '', limit: null }
     : readUrlFilters();
@@ -81,6 +92,7 @@ export function createApp(options = {}) {
     hubOverrides: new Map(),
     viewModes: new Map(),
     hubMode: 'auto',
+    parallelThreshold,
     zoom: 1,
     pollTimer: null,
     tickerTimer: null,
@@ -93,12 +105,12 @@ export function createApp(options = {}) {
 
   let poller;
   const reconciler = createRunsReconciler({
-    rootUrl, runPage, dom, state, drawers,
+    rootUrl, runPage, jobMeta, dom, state, drawers,
     onTriggerAction: (btn) => poller.triggerRunAction(btn)
   });
   const ui = {};
   poller = createFleetPoller({
-    endpoints, rootUrl, compact, runPage, dom, state, drawers, reconciler, ui
+    endpoints, rootUrl, compact, runPage, jobMeta, dom, state, drawers, reconciler, ui
   });
   const controls = createFleetControls({
     root, compact, runPage, jobFullName, defaultLimit, endpoints, rootUrl, dom, state, drawers, reconciler, poller

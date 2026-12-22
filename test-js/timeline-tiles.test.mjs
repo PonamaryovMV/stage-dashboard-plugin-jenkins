@@ -64,3 +64,33 @@ test('renderTilesHtml emits data-job/data-build attrs (#A1) and valid Argo CD li
   assert.ok(html.includes('href="https://argocd.example.com/applications/orders-app"'));
   assert.equal(html.includes('<button[^>]*>[^]*<a class="jfs-tile-argo"'), false);
 });
+
+test('renderTimelineSvg and renderTilesHtml display Wait/Lock metadata (#A87)', () => {
+  const waitRun = {
+    uid: 'fp/app#11',
+    jobFullName: 'fp/app',
+    buildNumber: 11,
+    status: 'SUCCESS',
+    startTimeMillis: 1000,
+    durationMillis: 180_000,
+    stages: [
+      {
+        nodeId: 'st-w',
+        name: 'Deploy',
+        status: 'SUCCESS',
+        startTimeMillis: 1000,
+        durationMillis: 180_000,
+        pauseMillis: 120_000,
+        waitReason: 'lock',
+        waitTarget: 'prod-stand'
+      }
+    ]
+  };
+  const timeline = renderTimelineSvg(waitRun, safeUrl);
+  assert.ok(timeline.includes('Waiting for lock (prod-stand): 2m'));
+  assert.ok(timeline.includes('var(--jfs-warn)'));
+
+  const tiles = renderTilesHtml(waitRun, safeUrl);
+  assert.ok(tiles.includes('jfs-tile-wait'));
+  assert.ok(tiles.includes('🔒 2m · prod-stand'));
+});

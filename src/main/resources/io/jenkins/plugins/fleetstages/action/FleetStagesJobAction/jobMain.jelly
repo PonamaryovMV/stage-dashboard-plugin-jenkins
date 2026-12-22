@@ -9,8 +9,13 @@
                  data-root-url="${rootURL}"
                  data-title="Fleet Stages"
                  data-job-full-name="${it.jobFullName}"
+                 data-job-url="${it.jobUrl}"
+                 data-can-build="${it.canBuild}"
+                 data-job-parameterized="${it.parameterized}"
+                 data-can-configure="${it.canConfigure}"
                  data-compact="true"
-                 data-limit="${it.defaultRunLimit}">
+                 data-limit="${it.defaultRunLimit}"
+                 data-parallel-threshold="${it.parallelCollapseThreshold}">
                 <div class="jfs-loading">Loading Fleet Stages...</div>
             </div>
             <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js?v=${it.assetVersion}"></script>

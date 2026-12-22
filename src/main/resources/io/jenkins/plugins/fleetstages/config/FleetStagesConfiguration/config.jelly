@@ -23,6 +23,9 @@
         <f:entry title="Enable Mass Failure Clustering Banner" field="enableFailureClustering">
             <f:checkbox default="true"/>
         </f:entry>
+        <f:entry title="Parallel Branches Collapse Threshold" field="parallelCollapseThreshold">
+            <f:number default="6"/>
+        </f:entry>
         <f:entry title="Stage Icon Mapping Rules">
             <details class="jfs-icon-rules-details">
                 <summary>

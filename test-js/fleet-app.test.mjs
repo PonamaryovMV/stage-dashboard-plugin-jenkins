@@ -381,3 +381,53 @@ test('fleet-app integration: HTTP 403 shows friendly session-expired banner, sto
     env.cleanup();
   }
 });
+
+test('fleet-app integration: clicking .jfs-parallel-summary toggles wide parallel branches in-place', async () => {
+  const env = installMockDom({ dataset: { parallelThreshold: '4' } });
+  let app;
+  try {
+    const branches = Array.from({ length: 6 }, (_, idx) => ({
+      name: `svc-${idx + 1}`,
+      status: idx === 0 ? 'FAILED' : 'SUCCESS',
+      durationMillis: 800,
+      stages: [{ nodeId: `b-${idx}`, name: `svc-${idx + 1}`, status: idx === 0 ? 'FAILED' : 'SUCCESS', durationMillis: 800 }]
+    }));
+    const wideRun = makeRun({
+      status: 'FAILED',
+      stages: [{
+        nodeId: '50',
+        name: 'Fanout',
+        status: 'FAILED',
+        durationMillis: 2000,
+        parallelBranches: branches
+      }]
+    });
+    createFetchMock((url) => {
+      if (url.includes('/presets')) return { presets: [] };
+      if (url.includes('/api/runs')) {
+        return { rev: 1, hasMore: false, hasRunning: false, runs: [wideRun], clusters: [] };
+      }
+      return {};
+    });
+
+    app = createApp();
+    await flushMicrotasks();
+
+    assert.equal(app.state.parallelThreshold, 4);
+    const card = app.dom.runsContainer.querySelector('[data-run-uid="fp/app#10"]');
+    const summaryEl = card.querySelector('.jfs-parallel-summary');
+    assert.ok(summaryEl, 'Wide parallel block should render summary pill');
+    assert.equal(summaryEl.getAttribute('aria-expanded'), 'false');
+    assert.equal(card.innerHTML.includes('data-stage-name="svc-6"'), false);
+
+    summaryEl.click();
+    assert.equal(app.dom.runsContainer.querySelector('[data-run-uid="fp/app#10"]'), card, 'Card element must stay mounted');
+    const expandedSummary = card.querySelector('.jfs-parallel-summary');
+    assert.ok(expandedSummary);
+    assert.equal(expandedSummary.getAttribute('aria-expanded'), 'true');
+    assert.equal(card.innerHTML.includes('data-stage-name="svc-6"'), true);
+  } finally {
+    if (app) app.destroy();
+    env.cleanup();
+  }
+});

@@ -66,7 +66,7 @@ test('#A46: buildGanttRows uses real startTimeMillis with gaps and falls back wh
   assert.match(svg, /e2e/);
 });
 
-test('#A52: buildRunCardElement renders JUnit test badges and computeRunSignature tracks testSummary', () => {
+test('#A52/#A82: buildRunCardElement renders JUnit proportional bar, git links, console link, and spine', () => {
   const dom = installMockDom();
   try {
     const okRun = {
@@ -77,6 +77,10 @@ test('#A52: buildRunCardElement renders JUnit test badges and computeRunSignatur
       buildUrl: '/job/demo/job/svc/12/',
       status: 'SUCCESS',
       durationMillis: 5000,
+      gitBranch: 'main',
+      gitBranchUrl: 'https://github.com/org/repo/tree/main',
+      gitCommitShort: 'abc1234',
+      gitCommitUrl: 'javascript:alert(1)',
       testSummary: { total: 142, failed: 0, skipped: 2, passed: 140 },
       stages: []
     };
@@ -90,23 +94,66 @@ test('#A52: buildRunCardElement renders JUnit test badges and computeRunSignatur
 
     const sig1 = computeRunSignature(okRun, new Map());
     const sig2 = computeRunSignature({ ...okRun, testSummary: { total: 142, failed: 1, skipped: 2 } }, new Map());
+    const sig3 = computeRunSignature({ ...okRun, gitBranchUrl: 'https://github.com/org/repo/tree/dev' }, new Map());
     assert.notEqual(sig1, sig2);
+    assert.notEqual(sig1, sig3);
 
     const okCard = buildRunCardElement(okRun, new Map(), '', 'auto', 'subway', {
-      'tests.label': 'Тесты', 'tests.passed': 'пройдено', 'tests.failed': 'упало', 'tests.skipped': 'пропущено'
+      'tests.label': 'Тесты', 'tests.junitLabel': 'JUnit тесты',
+      'tests.passed': 'пройдено', 'tests.failed': 'упало', 'tests.skipped': 'пропущено',
+      'run.consoleTip': 'Вывод консоли'
     });
+    assert.ok(okCard.querySelector('.jfs-spine[data-status="SUCCESS"]'));
+    const bLink = okCard.querySelector('.jfs-build-link');
+    assert.equal(bLink.href, '/job/demo/job/svc/12/console');
+    assert.equal(bLink.dataset.tip, 'Вывод консоли');
+    const branchEl = okCard.querySelector('.jfs-git-branch');
+    assert.equal(branchEl.tagName, 'A');
+    assert.equal(branchEl.href, 'https://github.com/org/repo/tree/main');
+    const shaEl = okCard.querySelector('.jfs-git-sha');
+    assert.equal(shaEl.tagName, 'SPAN', 'unsafe javascript: gitCommitUrl must fall back to span');
+    assert.equal(okCard.querySelector('.jfs-user-name'), null, 'non-user upstream cause must not render as build user');
+
     const okBadge = okCard.querySelector('.jfs-test-badge');
     assert.ok(okBadge);
     assert.equal(okBadge.classList.contains('is-ok'), true);
-    assert.equal(okBadge.textContent, '✓ 142');
+    assert.equal(okBadge.classList.contains('jfs-junit-box'), true);
+    assert.match(okBadge.textContent, /JUnit тесты/);
+    assert.match(okBadge.textContent, /140✓/);
+    assert.match(okBadge.textContent, /2⏭/);
     assert.equal(okBadge.href, '/job/demo/job/svc/12/testReport/');
     assert.match(okBadge.dataset.tip, /Тесты: 140 пройдено, 0 упало, 2 пропущено/);
+    assert.ok(okBadge.querySelector('.jfs-junit-bar-pass'));
+    assert.equal(okBadge.querySelector('.jfs-junit-bar-fail'), null);
 
     const failCard = buildRunCardElement(failRun, new Map(), '');
     const failBadge = failCard.querySelector('.jfs-test-badge');
     assert.ok(failBadge);
     assert.equal(failBadge.classList.contains('is-fail'), true);
-    assert.equal(failBadge.textContent, '✕ 3 / 142');
+    assert.match(failBadge.textContent, /138✓/);
+    assert.match(failBadge.textContent, /3✕/);
+    assert.match(failBadge.textContent, /1⏭/);
+    assert.ok(failBadge.querySelector('.jfs-junit-bar-fail'));
+
+    // #A83: buildUser, Agent label, 4-button 2x2 grid, and signature tracking
+    const userSig1 = computeRunSignature(okRun, new Map());
+    const userSig2 = computeRunSignature({ ...okRun, buildUser: 'Jenkins Admin' }, new Map());
+    assert.notEqual(userSig1, userSig2);
+
+    const richCard = buildRunCardElement({
+      ...okRun,
+      buildUser: 'Jenkins Admin',
+      causeSummary: 'Started by upstream project "fleet-demo/fp-payments/demo-parent-pipe1" build number 3',
+      nodeName: 'default-2w6nr',
+      tags: { env: 'stage' },
+      canAbort: true,
+      canRebuild: true
+    }, new Map(), '', 'auto', 'subway', { 'run.agentLabel': 'Агент' });
+    assert.equal(richCard.querySelector('.jfs-user-name')?.textContent, 'Jenkins Admin');
+    assert.doesNotMatch(richCard.textContent, /Started by upstream/);
+    assert.match(richCard.querySelector('.jfs-agent-row')?.textContent || '', /Агент:\s*default-2w6nr/);
+    assert.equal(richCard.querySelector('.jfs-tags-row')?.textContent.includes('default-2w6nr'), false);
+    assert.equal(richCard.querySelector('.jfs-actions-grid')?.dataset.count, '4');
   } finally {
     dom.cleanup();
   }

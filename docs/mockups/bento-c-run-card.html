@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Референс-макет карточки запуска (#A82): Bento C + #7 + Hero-время + JUnit-бар (Вариант C)</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --card: #f8fafc;
+      --border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #64748b;
+      --secondary: #f1f5f9;
+      --link: #0b6aa2;
+      --primary: #0b6aa2;
+      --ok: #1ea64b;
+      --warn: #ea8b00;
+      --err: #d92d20;
+      --amber-text: #9a5b00;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #16181d;
+        --card: #1e222a;
+        --border: rgba(255, 255, 255, 0.14);
+        --fg: #e6edf3;
+        --muted: #9da7b3;
+        --secondary: rgba(255, 255, 255, 0.07);
+        --link: #58a6ff;
+        --primary: #3b82f6;
+        --amber-text: #fbbf24;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; background: var(--bg); color: var(--fg);
+      font-family: var(--sans); font-size: 13px; line-height: 1.4;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .head h1 { margin: 0; font-size: 16px; }
+    .head p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+    .tabs { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+    .tab { border: none; background: transparent; color: var(--muted); padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .tab.active { background: var(--primary); color: #fff; }
+
+    /* Target Run Card Layout (#A82) */
+    .jfs-run-card {
+      border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+      display: flex; align-items: stretch; overflow: hidden;
+    }
+    /* #7 Segmented 3-dash status spine */
+    .jfs-spine { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 12px 8px; flex-shrink: 0; }
+    .jfs-spine-seg { width: 4px; border-radius: 999px; }
+    .jfs-spine-seg.s1 { flex: 1; }
+    .jfs-spine-seg.s2 { flex: 1.4; opacity: 0.55; }
+    .jfs-spine-seg.s3 { flex: 1; opacity: 0.25; }
+
+    /* Left Bento Panel (3 sections) */
+    .jfs-run-meta { width: 252px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .jfs-bento-box {
+      border: 1px solid var(--border); border-radius: 8px; background: var(--card);
+      padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .jfs-row-between { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+    .jfs-title-main { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .jfs-app-link { font-weight: 600; font-size: 14px; color: var(--link); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .jfs-build-link { font-family: var(--mono); font-size: 12px; color: var(--muted); flex-shrink: 0; }
+    .jfs-status-pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; border: 1px solid transparent; flex-shrink: 0;
+    }
+    .jfs-git-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding-top: 6px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 11.5px;
+    }
+    .jfs-git-branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .jfs-git-sha { color: var(--muted); flex-shrink: 0; }
+
+    /* Section 2: Hero duration + JUnit proportional bar + tags */
+    .jfs-hero-dur { font-size: 18px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+    .jfs-sub { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .jfs-junit-box {
+      display: block; text-decoration: none; color: inherit;
+      background: var(--secondary); border-radius: 6px; padding: 6px 8px;
+    }
+    .jfs-junit-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; margin-bottom: 5px; }
+    .jfs-junit-bar { height: 6px; border-radius: 999px; background: var(--card); overflow: hidden; display: flex; }
+    .jfs-tags-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .jfs-tag-chip {
+      padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--secondary);
+      font-size: 11px; line-height: 1.2;
+    }
+    .jfs-tag-chip span { color: var(--muted); }
+
+    /* Section 3: Controls */
+    .jfs-view-switch { display: grid; grid-template-columns: 1fr 1fr; padding: 2px; border-radius: 6px; background: var(--secondary); }
+    .jfs-view-btn { border: none; background: transparent; color: var(--muted); padding: 4px 6px; border-radius: 5px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+    .jfs-view-btn.active { background: var(--card); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+    .jfs-actions-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(62px, 1fr)); gap: 4px; }
+    .jfs-btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--fg); border-radius: 6px;
+      padding: 4px 6px; font-size: 11.5px; font-weight: 600; text-align: center; cursor: pointer;
+    }
+
+    .jfs-graph-wrap { flex: 1; min-width: 0; border-left: 1px solid var(--border); padding: 16px; display: flex; align-items: center; color: var(--muted); font-size: 12px; }
+    @media (max-width: 640px) {
+      .jfs-run-card { flex-direction: column; }
+      .jfs-spine { display: none; }
+      .jfs-run-meta { width: 100%; }
+      .jfs-graph-wrap { border-left: none; border-top: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <div>
+        <h1>Референс карточки запуска (#A82): Bento C + #7 + Hero-время + JUnit-бар</h1>
+        <p>Утверждённый макет: без <code>run.fp</code> и без <code>sharedLibVersion</code> в шапке, с сегментным корешком (3 штриха), крупным временем и полосой «JUnit тесты».</p>
+      </div>
+      <div class="tabs">
+        <button class="tab active" data-s="unstable">UNSTABLE (полная)</button>
+        <button class="tab" data-s="running">RUNNING (+ Stop)</button>
+        <button class="tab" data-s="minimal">Минимальная (#38)</button>
+      </div>
+    </div>
+    <div id="mount"></div>
+  </div>
+
+  <script>
+    const DATA = {
+      unstable: {
+        app: 'checkout-svc', build: '#142', status: 'UNSTABLE', color: 'var(--warn)', textColor: 'var(--amber-text)',
+        branch: 'feature/oauth-pkce', sha: '8f3a91c', dur: '2m 18s', start: '15:11', cause: 'Jenkins Admin',
+        agent: 'k8s-runner-07', tests: { total: 148, failed: 2, skipped: 1 },
+        tags: [['env', 'stage'], ['team', 'billing']], canStop: false
+      },
+      running: {
+        app: 'order-api', build: '#89', status: 'RUNNING', color: 'var(--primary)', textColor: 'var(--primary)',
+        branch: 'main', sha: '4d1e09b', dur: '1m 24s…', start: '15:14', cause: 'GitHub Push',
+        agent: 'k8s-runner-02', tests: null,
+        tags: [['env', 'prod'], ['canary', 'true']], canStop: true
+      },
+      minimal: {
+        app: 'test', build: '#38', status: 'SUCCESS', color: 'var(--ok)', textColor: 'var(--ok)',
+        branch: '', sha: '', dur: '35s', start: '15:11', cause: 'Started by user Jenkins Admin',
+        agent: '', tests: null, tags: [], canStop: false
+      }
+    };
+
+    function render(key) {
+      const d = DATA[key];
+      const passed = d.tests ? Math.max(0, d.tests.total - d.tests.failed - d.tests.skipped) : 0;
+      const passPct = d.tests ? Math.round((passed / d.tests.total) * 100) : 0;
+      const failPct = d.tests && d.tests.failed > 0 ? Math.max(4, Math.round((d.tests.failed / d.tests.total) * 100)) : 0;
+
+      document.getElementById('mount').innerHTML = `
+        <article class="jfs-run-card">
+          <div class="jfs-spine">
+            <div class="jfs-spine-seg s1" style="background:${d.color}"></div>
+            <div class="jfs-spine-seg s2" style="background:${d.color}"></div>
+            <div class="jfs-spine-seg s3" style="background:${d.color}"></div>
+          </div>
+          <div class="jfs-run-meta">
+            <div class="jfs-bento-box">
+              <div class="jfs-row-between">
+                <div class="jfs-title-main">
+                  <a class="jfs-app-link" href="#job" onclick="return false">${d.app}</a>
+                  <span class="jfs-build-link">${d.build}</span>
+                </div>
+                <span class="jfs-status-pill" style="color:${d.textColor}; border-color: color-mix(in srgb, ${d.color} 45%, var(--border)); background: color-mix(in srgb, ${d.color} 14%, transparent)">${d.status}</span>
+              </div>
+              ${d.branch ? `<div class="jfs-git-row"><span class="jfs-git-branch">⎇ ${d.branch}</span><span class="jfs-git-sha">@ ${d.sha}</span></div>` : ''}
+            </div>
+
+            <div class="jfs-bento-box">
+              <div class="jfs-row-between" style="align-items:baseline">
+                <div class="jfs-hero-dur" style="${d.status === 'RUNNING' ? 'color:var(--primary)' : ''}">${d.dur}</div>
+                <div class="jfs-sub">${d.start} · ${d.cause.replace('Started by user ', '')}</div>
+              </div>
+              ${d.tests ? `
+                <a class="jfs-junit-box" href="#testReport" onclick="return false">
+                  <div class="jfs-junit-head">
+                    <strong>JUnit тесты</strong>
+                    <span style="font-family:var(--mono)">
+                      <span style="color:var(--ok)">${passed}✓</span>
+                      ${d.tests.failed ? `<span style="color:var(--err);font-weight:700"> ${d.tests.failed}✕</span>` : ''}
+                      ${d.tests.skipped ? `<span style="color:var(--muted)"> ${d.tests.skipped}⏭</span>` : ''}
+                    </span>
+                  </div>
+                  <div class="jfs-junit-bar">
+                    <div style="width:${passPct}%; background:var(--ok)"></div>
+                    ${failPct ? `<div style="width:${failPct}%; background:var(--err)"></div>` : ''}
+                  </div>
+                </a>` : ''}
+              ${(d.agent || d.tags.length) ? `
+                <div class="jfs-tags-row">
+                  ${d.agent ? `<span class="jfs-sub" style="font-family:var(--mono)">${d.agent}</span>` : ''}
+                  ${d.tags.map(([k, v]) => `<span class="jfs-tag-chip"><span>${k}:</span> ${v}</span>`).join('')}
+                </div>` : ''}
+            </div>
+
+            <div class="jfs-view-switch">
+              <button class="jfs-view-btn active" type="button">Subway</button>
+              <button class="jfs-view-btn" type="button">Timeline</button>
+            </div>
+            <div class="jfs-actions-grid">
+              ${d.canStop ? `<button class="jfs-btn" style="color:var(--err);border-color:var(--err)" type="button">■ Stop</button>` : ''}
+              <button class="jfs-btn" type="button">↻ Build</button>
+              <button class="jfs-btn" style="color:var(--link)" type="button">✎ Replay</button>
+              <button class="jfs-btn" type="button">⇄ Diff</button>
+            </div>
+          </div>
+          <div class="jfs-graph-wrap">Subway / Timeline SVG граф стадий</div>
+        </article>
+      `;
+    }
+
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
+        render(btn.dataset.s);
+      });
+    });
+    render('unstable');
+  </script>
+</body>
+</html>

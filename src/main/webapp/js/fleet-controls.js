@@ -324,6 +324,8 @@ export function createFleetControls({
       state.tagSearch = '';
       state.mine = false;
       state.latestPerJob = false;
+      state.hideQueued = false;
+      writeHideQueuedPref(false);
       state.q = '';
       if (dom.tagSearchInput) dom.tagSearchInput.value = '';
       dom.searchInput.value = '';
@@ -332,8 +334,37 @@ export function createFleetControls({
       renderTagPicker(dom, state);
       updateMineUi();
       updateLatestUi();
+      updateHideQueuedUi();
       setStatusFilter('');
       onFiltersChanged();
+    });
+    dom.emptyBox.addEventListener('click', (e) => {
+      const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-empty-action]') : null;
+      if (!btn) return;
+      const action = btn.dataset.emptyAction;
+      if (action === 'clear-status') {
+        setStatusFilter('');
+        onFiltersChanged();
+      } else if (action === 'clear-search') {
+        state.q = '';
+        dom.searchInput.value = '';
+        dom.presetSelect.value = '';
+        dom.presetDelBtn.classList.add('jfs-hidden');
+        onFiltersChanged();
+      } else if (action === 'clear-mine') {
+        state.mine = false;
+        updateMineUi();
+        onFiltersChanged();
+      } else if (action === 'show-queued') {
+        state.hideQueued = false;
+        writeHideQueuedPref(false);
+        updateHideQueuedUi();
+        onFiltersChanged();
+      } else if (action === 'refresh') {
+        poller.fetchRuns();
+      } else if (action === 'start-build') {
+        poller.triggerFirstBuild(btn);
+      }
     });
 
     dom.runsContainer.addEventListener('click', (e) => reconciler.handleActivate(e.target));

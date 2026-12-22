@@ -149,8 +149,8 @@ public final class StageIconMatcher {
                 }
             }
         }
-        if (hasDownstream) {
-            return HUB_SCA_PATTERN.matcher(stageName).find() ? "sca" : "argo";
+        if (hasDownstream && HUB_SCA_PATTERN.matcher(stageName).find()) {
+            return "sca";
         }
         for (Map.Entry<String, Pattern> rule : BUILTIN_RULES.entrySet()) {
             if (rule.getValue().matcher(stageName).find()) {

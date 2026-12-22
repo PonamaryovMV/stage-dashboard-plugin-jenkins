@@ -291,6 +291,50 @@ public class TagsAndPresetsTest {
         assertTrue(availableTags.contains("ENV: staging"));
     }
 
+    @Test
+    public void extractsDeclarativeEnvironmentGitUrlsAndTags() throws Exception {
+        Folder ac = j.createProject(Folder.class, "AC-Decl");
+        Folder fp = ac.createProject(Folder.class, "qa-at");
+
+        WorkflowJob declJob = fp.createProject(WorkflowJob.class, "decl-app");
+        declJob.setDefinition(new CpsFlowDefinition(
+                "pipeline {\n"
+                        + "  agent none\n"
+                        + "  parameters {\n"
+                        + "    password(name: 'API_TOKEN', defaultValue: 'secret', description: 'secret')\n"
+                        + "  }\n"
+                        + "  environment {\n"
+                        + "    FLEET_GIT_BRANCH     = 'feature/oauth-pkce'\n"
+                        + "    FLEET_GIT_BRANCH_URL = 'https://git.example.com/org/repo/tree/feature/oauth-pkce'\n"
+                        + "    FLEET_GIT_COMMIT     = '8f3a91c'\n"
+                        + "    FLEET_GIT_COMMIT_URL = 'https://git.example.com/org/repo/commit/8f3a91c'\n"
+                        + "    FLEET_TAG_ENV        = 'stage'\n"
+                        + "  }\n"
+                        + "  stages {\n"
+                        + "    stage('Checkout') { steps { echo 'ok' } }\n"
+                        + "  }\n"
+                        + "}\n",
+                true));
+
+        j.assertBuildStatusSuccess(declJob.scheduleBuild2(0));
+
+        JenkinsRule.WebClient wc = j.createWebClient();
+        wc.getOptions().setJavaScriptEnabled(false);
+        wc.getOptions().setCssEnabled(false);
+
+        Page page = wc.getPage(new URL(j.getURL(), "job/AC-Decl/fleet-stages/api/runs"));
+        assertEquals(200, page.getWebResponse().getStatusCode());
+        JSONObject json = JSONObject.fromObject(page.getWebResponse().getContentAsString());
+        assertTrue(json.getJSONArray("availableTags").contains("ENV: stage"));
+
+        JSONObject run = json.getJSONArray("runs").getJSONObject(0);
+        assertEquals("feature/oauth-pkce", run.getString("gitBranch"));
+        assertEquals("https://git.example.com/org/repo/tree/feature/oauth-pkce", run.getString("gitBranchUrl"));
+        assertEquals("8f3a91c", run.getString("gitCommitShort"));
+        assertEquals("https://git.example.com/org/repo/commit/8f3a91c", run.getString("gitCommitUrl"));
+        assertEquals("stage", run.getJSONObject("tags").getString("ENV"));
+    }
+
     private Page postWithCrumb(JenkinsRule.WebClient wc, String relativeUrl) throws Exception {
         WebRequest req = new WebRequest(new URL(j.getURL(), relativeUrl), HttpMethod.POST);
         wc.addCrumb(req);

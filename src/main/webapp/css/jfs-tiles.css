@@ -1,7 +1,7 @@
 /* Accessible Tile View (Variant B) */
 
 .jfs-root.jfs-tiles-mode .jfs-run-meta {
-  width: 245px;
+  width: 288px;
   font-size: 1.06em;
 }
 .jfs-root.jfs-tiles-mode .jfs-app-link,
@@ -157,6 +157,20 @@
   color: var(--jfs-muted);
   padding: 0 0.35em;
   white-space: nowrap;
+}
+.jfs-tile-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  align-self: flex-start;
+  padding: 0.14em 0.48em;
+  border-radius: 999px;
+  font-family: var(--jfs-font-mono);
+  font-size: 0.78em;
+  font-weight: 700;
+  color: var(--jfs-warn);
+  background: color-mix(in srgb, var(--jfs-warn) 12%, var(--jfs-card));
+  border: 1px solid color-mix(in srgb, var(--jfs-warn) 55%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
   .jfs-tile { transition: none !important; }

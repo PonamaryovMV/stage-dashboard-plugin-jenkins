@@ -98,7 +98,9 @@ public class StageIconMatcherTest {
         assertEquals("sca", StageIconMatcher.matchIcon("SCA", true));
         assertEquals("sca", StageIconMatcher.matchIcon("Security Scan", true));
         assertEquals("argo", StageIconMatcher.matchIcon("Argo Deploy", true));
-        assertEquals("argo", StageIconMatcher.matchIcon("Trigger Child", true));
+        assertEquals("deploy", StageIconMatcher.matchIcon("Deploy Prod", true));
+        assertEquals("default", StageIconMatcher.matchIcon("Trigger Child", true));
+        assertEquals("default", StageIconMatcher.matchIcon("Post Action", true));
     }
 
     @Test

@@ -25,6 +25,10 @@ public class StageNodeDto {
     private int overflowCount;
     private FleetStageNoteAction note;
     private String description;
+    private long pauseMillis;
+    private String waitReason;
+    private String waitTarget;
+    private boolean waiting;
 
     public StageNodeDto() {
     }
@@ -129,6 +133,18 @@ public class StageNodeDto {
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
 
+    public long getPauseMillis() { return pauseMillis; }
+    public void setPauseMillis(long pauseMillis) { this.pauseMillis = Math.max(0L, pauseMillis); }
+
+    public String getWaitReason() { return waitReason; }
+    public void setWaitReason(String waitReason) { this.waitReason = waitReason; }
+
+    public String getWaitTarget() { return waitTarget; }
+    public void setWaitTarget(String waitTarget) { this.waitTarget = waitTarget; }
+
+    public boolean isWaiting() { return waiting; }
+    public void setWaiting(boolean waiting) { this.waiting = waiting; }
+
     public JSONObject toJson() {
         JSONObject obj = new JSONObject();
         obj.put("nodeId", nodeId != null ? nodeId : JSONNull.getInstance());
@@ -152,6 +168,12 @@ public class StageNodeDto {
         obj.put("overflowCount", overflowCount);
         obj.put("note", note != null ? note.toJson() : JSONNull.getInstance());
         obj.put("description", description != null ? description : JSONNull.getInstance());
+        obj.put("pauseMillis", pauseMillis);
+        obj.put("waitReason", waitReason != null ? waitReason : JSONNull.getInstance());
+        obj.put("waitTarget", waitTarget != null ? waitTarget : JSONNull.getInstance());
+        if (waiting) {
+            obj.put("waiting", true);
+        }
         return obj;
     }
 }

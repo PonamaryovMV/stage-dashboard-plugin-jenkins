@@ -7,7 +7,7 @@
 
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
 import { safeArgoLink } from './subway-argo.js';
-import { formatDownstreamLabel, formatDuration } from './subway-geometry.js';
+import { formatDownstreamLabel, formatDuration, hasWaitBadge, waitBadgeLabel, formatWaitTooltip } from './subway-geometry.js';
 
 const STATUS_LABELS_RU = {
   SUCCESS: 'Успешно',
@@ -126,6 +126,9 @@ function renderStageTile(stage, opts = {}) {
   const helpBtn = descText
     ? `<button type="button" class="jfs-tile-help" data-stage-help="1" data-stage-name="${escapeXml(name)}" data-stage-desc="${escapeXml(descText)}" data-tip="${escapeXml(descText)}" aria-label="${escapeXml(`${name}: ${descText}`)}">?</button>`
     : '';
+  const waitHtml = hasWaitBadge(stage)
+    ? `<div class="jfs-tile-wait" data-tip="${escapeXml(formatWaitTooltip(stage))}">${escapeXml(waitBadgeLabel(stage))}${stage.waitTarget ? ` · ${escapeXml(String(stage.waitTarget).trim())}` : ''}</div>`
+    : '';
 
   return `<${tag}${interactiveAttrs} class="jfs-tile${compact ? ' is-compact' : ''}${canOpenLog ? ' is-clickable' : ''}" style="--tile-col:${col}" aria-label="${escapeXml(aria)}" ${attrs}>
     <div class="jfs-tile-top">
@@ -134,6 +137,7 @@ function renderStageTile(stage, opts = {}) {
       ${helpBtn}
     </div>
     <div class="jfs-tile-name">${escapeXml(name)}</div>
+    ${waitHtml}
     ${noteText ? `<div class="jfs-tile-note">${escapeXml(noteText)}</div>` : ''}
     ${argoHtml}
     ${errText ? `<div class="jfs-tile-err">${escapeXml(errText)}</div>` : ''}

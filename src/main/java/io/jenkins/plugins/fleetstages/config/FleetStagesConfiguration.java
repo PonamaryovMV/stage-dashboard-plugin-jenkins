@@ -39,6 +39,7 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
     private List<ArgoClusterConfig> argoClusters = new ArrayList<>();
     private boolean hideArgoChildResourcesOverLimit = true;
     private int maxArgoChildResources = 50;
+    private Integer parallelCollapseThreshold = 6;
 
     public FleetStagesConfiguration() {
         load();
@@ -47,6 +48,9 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
 
     private Object readResolve() {
         ensureDefaultIconRules();
+        if (parallelCollapseThreshold == null) {
+            parallelCollapseThreshold = 6;
+        }
         return this;
     }
 
@@ -189,6 +193,15 @@ public class FleetStagesConfiguration extends GlobalConfiguration {
 
     public void setMaxArgoChildResources(int maxArgoChildResources) {
         this.maxArgoChildResources = Math.max(1, Math.min(2000, maxArgoChildResources));
+        save();
+    }
+
+    public int getParallelCollapseThreshold() {
+        return parallelCollapseThreshold != null ? parallelCollapseThreshold : 6;
+    }
+
+    public void setParallelCollapseThreshold(int parallelCollapseThreshold) {
+        this.parallelCollapseThreshold = Math.max(0, Math.min(100, parallelCollapseThreshold));
         save();
     }
 

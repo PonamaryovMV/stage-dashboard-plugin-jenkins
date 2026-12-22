@@ -179,7 +179,7 @@ export function renderStageNode(opts) {
 
 export function renderHubNode(opts) {
   const {
-    x, y, hubType = 'argo', status, name, durationText, errorSummary, description,
+    x, y, hubType = 'default', status, name, durationText, errorSummary, description,
     downstreamCount = 0, expanded = false, hubId, tip,
     jobFullName = '', buildNumber = '', nodeId = ''
   } = opts;

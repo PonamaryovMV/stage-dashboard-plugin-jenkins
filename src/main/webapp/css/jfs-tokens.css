@@ -8,10 +8,13 @@
   --jfs-muted: var(--text-color-secondary, #5c6470);
   --jfs-ok: var(--success-color, var(--green, #1ea64b));
   --jfs-warn: var(--warning-color, var(--orange, #ea8b00));
+  --jfs-amber-text: #9a5b00;
   --jfs-err: var(--error-color, var(--red, #d92d20));
   --jfs-primary: var(--accent-color, var(--blue, #0b6aa2));
 
   --jfs-primary-fg: #ffffff;
+  --jfs-meta-bg: color-mix(in srgb, var(--jfs-fg) 3%, var(--jfs-card));
+  --jfs-track-bg: color-mix(in srgb, var(--jfs-fg) 7.5%, var(--jfs-card));
   --jfs-surface-subtle: var(--very-light-grey, rgba(127, 127, 127, 0.1));
   --jfs-surface-hover: var(--light-grey, rgba(127, 127, 127, 0.18));
   --jfs-btn-bg: var(--button-background, var(--card-background, var(--jfs-card)));
@@ -43,6 +46,9 @@
   --jfs-border: var(--card-border-color, var(--panel-border-color, var(--border-color, rgba(255, 255, 255, 0.16))));
   --jfs-fg: var(--text-color, #e6edf3);
   --jfs-muted: var(--text-color-secondary, #9da7b3);
+  --jfs-amber-text: #fbbf24;
+  --jfs-meta-bg: color-mix(in srgb, #000000 22%, var(--jfs-card));
+  --jfs-track-bg: rgba(255, 255, 255, 0.09);
   --jfs-surface-subtle: rgba(255, 255, 255, 0.08);
   --jfs-surface-hover: rgba(255, 255, 255, 0.16);
   --jfs-btn-bg: var(--button-background, rgba(255, 255, 255, 0.08));
@@ -63,6 +69,7 @@
     --jfs-border: var(--card-border-color, var(--panel-border-color, var(--border-color, rgba(255, 255, 255, 0.16))));
     --jfs-fg: var(--text-color, #e6edf3);
     --jfs-muted: var(--text-color-secondary, #9da7b3);
+    --jfs-amber-text: #fbbf24;
     --jfs-surface-subtle: rgba(255, 255, 255, 0.08);
     --jfs-surface-hover: rgba(255, 255, 255, 0.16);
     --jfs-btn-bg: var(--button-background, rgba(255, 255, 255, 0.08));
@@ -85,5 +92,6 @@
 .jfs-root.jfs-kiosk-mode { position: fixed; inset: 0; z-index: 9999; background: var(--jfs-bg); overflow-y: auto; padding: 16px 20px; }
 .jfs-root.jfs-density-compact { gap: 8px; }
 .jfs-root.jfs-density-compact .jfs-runs { gap: 7px; }
-.jfs-root.jfs-density-compact .jfs-run-card { padding: 8px 12px; gap: 8px; contain-intrinsic-size: auto 110px; }
-.jfs-root.jfs-density-compact .jfs-run-meta { width: 174px; padding-top: 2px; gap: 2px; }
+.jfs-root.jfs-density-compact .jfs-run-card { padding: 0; gap: 0; contain-intrinsic-size: auto 116px; }
+.jfs-root.jfs-density-compact .jfs-run-meta { width: 248px; padding: 9px 10px; column-gap: 8px; row-gap: 6px; }
+.jfs-root.jfs-density-compact .jfs-bento-box { padding: 7px 8px; gap: 4px; }

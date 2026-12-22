@@ -6,11 +6,18 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import hudson.model.Cause;
 import hudson.model.InvisibleAction;
+import hudson.model.ParametersAction;
+import hudson.model.StringParameterValue;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
+import java.lang.reflect.Constructor;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 import org.junit.Test;
@@ -102,6 +109,112 @@ public class RunCompareAndMetadataTest {
 
         // Non-test actions return null from extractTestSummary
         assertNull(RunMetadataExtractor.extractTestSummary(List.of(new DummyNonTestAction())));
+    }
+
+    @Test
+    public void validatesAndSerializesGitUrls() {
+        assertEquals(
+                "https://github.com/org/repo/tree/main",
+                RunMetadataExtractor.sanitizeHttpUrl("  https://github.com/org/repo/tree/main  "));
+        assertEquals(
+                "http://git.internal/repo/commit/abc1234",
+                RunMetadataExtractor.sanitizeHttpUrl("http://git.internal/repo/commit/abc1234"));
+        assertEquals(
+                "HTTPS://gitlab.example.com/g/r/-/tree/feat?x=1#top",
+                RunMetadataExtractor.sanitizeHttpUrl("HTTPS://gitlab.example.com/g/r/-/tree/feat?x=1#top"));
+
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl(null));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("   "));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("javascript:alert(1)"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("JAVASCRIPT:alert(1)"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("data:text/html,<script>alert(1)</script>"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("ftp://example.com/repo"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("http:///no-host"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("https://example.com/bad path"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("https://example.com/a\nb"));
+        assertNull(RunMetadataExtractor.sanitizeHttpUrl("not a url"));
+
+        RunGraphDto run = new RunGraphDto(
+                "svc#3", "fp", "svc", "demo/svc", "/job/svc/", 3, "/job/svc/3/",
+                "SUCCESS", false, 1000L, 5000L, null, 0, Collections.emptyList());
+        JSONObject withoutUrls = run.toJson();
+        assertFalse(withoutUrls.containsKey("gitBranchUrl"));
+        assertFalse(withoutUrls.containsKey("gitCommitUrl"));
+
+        run.setGitBranch("main");
+        run.setGitCommitShort("abc1234");
+        run.setGitBranchUrl("https://github.com/org/repo/tree/main");
+        run.setGitCommitUrl("https://github.com/org/repo/commit/abc1234");
+        RunGraphDto copy = run.withScopeAndPermissions("svc#3", "fp", false, true);
+        assertEquals("https://github.com/org/repo/tree/main", copy.getGitBranchUrl());
+        assertEquals("https://github.com/org/repo/commit/abc1234", copy.getGitCommitUrl());
+
+        JSONObject withUrls = copy.toJson();
+        assertEquals("main", withUrls.getString("gitBranch"));
+        assertEquals("abc1234", withUrls.getString("gitCommitShort"));
+        assertEquals("https://github.com/org/repo/tree/main", withUrls.getString("gitBranchUrl"));
+        assertEquals("https://github.com/org/repo/commit/abc1234", withUrls.getString("gitCommitUrl"));
+    }
+
+    @Test
+    public void extractsBuildUserFromCausesAndParams() {
+        Cause.UserIdCause directUser = new Cause.UserIdCause("jadmin") {
+            @Override
+            public String getUserName() {
+                return "Jenkins Admin";
+            }
+        };
+        assertEquals("Jenkins Admin", RunMetadataExtractor.extractBuildUserFromCauses(List.of(directUser), 0));
+
+        Cause.UpstreamCause nestedUpstream = createUpstreamCause(List.of(directUser));
+        assertEquals("Jenkins Admin", RunMetadataExtractor.extractBuildUserFromCauses(List.of(nestedUpstream), 0));
+
+        assertNull(RunMetadataExtractor.extractBuildUserFromCauses(List.of(new Cause.RemoteCause("ci.example.com", "hook")), 0));
+
+        ParametersAction params = new ParametersAction(new StringParameterValue("BUILD_USER", "Custom User"));
+        assertEquals("Custom User", RunMetadataExtractor.extractBuildUserFromQueueItem(List.of(nestedUpstream), params));
+
+        RunGraphDto dto = new RunGraphDto(
+                "svc#4", "fp", "svc", "demo/svc", "/job/svc/", 4, "/job/svc/4/",
+                "SUCCESS", false, 1000L, 5000L, null, 0, Collections.emptyList());
+        assertFalse(dto.toJson().containsKey("buildUser"));
+
+        dto.setBuildUser("Jenkins Admin");
+        RunGraphDto copy = dto.withScopeAndPermissions("svc#4", "fp", false, true);
+        assertEquals("Jenkins Admin", copy.getBuildUser());
+        assertEquals("Jenkins Admin", copy.toJson().getString("buildUser"));
+    }
+
+    @Test
+    public void parsesWithEnvOverrideCollectionsSafely() {
+        Map<String, String> parsed = new LinkedHashMap<>();
+        RunMetadataExtractor.parseEnvOverrideCollection(Arrays.asList(
+                "FLEET_GIT_BRANCH=feature/oauth-pkce",
+                "FLEET_GIT_BRANCH_URL=https://git.example.com/org/repo/tree/feature/oauth-pkce?ref=a&b=2",
+                "FLEET_GIT_COMMIT=8f3a91c",
+                "FLEET_GIT_COMMIT_URL=https://git.example.com/org/repo/commit/8f3a91c",
+                "PATH+EXTRA=/usr/local/bin",
+                new Object(),
+                "INVALID_ENTRY_NO_EQUALS",
+                "=missingKey"), parsed);
+        assertEquals("feature/oauth-pkce", parsed.get("FLEET_GIT_BRANCH"));
+        assertEquals("https://git.example.com/org/repo/tree/feature/oauth-pkce?ref=a&b=2", parsed.get("FLEET_GIT_BRANCH_URL"));
+        assertEquals("8f3a91c", parsed.get("FLEET_GIT_COMMIT"));
+        assertEquals("https://git.example.com/org/repo/commit/8f3a91c", parsed.get("FLEET_GIT_COMMIT_URL"));
+        assertEquals("/usr/local/bin", parsed.get("PATH"));
+        assertEquals(5, parsed.size());
+    }
+
+    private static Cause.UpstreamCause createUpstreamCause(List<Cause> upstreamCauses) {
+        try {
+            Constructor<Cause.UpstreamCause> ctor = Cause.UpstreamCause.class.getDeclaredConstructor(
+                    String.class, int.class, String.class, List.class);
+            ctor.setAccessible(true);
+            return ctor.newInstance(
+                    "fleet-demo/fp-payments/demo-parent-pipe1", 3, "/job/demo-parent-pipe1/3/", upstreamCauses);
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     private static StageNodeDto stage(String name, String status, long dur, String err) {

@@ -12,7 +12,8 @@
                  data-build-number="${it.buildNumber}"
                  data-compact="true"
                  data-run-page="true"
-                 data-limit="1">
+                 data-limit="1"
+                 data-parallel-threshold="${it.parallelCollapseThreshold}">
                 <div class="jfs-loading">Loading Fleet Stages...</div>
             </div>
             <script type="module" src="${resURL}/plugin/fleet-stages/js/fleet-app.js?v=${it.assetVersion}"></script>

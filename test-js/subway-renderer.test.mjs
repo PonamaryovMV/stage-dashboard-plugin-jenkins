@@ -224,3 +224,95 @@ test('renderSubwaySvg spaces adjacent stages with errorSummary so reason pills n
   assert.ok(pillRects[0].x + pillRects[0].w + 4 <= pillRects[1].x,
     `expected gap between reason pills: [${pillRects[0].x}..${pillRects[0].x + pillRects[0].w}] vs ${pillRects[1].x}`);
 });
+
+test('renderSubwaySvg collapses wide parallel blocks into compact summary pill and expands on override', () => {
+  const mkBranch = (name, status = 'SUCCESS') => ({
+    name,
+    status,
+    durationMillis: 900,
+    stages: [{ nodeId: `n-${name}`, name, status, durationMillis: 900 }]
+  });
+  const run = {
+    uid: 'job#wide',
+    status: 'FAILED',
+    stages: [{
+      nodeId: '20',
+      name: 'Microservices',
+      status: 'FAILED',
+      durationMillis: 5000,
+      parallelBranches: [
+        mkBranch('svc-auth', 'SUCCESS'),
+        mkBranch('svc-billing', 'FAILED'),
+        mkBranch('svc-catalog', 'SUCCESS'),
+        mkBranch('svc-cart', 'SUCCESS'),
+        mkBranch('svc-orders', 'RUNNING'),
+        mkBranch('svc-search', 'SUCCESS'),
+        mkBranch('svc-notify', 'SUCCESS'),
+        mkBranch('svc-audit', 'SUCCESS'),
+        mkBranch('svc-gateway', 'SUCCESS')
+      ]
+    }]
+  };
+
+  const collapsedSvg = renderSubwaySvg(run, new Map(), safeUrl, 'auto', {
+    'parallel.passedBranches': 'успешных веток',
+    'parallel.hideBranches': 'Скрыть'
+  }, { parallelThreshold: 6 });
+
+  assert.ok(collapsedSvg.includes('jfs-parallel-summary'));
+  assert.ok(collapsedSvg.includes('+7 успешных веток ▾'));
+  assert.ok(collapsedSvg.includes('svc-billing'));
+  assert.ok(collapsedSvg.includes('svc-orders'));
+  assert.equal(collapsedSvg.includes('data-stage-name="svc-gateway"'), false);
+  assert.ok(collapsedSvg.includes('aria-expanded="false"'));
+
+  const overrides = new Map([['job#wide::20::pgroup', true]]);
+  const expandedSvg = renderSubwaySvg(run, overrides, safeUrl, 'auto', {
+    'parallel.passedBranches': 'успешных веток',
+    'parallel.hideBranches': 'Скрыть'
+  }, { parallelThreshold: 6 });
+
+  assert.ok(expandedSvg.includes('Скрыть 7 успешных веток ▴'));
+  assert.ok(expandedSvg.includes('data-stage-name="svc-gateway"'));
+  assert.ok(expandedSvg.includes('aria-expanded="true"'));
+
+  const collapsedH = Number(collapsedSvg.match(/height="(\d+)"/)[1]);
+  const expandedH = Number(expandedSvg.match(/height="(\d+)"/)[1]);
+  assert.ok(collapsedH < expandedH, `expected collapsed SVG (${collapsedH}) shorter than expanded (${expandedH})`);
+
+  // All-SUCCESS collapse renders single inline summary pill (dy = 0)
+  const allOkRun = {
+    uid: 'job#allok',
+    status: 'SUCCESS',
+    stages: [{
+      nodeId: '21',
+      name: 'AllOk',
+      status: 'SUCCESS',
+      durationMillis: 2000,
+      parallelBranches: Array.from({ length: 8 }, (_, idx) => mkBranch(`ok-${idx}`, 'SUCCESS'))
+    }]
+  };
+  const allOkSvg = renderSubwaySvg(allOkRun, new Map(), safeUrl, 'auto', {}, { parallelThreshold: 6 });
+  assert.ok(allOkSvg.includes('+8 passed branches ▾'));
+});
+
+test('renderSubwaySvg renders Wait/Lock badges and net work duration for stages above threshold (#A87)', () => {
+  const run = {
+    uid: 'job#wait',
+    status: 'RUNNING',
+    stages: [
+      { nodeId: '1', name: 'Checkout', status: 'SUCCESS', durationMillis: 15_000, pauseMillis: 2_000, waitReason: 'agent' },
+      { nodeId: '2', name: 'Build', status: 'SUCCESS', durationMillis: 730_000, pauseMillis: 660_000, waitReason: 'agent', waitTarget: 'k8s-prod' },
+      { nodeId: '3', name: 'Deploy', status: 'RUNNING', durationMillis: 360_000, pauseMillis: 360_000, waitReason: 'lock', waitTarget: 'prod-stand', waiting: true }
+    ]
+  };
+  const svg = renderSubwaySvg(run, new Map(), safeUrl, 'auto');
+  assert.ok(svg.includes('jfs-wait-badge'));
+  assert.ok(svg.includes('⏳ 11m'));
+  assert.ok(svg.includes('k8s-prod'));
+  assert.ok(svg.includes('1m 10s'));
+  assert.ok(svg.includes('🔒 6m…'));
+  assert.ok(svg.includes('prod-stand'));
+  assert.ok(svg.includes('jfs-wait-rail-active'));
+  assert.equal(svg.includes('⏳ 2s'), false);
+});

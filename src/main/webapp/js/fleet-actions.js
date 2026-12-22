@@ -404,7 +404,7 @@ export function applyI18nToShell(dom, i18n, state) {
   if (dom.presetNameInput && i18n['presets.namePlaceholder']) dom.presetNameInput.placeholder = i18n['presets.namePlaceholder'];
   if (dom.presetPatInput && i18n['presets.patternPlaceholder']) dom.presetPatInput.placeholder = i18n['presets.patternPlaceholder'];
   setLbl(dom.presetCancelBtn, 'rebuild.cancel');
-  setLbl(dom.retryBtn, state.authExpired ? 'btn.reloadPage' : 'btn.retry');
+  setLbl(dom.retryBtn, state.authExpired ? 'btn.reloadPage' : (state.runsByUid.size === 0 ? 'btn.retryNow' : 'btn.retry'));
   setLbl(dom.resetBtn, 'btn.resetFilters');
   if (!state.initialLoaded && dom.emptyText && i18n['empty.loading']) {
     dom.emptyText.textContent = i18n['empty.loading'];

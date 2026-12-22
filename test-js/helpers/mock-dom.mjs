@@ -365,6 +365,7 @@ export function installMockDom({ url = 'http://jenkins.local/job/fleet-demo/flee
   if (dataset.compact) root.dataset.compact = 'true';
   if (dataset.runPage) root.dataset.runPage = 'true';
   if (dataset.jobFullName) root.dataset.jobFullName = dataset.jobFullName;
+  if (dataset.parallelThreshold !== undefined) root.dataset.parallelThreshold = String(dataset.parallelThreshold);
   doc.body.append(root);
 
   const winListeners = new Map();

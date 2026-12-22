@@ -5,6 +5,7 @@ import hudson.model.Cause;
 import hudson.model.Item;
 import hudson.model.Queue;
 import io.jenkins.plugins.fleetstages.model.RunGraphDto;
+import io.jenkins.plugins.fleetstages.service.RunMetadataExtractor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -88,6 +89,8 @@ public final class QueueRunCollector {
             dto.setQueueId(item.getId());
             dto.setQueueWhy(why);
             dto.setCauseSummary(extractCauseSummary(item.getCauses()));
+            dto.setBuildUser(RunMetadataExtractor.extractBuildUserFromQueueItem(
+                    item.getCauses(), item.getAction(hudson.model.ParametersAction.class)));
             dto.setCanAbort(job.hasPermission(Item.CANCEL));
             dto.setCanRebuild(false);
             queued.add(dto);
