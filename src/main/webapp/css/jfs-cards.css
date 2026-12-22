@@ -242,7 +242,7 @@ a.jfs-junit-box:hover { border-color: var(--jfs-primary); }
 .jfs-graph-wrap { flex: 1 1 auto; min-width: 0; overflow-x: auto; cursor: grab; padding: 12px 16px; display: flex; align-items: center; }
 .jfs-run-main > .jfs-graph-wrap { border-left: 1px solid var(--jfs-border); }
 .jfs-graph-wrap.is-panning { cursor: grabbing; user-select: none; }
-.jfs-graph-wrap svg { display: block; }
+.jfs-graph-wrap svg { display: block; flex-shrink: 0; }
 @media (max-width: 640px) {
   .jfs-run-main { flex-direction: column; }
   .jfs-run-meta { width: 100%; grid-template-columns: 4px minmax(0, 1fr); }
