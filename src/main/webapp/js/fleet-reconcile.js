@@ -81,20 +81,23 @@ export function createRunsReconciler({ rootUrl, runPage, jobMeta = {}, dom, stat
         syncSubwayRovingTabindex(cardEl);
         const open = drawers.openDrawers.get(run.uid);
         const drawerEl = open && open.drawer.el;
-        if (existing && drawerEl && drawerEl.parentElement === existing.el) {
-          // Keep existing card and drawer mounted so .jfs-log-unified scroll & input focus are never reset.
-          preservedLogUids.add(run.uid);
+        if (existing) {
+          // Keep existing card mounted so contain-intrinsic-size & open drawer scroll/focus are preserved.
+          const hasMountedDrawer = Boolean(drawerEl && drawerEl.parentElement === existing.el);
+          if (hasMountedDrawer) preservedLogUids.add(run.uid);
           for (const child of Array.from(existing.el.children)) {
-            if (child !== drawerEl) child.remove();
+            if (!hasMountedDrawer || child !== drawerEl) child.remove();
           }
-          while (cardEl.firstElementChild) existing.el.insertBefore(cardEl.firstElementChild, drawerEl);
+          const insertBeforeNode = hasMountedDrawer ? drawerEl : null;
+          while (cardEl.firstElementChild) existing.el.insertBefore(cardEl.firstElementChild, insertBeforeNode);
+          if (open && !hasMountedDrawer) {
+            existing.el.classList.add('has-open-log');
+            existing.el.append(drawerEl);
+          }
           cardEl = existing.el;
-        } else {
-          if (existing) existing.el.replaceWith(cardEl);
-          if (open) {
-            cardEl.classList.add('has-open-log');
-            cardEl.append(drawerEl);
-          }
+        } else if (open) {
+          cardEl.classList.add('has-open-log');
+          cardEl.append(drawerEl);
         }
         state.runsByUid.set(run.uid, { sig, el: cardEl, run });
       }

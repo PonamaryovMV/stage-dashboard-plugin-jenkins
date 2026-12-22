@@ -33,7 +33,7 @@
 .jfs-run-card {
   background: var(--jfs-card); border: 1px solid var(--jfs-border); border-radius: 12px;
   padding: 0; display: flex; flex-direction: column; gap: 0; overflow: hidden;
-  content-visibility: auto; contain-intrinsic-size: auto 156px;
+  content-visibility: auto; contain-intrinsic-size: auto 260px;
 }
 .jfs-run-card:has(.jfs-log-drawer),
 .jfs-run-card.has-open-log {

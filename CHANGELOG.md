@@ -6,6 +6,12 @@
 ## [Unreleased]
 
 ### Fixed
+- **Устранение моргания, 60 FPS стробоскопа и самопроизвольного ухода скролла вниз в инспекторе логов (`#A91`):**
+  - В `fleet-log-helpers.js` ограничен `startIdx <= totalCount` в `computeVirtualWindow` (убран бесконечный рост `topSpacer` и разгон `scrollTop` вниз на многошаговых логах), добавлен `computeVariableVirtualWindow` для строк переменной высоты и `pauseTrim`/`trimHeadroom` в `mergeIncrementalLogData`.
+  - В `jfs-log-drawer.css` на `.jfs-log-unified` добавлены `position: relative` (исправлен `offsetTop` относительно `<body>`) и `overflow-anchor: none` (отключён конфликт нативного scroll-anchoring с виртуализатором).
+  - В `fleet-log.js` внедрена посегментная виртуализация с таблицей оценочных и измеренных высот перенесённых строк (`heights`/`offsets`), гистерезисом пересборки (`VIRTUAL_REUSE_MARGIN`), zero-churn дописыванием в `bottomSpacer` при чтении выше хвоста, мгновенной паузой `autoFollow` при `wheel`/`keydown`/`To error`/`Search`, сохранением якорной строки при `Wrap`/`Hide time`, двухпроходной докруткой при `autoFollow`, и исправлена проверка флага `incremental` в `canApplyIncrementalInPlace` (предотвращает наложение новых сегментов поверх старых DOM-строк при `Full log`).
+  - В `fleet-reconcile.js` и `jfs-cards.css` сохраняется DOM-элемент `.jfs-run-card` при обновлении карточки (чтобы не терять `contain-intrinsic-size: auto 260px` и не сдвигать `window.scrollY`).
+  - Добавлены регрессионные тесты в `test-js/fleet-log-helpers.test.mjs`, `test-js/stage-log-improvements.test.mjs` и CSS-проверки в `scripts/verify.ps1`.
 - **Масштабирование (`Zoom`) и горизонтальный скролл Subway-графа (`#A90`):** в `jfs-cards.css` добавлено `flex-shrink: 0` на `.jfs-graph-wrap svg` — после перехода `.jfs-graph-wrap` на `display: flex` (Bento C) SVG по умолчанию имел `flex-shrink: 1` и сжимался по ширине контейнера (визуально как постоянный режим `Fit`), меняя только высоту страницы. Теперь `Zoom - / + / 100%` корректно масштабирует граф по обеим осям с рабочим горизонтальным скроллом и drag-to-pan.
 
 ## [0.5.0-rc1] - 2026-12-22

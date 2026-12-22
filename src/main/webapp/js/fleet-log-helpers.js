@@ -244,15 +244,61 @@ export function computeVirtualWindow(totalCount, relativeScrollTop, viewportHeig
   const h = Math.max(1, itemHeight);
   const viewH = Math.max(h, viewportHeight || 380);
   const relTop = Math.max(0, relativeScrollTop || 0);
-  const firstVisible = Math.floor(relTop / h);
+  const firstVisible = Math.min(totalCount, Math.floor(relTop / h));
   const visibleCount = Math.ceil(viewH / h);
-  const startIdx = Math.max(0, firstVisible - overscan);
-  const endIdx = Math.min(totalCount, firstVisible + visibleCount + overscan);
+  const startIdx = Math.max(0, Math.min(totalCount, firstVisible - overscan));
+  const endIdx = Math.max(startIdx, Math.min(totalCount, firstVisible + visibleCount + overscan));
   return {
     startIdx,
     endIdx,
     topPx: startIdx * h,
     bottomPx: Math.max(0, (totalCount - endIdx) * h)
+  };
+}
+
+export function computeVariableVirtualWindow(offsets, relativeScrollTop, viewportHeight, overscan = 30) {
+  const n = offsets && offsets.length > 0 ? offsets.length - 1 : 0;
+  if (n <= 0) return { startIdx: 0, endIdx: 0, visStart: 0, visEnd: 0, topPx: 0, bottomPx: 0 };
+  const totalHeight = offsets[n];
+  const viewH = Math.max(1, viewportHeight || 380);
+  const relTop = Number.isFinite(relativeScrollTop) ? relativeScrollTop : 0;
+  const relBottom = relTop + viewH;
+
+  if (relTop >= totalHeight) {
+    return { startIdx: n, endIdx: n, visStart: n, visEnd: n, topPx: totalHeight, bottomPx: 0 };
+  }
+  if (relBottom <= 0) {
+    return { startIdx: 0, endIdx: 0, visStart: 0, visEnd: 0, topPx: 0, bottomPx: totalHeight };
+  }
+
+  let lo = 0;
+  let hi = n;
+  const clampedTop = Math.max(0, relTop);
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1] <= clampedTop) lo = mid + 1;
+    else hi = mid;
+  }
+  const visStart = Math.min(n, lo);
+
+  lo = visStart;
+  hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid] < relBottom) lo = mid + 1;
+    else hi = mid;
+  }
+  const visEnd = Math.max(visStart, Math.min(n, lo));
+
+  const startIdx = Math.max(0, Math.min(n, visStart - overscan));
+  const endIdx = Math.max(startIdx, Math.min(n, visEnd + overscan));
+  return {
+    startIdx,
+    endIdx,
+    visStart,
+    visEnd,
+    topPx: offsets[startIdx],
+    bottomPx: Math.max(0, totalHeight - offsets[endIdx])
   };
 }
 
@@ -291,8 +337,12 @@ export function parseLogPermalink(searchStr) {
 
 export function mergeIncrementalLogData(existing, delta, opts = {}) {
   if (!existing || !delta || delta.reset) return delta;
-  const maxBytes = Number.isFinite(opts.maxBytes) ? opts.maxBytes : (opts.fullLoaded ? 2097152 : 131072);
-  const maxLines = Number.isFinite(opts.maxLines) ? opts.maxLines : (opts.fullLoaded ? 20000 : 2000);
+  const pauseTrim = Boolean(opts.pauseTrim);
+  const maxBytes = Number.isFinite(opts.maxBytes) ? opts.maxBytes : (opts.fullLoaded || pauseTrim ? 2097152 : 131072);
+  const maxLines = Number.isFinite(opts.maxLines) ? opts.maxLines : (opts.fullLoaded || pauseTrim ? 20000 : 2000);
+  const headroom = (Number.isFinite(opts.trimHeadroom) && opts.trimHeadroom > 0 && opts.trimHeadroom < 1) ? opts.trimHeadroom : 1;
+  const targetLines = Math.max(1, Math.floor(maxLines * headroom));
+  const targetBytes = Math.max(1, Math.floor(maxBytes * headroom));
   const nextLines = Array.isArray(existing.lines) ? existing.lines.slice() : [];
   if (Array.isArray(delta.lines) && delta.lines.length > 0) {
     nextLines.push(...delta.lines);
@@ -331,26 +381,30 @@ export function mergeIncrementalLogData(existing, delta, opts = {}) {
         totalBytes += String(l || '').length + 1;
       }
     }
-    while (nextSegments.length > 0 && (totalLines > maxLines || (totalLines > 1 && totalBytes > maxBytes))) {
-      const first = nextSegments[0];
-      if (!first.lines || first.lines.length === 0) {
-        if (nextSegments.length > 1) nextSegments.shift();
-        else break;
-        continue;
+    if (totalLines > maxLines || (totalLines > 1 && totalBytes > maxBytes)) {
+      while (nextSegments.length > 0 && (totalLines > targetLines || (totalLines > 1 && totalBytes > targetBytes))) {
+        const first = nextSegments[0];
+        if (!first.lines || first.lines.length === 0) {
+          if (nextSegments.length > 1) nextSegments.shift();
+          else break;
+          continue;
+        }
+        const removed = first.lines.shift();
+        totalLines -= 1;
+        totalBytes -= String(removed || '').length + 1;
+        trimmed = true;
+        if (first.lines.length === 0 && nextSegments.length > 1) nextSegments.shift();
       }
-      const removed = first.lines.shift();
-      totalLines -= 1;
-      totalBytes -= String(removed || '').length + 1;
-      trimmed = true;
-      if (first.lines.length === 0 && nextSegments.length > 1) nextSegments.shift();
     }
   } else if (nextLines.length > 0) {
     let totalBytes = 0;
     for (const l of nextLines) totalBytes += String(l || '').length + 1;
-    while (nextLines.length > maxLines || (nextLines.length > 1 && totalBytes > maxBytes)) {
-      const removed = nextLines.shift();
-      totalBytes -= String(removed || '').length + 1;
-      trimmed = true;
+    if (nextLines.length > maxLines || (nextLines.length > 1 && totalBytes > maxBytes)) {
+      while (nextLines.length > targetLines || (nextLines.length > 1 && totalBytes > targetBytes)) {
+        const removed = nextLines.shift();
+        totalBytes -= String(removed || '').length + 1;
+        trimmed = true;
+      }
     }
   }
 

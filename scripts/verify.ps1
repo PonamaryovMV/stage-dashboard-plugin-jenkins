@@ -106,6 +106,16 @@ try {
             }
         }
     }
+    $cardsCss = Get-Content -Raw "src\main\webapp\css\jfs-cards.css"
+    if ($cardsCss -notmatch '\.jfs-graph-wrap\s+svg\s*\{[^}]*flex-shrink\s*:\s*0') {
+        Write-Host "FAIL: jfs-cards.css .jfs-graph-wrap svg must keep flex-shrink: 0 (#A90 zoom guard)" -ForegroundColor Red
+        $failed = $true
+    }
+    $logCss = Get-Content -Raw "src\main\webapp\css\jfs-log-drawer.css"
+    if ($logCss -notmatch '\.jfs-log-unified\s*\{[^}]*position\s*:\s*relative' -or $logCss -notmatch '\.jfs-log-unified\s*\{[^}]*overflow-anchor\s*:\s*none') {
+        Write-Host "FAIL: jfs-log-drawer.css .jfs-log-unified must keep position: relative and overflow-anchor: none (#A91)" -ForegroundColor Red
+        $failed = $true
+    }
     $allMainSrc = (Get-ChildItem -Recurse "src\main\webapp\js","src\main\java","src\main\resources" -Include *.js,*.java,*.jelly | Get-Content -Raw) -join "`n"
     $deadKeys = $enKeys | Where-Object { $allMainSrc -notmatch [regex]::Escape($_) }
     if ($deadKeys.Count -gt 0) {

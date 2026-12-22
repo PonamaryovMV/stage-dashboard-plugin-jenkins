@@ -27,6 +27,7 @@
 .jfs-new-lines-btn { border-color: var(--jfs-primary); color: var(--jfs-primary); }
 
 .jfs-log-unified {
+  position: relative; overflow-anchor: none;
   max-height: 380px; overflow-y: auto; overflow-x: hidden; background: var(--jfs-code-bg); color: var(--jfs-code-fg);
 }
 .jfs-log-unified.is-expanded { max-height: 75vh; }

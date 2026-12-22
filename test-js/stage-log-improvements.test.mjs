@@ -282,3 +282,86 @@ test('U2: noise collapse label does not say download lines in EN or RU', () => {
   assert.match(en, /log\.hiddenNoiseSuffix=progress\/noise lines/);
   assert.match(ru, /log\.hiddenNoiseSuffix=повторяющихся строк/);
 });
+
+test('#A91: per-pane virtualization, off-tail incremental append zero-churn, upward wheel pauses autoFollow, and card identity preserved', async () => {
+  const env = installMockDom();
+  let poll = 0;
+  globalThis.fetch = async (url) => {
+    const urlStr = String(url);
+    if (urlStr.includes('/api/runs')) {
+      poll += 1;
+      const stages = [
+        { nodeId: 'st-run', name: 'Test', status: poll >= 2 ? 'SUCCESS' : 'RUNNING', durationMillis: 5000, startTimeMillis: 1700000000000 }
+      ];
+      return { status: 200, ok: true, statusText: 'OK', json: async () => ({ rev: poll, hasRunning: poll < 2, runs: [makeRunningRun({ status: poll >= 2 ? 'SUCCESS' : 'RUNNING', building: poll < 2, stages })] }) };
+    }
+    return { status: 200, ok: true, statusText: 'OK', json: async () => ({ lines: [], segments: [], nextByte: 0 }) };
+  };
+
+  let app;
+  try {
+    const drawer = createLogDrawer({
+      runUid: 'fp/app#91',
+      stageInfo: { job: 'fp/app', build: '91', nodeId: '10', stageName: 'DAST', stageStatus: 'RUNNING' },
+      onClose: () => {}
+    });
+    env.root.append(drawer.el);
+
+    const smallLines = Array.from({ length: 10 }, (_, i) => `prep line ${i + 1}`);
+    const bigLines = Array.from({ length: 500 }, (_, i) => `scan line ${i + 1}`);
+    drawer.setData({
+      lines: [],
+      segments: [
+        { stepId: 's-small', command: 'sh', detail: 'prep', status: 'SUCCESS', byteLength: 200, lines: smallLines },
+        { stepId: 's-big', command: 'sh', detail: 'scan', status: 'RUNNING', byteLength: 10000, lines: bigLines }
+      ],
+      nextByte: 10200,
+      truncated: false
+    });
+
+    assert.equal(drawer.state.virtualPanes.length, 2);
+    assert.equal(drawer.state.virtualPanes[0].virtualize, false, 'short companion step must not be virtualized');
+    assert.equal(drawer.state.virtualPanes[1].virtualize, true, 'large step must be virtualized');
+
+    // User wheels up -> autoFollow pauses immediately and New lines button appears
+    const unified = drawer.el.querySelector('.jfs-log-unified');
+    const wheelUp = createEvent('wheel');
+    wheelUp.deltaY = -120;
+    unified.dispatchEvent(wheelUp);
+    assert.equal(drawer.state.autoFollow, false, 'upward wheel must pause autoFollow immediately');
+    const newLinesBtn = drawer.el.querySelector('.jfs-new-lines-btn');
+    assert.equal(newLinesBtn.classList.contains('jfs-hidden'), false);
+
+    // Scroll to top of big pane so rendered slice is at the head (not tail)
+    unified.scrollTop = 0;
+    const bigVp = drawer.state.virtualPanes[1];
+    bigVp.renderedStart = 0;
+    bigVp.renderedEnd = 50;
+    bigVp.hasRendered = true;
+    const prevFirstRendered = bigVp.sliceEl.children[0];
+
+    // Incremental append at tail (lines 501..505) while scrolled up must only grow bottomSpacer without clearing sliceEl
+    drawer.setData({
+      lines: [],
+      segments: [{ stepId: 's-big', status: 'RUNNING', byteLength: 10500, lines: ['tail 1', 'tail 2', 'tail 3', 'tail 4', 'tail 5'] }],
+      nextByte: 10500,
+      truncated: false
+    }, { incremental: true });
+
+    assert.equal(bigVp.items.length, 505);
+    assert.equal(bigVp.needsSliceSync, false, 'off-tail append must not force slice rebuild');
+    assert.equal(bigVp.sliceEl.children[0], prevFirstRendered, 'visible slice DOM nodes must be preserved');
+
+    // Card reconciliation preserves existing card element identity even without an open drawer
+    app = createApp();
+    await flushMicrotasks();
+    const cardBefore = app.dom.runsContainer.querySelector('[data-run-uid="fp/app#20"]');
+    await app.poller.fetchRuns({ background: true });
+    await flushMicrotasks();
+    const cardAfter = app.dom.runsContainer.querySelector('[data-run-uid="fp/app#20"]');
+    assert.equal(cardAfter, cardBefore, 'reconcileRuns must keep existing .jfs-run-card element mounted to preserve contain-intrinsic-size');
+  } finally {
+    if (app) app.destroy();
+    env.cleanup();
+  }
+});

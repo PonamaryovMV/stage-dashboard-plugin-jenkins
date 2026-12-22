@@ -11,14 +11,16 @@ import { formatDuration } from './subway-renderer.js';
 import {
   el, makeSvgIcon, stripAnsi, splitLineTimestamp,
   appendRichText, buildDisplayItems, copyTextWithFallback,
-  computeVirtualWindow, countSubstringMatches, buildLogPermalink, mergeIncrementalLogData,
+  computeVariableVirtualWindow, countSubstringMatches, buildLogPermalink, mergeIncrementalLogData,
   ERR_LINE_RE, WARN_LINE_RE
 } from './fleet-log-helpers.js';
 
 const VIRTUAL_THRESHOLD = 400;
 const VIRTUAL_CHAR_THRESHOLD = 32768;
-const EST_LINE_HEIGHT = 18;
-const VIRTUAL_OVERSCAN = 25;
+const SMALL_SEGMENT_LINE_THRESHOLD = 80;
+const BASE_LINE_HEIGHT = 17.25;
+const VIRTUAL_OVERSCAN = 30;
+const VIRTUAL_REUSE_MARGIN = 8;
 const SEARCH_DEBOUNCE_MS = 130;
 
 function iconBtn(iconName, label, cls, tip) {
@@ -99,6 +101,7 @@ export function createLogDrawer(opts) {
     autoFollow: true, initialDataApplied: false
   };
   let suppressScrollSeq = 0;
+  let lastProgrammaticScroll = null;
   let scrollRaf = 0;
   let cmdSearchTimer = null;
   let logSearchTimer = null;
@@ -106,13 +109,23 @@ export function createLogDrawer(opts) {
   function beginSuppressScroll() {
     const seq = ++suppressScrollSeq;
     requestAnimationFrame(() => {
-      if (suppressScrollSeq === seq) suppressScrollSeq = 0;
+      if (suppressScrollSeq === seq) {
+        suppressScrollSeq = 0;
+        lastProgrammaticScroll = null;
+      }
     });
   }
 
   function setUnifiedScroll(top) {
     beginSuppressScroll();
     unified.scrollTop = top;
+    lastProgrammaticScroll = Math.round(unified.scrollTop);
+  }
+
+  function pauseAutoFollow() {
+    if (normalizeStatus(state.stageInfo.stageStatus) !== 'RUNNING') return;
+    if (state.autoFollow) state.autoFollow = false;
+    newLinesBtn.classList.remove('jfs-hidden');
   }
 
   function syncStepCursors(rawData, incremental) {
@@ -150,11 +163,11 @@ export function createLogDrawer(opts) {
     const tRect = target.getBoundingClientRect();
     const relTop = (tRect.top - uRect.top) + unified.scrollTop;
     if (center) {
-      unified.scrollTop = Math.max(0, relTop - (unified.clientHeight - tRect.height) / 2);
+      setUnifiedScroll(Math.max(0, relTop - (unified.clientHeight - tRect.height) / 2));
     } else if (tRect.top < uRect.top) {
-      unified.scrollTop = Math.max(0, relTop - 8);
+      setUnifiedScroll(Math.max(0, relTop - 8));
     } else if (tRect.bottom > uRect.bottom) {
-      unified.scrollTop = Math.max(0, relTop - unified.clientHeight + tRect.height + 8);
+      setUnifiedScroll(Math.max(0, relTop - unified.clientHeight + tRect.height + 8));
     }
   }
 
@@ -191,7 +204,85 @@ export function createLogDrawer(opts) {
     return lineEl;
   }
 
-  function renderVirtualSlices() {
+  function getPaneTop(vp) {
+    if (unified.clientHeight > 0 && typeof vp.container.getBoundingClientRect === 'function' && typeof unified.getBoundingClientRect === 'function') {
+      return Math.max(0, vp.container.getBoundingClientRect().top - unified.getBoundingClientRect().top + unified.scrollTop);
+    }
+    return vp.container.offsetTop || 0;
+  }
+
+  function getPaneContentWidth(container) {
+    const cw = container && container.clientWidth > 0 ? container.clientWidth : 0;
+    if (cw > 120) return cw - 48;
+    const uw = unified.clientWidth > 0 ? unified.clientWidth : 1000;
+    const stepCol = container && container.classList && container.classList.contains('jfs-row-lines') ? 224 : 0;
+    return Math.max(200, uw - stepCol - 48);
+  }
+
+  function estimateItemHeight(item, paneWidth) {
+    if (!item || item.type !== 'line') return 24;
+    if (!state.wrapLines) return BASE_LINE_HEIGHT;
+    const prefixPx = 42 + (state.showTimestamps ? 124 : 0);
+    const usablePx = Math.max(120, paneWidth - prefixPx);
+    const charsPerRow = Math.max(24, Math.floor(usablePx / 6.9));
+    const rawLen = (item.plain || '').length;
+    const textLen = Math.max(1, rawLen > 24 && item.plain[4] === '-' && item.plain[7] === '-' ? rawLen - 21 : rawLen);
+    const rows = Math.max(1, Math.ceil(textLen / charsPerRow));
+    return rows * BASE_LINE_HEIGHT;
+  }
+
+  function rebuildOffsets(vp, fromIdx = 0) {
+    const n = vp.heights.length;
+    if (!vp.offsets || vp.offsets.length !== n + 1) {
+      vp.offsets = new Array(n + 1);
+      vp.offsets[0] = 0;
+      fromIdx = 0;
+    }
+    let acc = fromIdx > 0 ? vp.offsets[fromIdx] : 0;
+    if (fromIdx === 0) vp.offsets[0] = 0;
+    for (let i = fromIdx; i < n; i += 1) {
+      acc += vp.heights[i];
+      vp.offsets[i + 1] = acc;
+    }
+  }
+
+  function reestimateAllPanes() {
+    const prevTop = unified.scrollTop;
+    let anchorPane = null;
+    let anchorItemIdx = -1;
+    for (const vp of state.virtualPanes) {
+      if (!vp.virtualize) continue;
+      if (!anchorPane) {
+        const rel = prevTop - getPaneTop(vp);
+        if (rel >= 0 && rel < (vp.offsets[vp.items.length] || 0)) {
+          const w = computeVariableVirtualWindow(vp.offsets, rel, unified.clientHeight || 380, 0);
+          anchorPane = vp;
+          anchorItemIdx = w.visStart;
+        }
+      }
+      const paneW = getPaneContentWidth(vp.container);
+      for (let i = 0; i < vp.items.length; i += 1) {
+        vp.heights[i] = estimateItemHeight(vp.items[i], paneW);
+        vp.measured[i] = 0;
+      }
+      rebuildOffsets(vp, 0);
+      vp.needsSliceSync = true;
+    }
+    beginSuppressScroll();
+    if (anchorPane && anchorItemIdx >= 0 && anchorItemIdx < anchorPane.items.length) {
+      setUnifiedScroll(Math.max(0, getPaneTop(anchorPane) + (anchorPane.offsets[anchorItemIdx] || 0)));
+    } else {
+      lastProgrammaticScroll = Math.round(unified.scrollTop);
+    }
+    renderVirtualSlices({ force: true, preserveAnchor: false });
+    if (state.autoFollow && normalizeStatus(state.stageInfo.stageStatus) === 'RUNNING') {
+      setUnifiedScroll(unified.scrollHeight);
+    } else {
+      lastProgrammaticScroll = Math.round(unified.scrollTop);
+    }
+  }
+
+  function renderVirtualSlices({ force = false, preserveAnchor = true } = {}) {
     const panes = state.virtualPanes;
     if (panes.length === 0) return;
     const uScroll = unified.scrollTop;
@@ -201,25 +292,36 @@ export function createLogDrawer(opts) {
 
     // Read pass: measure all pane offsets before mutating DOM/styles
     const plans = panes.map((vp) => {
-      const paneTop = vp.container.offsetTop;
-      const relScroll = Math.max(0, uScroll - paneTop);
-      const viewTopInPane = uScroll > paneTop ? relScroll : 0;
-      const visibleHeightInPane = Math.max(0, (uScroll + uHeight) - Math.max(uScroll, paneTop));
+      const paneTop = vp.virtualize ? getPaneTop(vp) : 0;
+      const relScroll = uScroll - paneTop;
       const win = vp.virtualize
-        ? computeVirtualWindow(vp.items.length, viewTopInPane, visibleHeightInPane || uHeight, EST_LINE_HEIGHT, VIRTUAL_OVERSCAN)
-        : { startIdx: 0, endIdx: vp.items.length, topPx: 0, bottomPx: 0 };
+        ? computeVariableVirtualWindow(vp.offsets, relScroll, uHeight, VIRTUAL_OVERSCAN)
+        : { startIdx: 0, endIdx: vp.items.length, visStart: 0, visEnd: vp.items.length, topPx: 0, bottomPx: 0 };
       const activeItemIdx = (activeEntry && activeEntry.paneIdx === vp.paneIdx) ? activeEntry.itemIdx : -1;
       const activeLocalIdx = (activeEntry && activeEntry.paneIdx === vp.paneIdx) ? activeEntry.localMarkIdx : -1;
-      const sliceKey = `${win.startIdx}:${win.endIdx}:${qLower}:${activeItemIdx}:${activeLocalIdx}:${state.highlightedLine || 0}`;
-      return { vp, win, activeItemIdx, activeLocalIdx, sliceKey };
+      const queryKey = `${qLower}:${activeItemIdx}:${activeLocalIdx}:${state.highlightedLine || 0}`;
+      let shouldSkip = false;
+      if (!force && !vp.needsSliceSync && vp.hasRendered && vp.lastQueryKey === queryKey) {
+        if (!vp.virtualize) {
+          shouldSkip = vp.renderedStart === win.startIdx && vp.renderedEnd === win.endIdx;
+        } else if (win.visStart === win.visEnd) {
+          shouldSkip = vp.renderedStart === win.startIdx && vp.renderedEnd === win.endIdx;
+        } else {
+          const coversTop = (vp.renderedStart === 0) || (win.visStart >= vp.renderedStart + VIRTUAL_REUSE_MARGIN);
+          const coversBottom = (vp.renderedEnd === vp.items.length) || (win.visEnd <= vp.renderedEnd - VIRTUAL_REUSE_MARGIN);
+          shouldSkip = coversTop && coversBottom && vp.renderedStart <= win.visStart && vp.renderedEnd >= win.visEnd;
+        }
+      }
+      return { vp, win, relScroll, activeItemIdx, activeLocalIdx, queryKey, shouldSkip };
     });
 
     // Write pass: update only panes whose visible slice changed
-    for (const { vp, win, activeItemIdx, activeLocalIdx, sliceKey } of plans) {
-      if (vp.lastSliceKey === sliceKey) continue;
-      vp.lastSliceKey = sliceKey;
-      vp.topSpacer.style.height = `${win.topPx}px`;
-      vp.bottomSpacer.style.height = `${win.bottomPx}px`;
+    const updated = [];
+    for (const plan of plans) {
+      if (plan.shouldSkip) continue;
+      const { vp, win, activeItemIdx, activeLocalIdx, queryKey } = plan;
+      vp.topSpacer.style.height = `${Math.round(win.topPx)}px`;
+      vp.bottomSpacer.style.height = `${Math.round(win.bottomPx)}px`;
       vp.sliceEl.textContent = '';
       const frag = document.createDocumentFragment();
       for (let i = win.startIdx; i < win.endIdx; i += 1) {
@@ -229,6 +331,44 @@ export function createLogDrawer(opts) {
         frag.append(createItemNode(item, vp.segStatus, qLower, gLine, localMark));
       }
       vp.sliceEl.append(frag);
+      vp.renderedStart = win.startIdx;
+      vp.renderedEnd = win.endIdx;
+      vp.hasRendered = true;
+      vp.lastQueryKey = queryKey;
+      vp.needsSliceSync = false;
+      if (vp.virtualize) updated.push(plan);
+    }
+
+    // Measurement pass: reconcile real wrapped line heights so spacers stay exact
+    if (updated.length > 0 && unified.clientHeight > 0) {
+      let totalAnchorDelta = 0;
+      for (const { vp, win, relScroll } of updated) {
+        const children = vp.sliceEl.children;
+        let firstChanged = -1;
+        let deltaAbove = 0;
+        for (let k = 0; k < children.length; k += 1) {
+          const idx = win.startIdx + k;
+          const h = children[k].offsetHeight;
+          if (h > 0 && Math.abs(h - vp.heights[idx]) >= 0.5) {
+            if (vp.offsets[idx + 1] <= relScroll) {
+              deltaAbove += (h - vp.heights[idx]);
+            }
+            vp.heights[idx] = h;
+            vp.measured[idx] = 1;
+            if (firstChanged === -1) firstChanged = idx;
+          }
+        }
+        if (firstChanged !== -1) {
+          rebuildOffsets(vp, firstChanged);
+          vp.bottomSpacer.style.height = `${Math.round(Math.max(0, vp.offsets[vp.items.length] - vp.offsets[win.endIdx]))}px`;
+          if (preserveAnchor && !state.autoFollow && Math.abs(deltaAbove) >= 1) {
+            totalAnchorDelta += deltaAbove;
+          }
+        }
+      }
+      if (Math.abs(totalAnchorDelta) >= 1) {
+        setUnifiedScroll(Math.max(0, unified.scrollTop + totalAnchorDelta));
+      }
     }
   }
 
@@ -236,9 +376,9 @@ export function createLogDrawer(opts) {
     const vp = state.virtualPanes[paneIdx];
     if (!vp) return;
     if (vp.virtualize) {
-      const approxTop = vp.container.offsetTop + itemIdx * EST_LINE_HEIGHT;
+      const approxTop = getPaneTop(vp) + (vp.offsets[itemIdx] ?? itemIdx * BASE_LINE_HEIGHT);
       setUnifiedScroll(Math.max(0, approxTop - (center ? (unified.clientHeight || 380) / 2 : 24)));
-      renderVirtualSlices();
+      renderVirtualSlices({ force: true, preserveAnchor: false });
     }
     const item = vp.items[itemIdx];
     if (item && item.type === 'line') {
@@ -267,6 +407,7 @@ export function createLogDrawer(opts) {
     const cur = state.matchEntries[state.activeMarkIdx];
     matchCountEl.textContent = `${state.activeMarkIdx + 1} / ${total}`;
     if (scrollToActive) {
+      pauseAutoFollow();
       scrollToPaneItem(cur.paneIdx, cur.itemIdx, false);
     }
     renderVirtualSlices();
@@ -277,6 +418,7 @@ export function createLogDrawer(opts) {
   }
 
   function jumpToFirstError() {
+    pauseAutoFollow();
     if (state.firstErrorTarget) {
       scrollToPaneItem(state.firstErrorTarget.paneIdx, state.firstErrorTarget.itemIdx, true);
       return;
@@ -288,6 +430,7 @@ export function createLogDrawer(opts) {
   function scrollToLine(lineNum) {
     const loc = state.lineLookup.get(lineNum);
     if (!loc) return false;
+    pauseAutoFollow();
     state.highlightedLine = lineNum;
     scrollToPaneItem(loc.paneIdx, loc.itemIdx, true);
     renderVirtualSlices();
@@ -319,11 +462,19 @@ export function createLogDrawer(opts) {
     const topSpacer = el('div', 'jfs-log-vspacer');
     const sliceEl = el('div', 'jfs-log-vslice');
     const bottomSpacer = el('div', 'jfs-log-vspacer');
-    if (virtualize) bottomSpacer.style.height = `${items.length * EST_LINE_HEIGHT}px`;
-    container.append(topSpacer, sliceEl, bottomSpacer);
+    const paneW = getPaneContentWidth(container);
+    const heights = virtualize ? items.map((it) => estimateItemHeight(it, paneW)) : [];
+    const measured = virtualize ? new Array(items.length).fill(0) : [];
+    const offsets = [];
     const vp = {
-      paneIdx, container, topSpacer, sliceEl, bottomSpacer, items, segStatus, lineNumbers, virtualize, lastSliceKey: ''
+      paneIdx, container, topSpacer, sliceEl, bottomSpacer, items, segStatus, lineNumbers, virtualize,
+      heights, measured, offsets, renderedStart: 0, renderedEnd: 0, hasRendered: false, lastQueryKey: '', needsSliceSync: false
     };
+    if (virtualize) {
+      rebuildOffsets(vp, 0);
+      bottomSpacer.style.height = `${Math.round(vp.offsets[items.length] || 0)}px`;
+    }
+    container.append(topSpacer, sliceEl, bottomSpacer);
     state.virtualPanes.push(vp);
     return vp;
   }
@@ -341,6 +492,8 @@ export function createLogDrawer(opts) {
   function buildSegmentRow(seg, idx, segLineBase, useVirtual, qLower) {
     const sid = seg.stepId || String(idx);
     const segLines = Array.isArray(seg.lines) ? seg.lines : [];
+    let segChars = 0;
+    for (const l of segLines) segChars += String(l || '').length;
     state.stepCommandMap.set(sid, seg.fullCommand || [seg.command, seg.detail].filter(Boolean).join(' ') || 'step');
 
     const segSt = normalizeStatus(seg.status);
@@ -391,7 +544,7 @@ export function createLogDrawer(opts) {
       rowEl: row, dotEl: dot, subEl, linesPaneEl: linesPane,
       paneIdx: vp ? vp.paneIdx : -1, segStatus: segSt,
       detail: seg.detail || '', durationMillis: seg.durationMillis,
-      lineBase: segLineBase, lineCount: segLines.length, hasCopyBtn: segLines.length > 0
+      lineBase: segLineBase, lineCount: segLines.length, charCount: segChars, hasCopyBtn: segLines.length > 0
     });
     return row;
   }
@@ -458,7 +611,7 @@ export function createLogDrawer(opts) {
       }
       state.totalSegLines = totalSegLines;
       state.totalSegChars = totalSegChars;
-      const useVirtual = totalSegLines > VIRTUAL_THRESHOLD || totalSegChars > VIRTUAL_CHAR_THRESHOLD;
+      const stageLarge = totalSegLines > VIRTUAL_THRESHOLD;
       let lineBase = 0;
       segments.forEach((seg, idx) => {
         const segLines = Array.isArray(seg.lines) ? seg.lines : [];
@@ -469,8 +622,13 @@ export function createLogDrawer(opts) {
           state.stepCommandMap.set(sid, seg.fullCommand || [seg.command, seg.detail].filter(Boolean).join(' ') || 'step');
           return;
         }
+        let segChars = 0;
+        for (const l of segLines) segChars += String(l || '').length;
+        const segUseVirtual = segLines.length > VIRTUAL_THRESHOLD
+          || segChars > VIRTUAL_CHAR_THRESHOLD
+          || (stageLarge && segLines.length > SMALL_SEGMENT_LINE_THRESHOLD);
         renderedRows += 1;
-        unified.append(buildSegmentRow(seg, idx, segLineBase, useVirtual, qLower));
+        unified.append(buildSegmentRow(seg, idx, segLineBase, segUseVirtual, qLower));
       });
       if (renderedRows === 0) unified.append(el('div', 'jfs-log-empty', t('log.noCommandsMatch', 'No commands match filter.')));
     } else if (rawLines.length > 0) {
@@ -549,6 +707,14 @@ export function createLogDrawer(opts) {
     if (stepBtn) { state.selectedStepId = state.selectedStepId === stepBtn.dataset.stepId ? null : stepBtn.dataset.stepId; renderBody(); }
   });
 
+  unified.addEventListener('wheel', (e) => {
+    if (e.deltaY < 0) pauseAutoFollow();
+  }, { passive: true });
+
+  unified.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'Home') pauseAutoFollow();
+  });
+
   unified.addEventListener('scroll', () => {
     if (state.virtualPanes.some((vp) => vp.virtualize)) {
       if (!scrollRaf) {
@@ -558,7 +724,14 @@ export function createLogDrawer(opts) {
         });
       }
     }
-    if (suppressScrollSeq > 0 || normalizeStatus(state.stageInfo.stageStatus) !== 'RUNNING') return;
+    if (suppressScrollSeq > 0) {
+      if (lastProgrammaticScroll !== null && Math.abs(Math.round(unified.scrollTop) - lastProgrammaticScroll) <= 2) {
+        return;
+      }
+      suppressScrollSeq = 0;
+      lastProgrammaticScroll = null;
+    }
+    if (normalizeStatus(state.stageInfo.stageStatus) !== 'RUNNING') return;
     const atBottom = unified.scrollHeight - unified.scrollTop - unified.clientHeight < 28;
     state.autoFollow = atBottom;
     newLinesBtn.classList.toggle('jfs-hidden', atBottom);
@@ -604,7 +777,13 @@ export function createLogDrawer(opts) {
     state.activeMarkIdx = (state.activeMarkIdx + 1) % state.matchEntries.length; updateMatchUi(true);
   });
   jumpErrBtn.addEventListener('click', jumpToFirstError);
-  newLinesBtn.addEventListener('click', () => { state.autoFollow = true; setUnifiedScroll(unified.scrollHeight); renderVirtualSlices(); newLinesBtn.classList.add('jfs-hidden'); });
+  newLinesBtn.addEventListener('click', () => {
+    state.autoFollow = true;
+    setUnifiedScroll(unified.scrollHeight);
+    renderVirtualSlices({ preserveAnchor: false });
+    setUnifiedScroll(unified.scrollHeight);
+    newLinesBtn.classList.add('jfs-hidden');
+  });
   tsBtn.addEventListener('click', () => {
     state.showTimestamps = !state.showTimestamps;
     tsBtn.querySelector('.jfs-btn-label').textContent = state.showTimestamps
@@ -613,12 +792,14 @@ export function createLogDrawer(opts) {
     tsBtn.classList.toggle('is-active', state.showTimestamps);
     tsBtn.setAttribute('aria-pressed', state.showTimestamps ? 'true' : 'false');
     unified.classList.toggle('jfs-hide-ts', !state.showTimestamps);
+    reestimateAllPanes();
   });
   wrapBtn.addEventListener('click', () => {
     state.wrapLines = !state.wrapLines;
     wrapBtn.classList.toggle('is-active', state.wrapLines);
     wrapBtn.setAttribute('aria-pressed', state.wrapLines ? 'true' : 'false');
     unified.classList.toggle('jfs-no-wrap', !state.wrapLines);
+    reestimateAllPanes();
   });
   expandBtn.addEventListener('click', () => {
     state.expandedHeight = !state.expandedHeight;
@@ -627,6 +808,8 @@ export function createLogDrawer(opts) {
     const lbl = expandBtn.querySelector('.jfs-btn-label');
     if (lbl) lbl.textContent = state.expandedHeight ? t('log.collapse', 'Collapse') : t('log.expand', 'Expand');
     unified.classList.toggle('is-expanded', state.expandedHeight);
+    beginSuppressScroll();
+    lastProgrammaticScroll = Math.round(unified.scrollTop);
     renderVirtualSlices();
   });
   errBtn.addEventListener('click', () => {
@@ -666,8 +849,8 @@ export function createLogDrawer(opts) {
   });
   closeBtn.addEventListener('click', () => onClose(runUid));
 
-  function canApplyIncrementalInPlace(rawData, merged) {
-    if (!state.initialDataApplied || !rawData || rawData.reset || !state.data || merged.trimmed) return false;
+  function canApplyIncrementalInPlace(rawData, merged, incremental) {
+    if (!incremental || !state.initialDataApplied || !rawData || rawData.reset || !state.data || merged.trimmed) return false;
     if (Boolean(merged.truncated) !== Boolean(state.data.truncated)) return false;
     if (state.onlyErrors || state.cmdSearch.trim() || state.logSearch.trim() || state.selectedStepId) return false;
     return Array.isArray(state.data.segments) && state.data.segments.length > 0 && Array.isArray(rawData.segments);
@@ -685,9 +868,21 @@ export function createLogDrawer(opts) {
     }
     state.totalSegLines += addedLines;
     state.totalSegChars += addedChars;
-    const useVirtualNow = state.totalSegLines > VIRTUAL_THRESHOLD || state.totalSegChars > VIRTUAL_CHAR_THRESHOLD;
-    if (useVirtualNow && state.virtualPanes.some((vp) => !vp.virtualize)) {
-      return false;
+    const stageLargeNow = state.totalSegLines > VIRTUAL_THRESHOLD;
+    for (const dSeg of deltaSegs) {
+      const sid = dSeg.stepId;
+      const rowInfo = sid ? state.rowByStepId.get(sid) : null;
+      if (!rowInfo || rowInfo.paneIdx < 0) continue;
+      const vp = state.virtualPanes[rowInfo.paneIdx];
+      if (!vp || vp.virtualize) continue;
+      const dLines = Array.isArray(dSeg.lines) ? dSeg.lines : [];
+      let dChars = 0;
+      for (const l of dLines) dChars += String(l || '').length;
+      const nextLines = rowInfo.lineCount + dLines.length;
+      const nextChars = (rowInfo.charCount || 0) + dChars;
+      if (nextLines > VIRTUAL_THRESHOLD || nextChars > VIRTUAL_CHAR_THRESHOLD || (stageLargeNow && nextLines > SMALL_SEGMENT_LINE_THRESHOLD)) {
+        return false;
+      }
     }
 
     let lineBase = 0;
@@ -702,10 +897,18 @@ export function createLogDrawer(opts) {
       const sid = dSeg.stepId || String(state.rowByStepId.size + i);
       const rowInfo = state.rowByStepId.get(sid);
       const dLines = Array.isArray(dSeg.lines) ? dSeg.lines : [];
+      let dChars = 0;
+      for (const l of dLines) dChars += String(l || '').length;
 
       if (!rowInfo) {
         const mergedSeg = (state.data.segments || []).find((s) => s.stepId === sid) || dSeg;
-        unified.append(buildSegmentRow(mergedSeg, state.rowByStepId.size, newLineOffset, useVirtualNow, ''));
+        const mLines = Array.isArray(mergedSeg.lines) ? mergedSeg.lines : [];
+        let mChars = 0;
+        for (const l of mLines) mChars += String(l || '').length;
+        const segUseVirtual = mLines.length > VIRTUAL_THRESHOLD
+          || mChars > VIRTUAL_CHAR_THRESHOLD
+          || (stageLargeNow && mLines.length > SMALL_SEGMENT_LINE_THRESHOLD);
+        unified.append(buildSegmentRow(mergedSeg, state.rowByStepId.size, newLineOffset, segUseVirtual, ''));
         newLineOffset += dLines.length;
         continue;
       }
@@ -741,16 +944,21 @@ export function createLogDrawer(opts) {
       });
       const baseForStep = rowInfo.lineBase + rowInfo.lineCount;
       rowInfo.lineCount += dLines.length;
+      rowInfo.charCount = (rowInfo.charCount || 0) + dChars;
 
       if (rowInfo.paneIdx < 0) {
         if (newItems.length > 0) {
-          const vp = registerPane(rowInfo.linesPaneEl, newItems, segSt, baseForStep, useVirtualNow);
+          const segUseVirtual = rowInfo.lineCount > VIRTUAL_THRESHOLD
+            || rowInfo.charCount > VIRTUAL_CHAR_THRESHOLD
+            || (stageLargeNow && rowInfo.lineCount > SMALL_SEGMENT_LINE_THRESHOLD);
+          const vp = registerPane(rowInfo.linesPaneEl, newItems, segSt, baseForStep, segUseVirtual);
           rowInfo.paneIdx = vp.paneIdx;
         }
       } else {
         const vp = state.virtualPanes[rowInfo.paneIdx];
+        const prevItemCount = vp.items.length;
         vp.segStatus = segSt;
-        vp.lastSliceKey = '';
+        const paneW = vp.virtualize ? getPaneContentWidth(vp.container) : 0;
         const frag = !vp.virtualize ? document.createDocumentFragment() : null;
         for (const item of newItems) {
           const itemIdx = vp.items.length;
@@ -758,6 +966,10 @@ export function createLogDrawer(opts) {
           vp.items.push(adjItem);
           const gLine = adjItem.type === 'line' ? (rowInfo.lineBase + adjItem.index + 1) : 0;
           vp.lineNumbers.push(gLine);
+          if (vp.virtualize) {
+            vp.heights.push(estimateItemHeight(adjItem, paneW));
+            vp.measured.push(0);
+          }
           if (adjItem.type === 'line') {
             state.lineLookup.set(gLine, { paneIdx: vp.paneIdx, itemIdx });
             if ((ERR_LINE_RE.test(adjItem.plain) || WARN_LINE_RE.test(adjItem.plain)) && !state.firstErrorTarget) {
@@ -768,7 +980,16 @@ export function createLogDrawer(opts) {
         }
         if (frag) {
           vp.sliceEl.append(frag);
-          vp.lastSliceKey = `0:${vp.items.length}::-1:-1:${state.highlightedLine || 0}`;
+          vp.renderedEnd = vp.items.length;
+          vp.hasRendered = true;
+        } else if (vp.virtualize) {
+          rebuildOffsets(vp, prevItemCount);
+          const tailVisible = !vp.hasRendered || vp.renderedEnd >= prevItemCount;
+          if (tailVisible) {
+            vp.needsSliceSync = true;
+          } else {
+            vp.bottomSpacer.style.height = `${Math.round(Math.max(0, vp.offsets[vp.items.length] - vp.offsets[vp.renderedEnd]))}px`;
+          }
         }
       }
       newLineOffset += dLines.length;
@@ -816,11 +1037,17 @@ export function createLogDrawer(opts) {
           updateHeaderMeta();
           return;
         }
-        data = mergeIncrementalLogData(state.data, data, { fullLoaded: state.fullLoaded });
+        data = mergeIncrementalLogData(state.data, data, {
+          fullLoaded: state.fullLoaded,
+          pauseTrim: !state.autoFollow,
+          maxBytes: state.fullLoaded || !state.autoFollow ? 2097152 : 524288,
+          maxLines: state.fullLoaded || !state.autoFollow ? 20000 : 5000,
+          trimHeadroom: 0.8
+        });
       }
       state.nextByte = (data && Number.isFinite(data.nextByte)) ? data.nextByte : null;
       const nextSig = dataSig(data);
-      const canInPlace = canApplyIncrementalInPlace(rawData, data);
+      const canInPlace = canApplyIncrementalInPlace(rawData, data, incremental);
       state.initialDataApplied = true;
       state.loading = false; state.errorMsg = ''; state.data = data;
       if (!isFirst && nextSig === state.dataSig) {
@@ -849,7 +1076,8 @@ export function createLogDrawer(opts) {
         jumpToFirstError();
       } else if (willAutoFollow) {
         setUnifiedScroll(unified.scrollHeight);
-        renderVirtualSlices();
+        renderVirtualSlices({ preserveAnchor: false });
+        setUnifiedScroll(unified.scrollHeight);
         newLinesBtn.classList.add('jfs-hidden');
       } else if (!isFirst) {
         if (!didInPlace) setUnifiedScroll(prevScroll);

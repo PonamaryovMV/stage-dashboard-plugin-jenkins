@@ -6,6 +6,7 @@ import {
   isErrorOrWarnLine,
   buildDisplayItems,
   computeVirtualWindow,
+  computeVariableVirtualWindow,
   countSubstringMatches,
   buildLogPermalink,
   parseLogPermalink,
@@ -89,6 +90,37 @@ test('computeVirtualWindow slices large lists with overscan and spacers', () => 
 
   const empty = computeVirtualWindow(0, 0, 360, 18, 10);
   assert.deepEqual(empty, { startIdx: 0, endIdx: 0, topPx: 0, bottomPx: 0 });
+
+  // #A91 regression: startIdx and topPx must never exceed totalCount when scrolled far past a short pane
+  const past = computeVirtualWindow(12, 2500, 380, 18, 25);
+  assert.equal(past.startIdx, 0);
+  assert.equal(past.endIdx, 12);
+  assert.ok(past.topPx <= 12 * 18);
+  const farPast = computeVirtualWindow(12, 50000, 380, 18, 0);
+  assert.equal(farPast.startIdx, 12);
+  assert.equal(farPast.endIdx, 12);
+  assert.equal(farPast.topPx, 12 * 18);
+  assert.equal(farPast.bottomPx, 0);
+});
+
+test('computeVariableVirtualWindow maps variable-height wrapped lines without exceeding totalHeight (#A91)', () => {
+  // 10 items: alternating 18px and 72px -> total = 5*18 + 5*72 = 450px
+  const offsets = [0];
+  for (let i = 0; i < 10; i += 1) offsets.push(offsets[i] + (i % 2 === 0 ? 18 : 72));
+  const mid = computeVariableVirtualWindow(offsets, 120, 100, 1);
+  assert.equal(mid.visStart, 3); // [90..108]=idx2, [108..180]=idx3 -> contains 120
+  assert.equal(mid.startIdx, 2);
+  assert.ok(mid.endIdx >= mid.visEnd);
+  assert.equal(mid.topPx, offsets[mid.startIdx]);
+  assert.equal(mid.bottomPx, 450 - offsets[mid.endIdx]);
+
+  // Completely above viewport: must stay pinned to totalHeight (never runaway)
+  const above = computeVariableVirtualWindow(offsets, 99999, 380, 30);
+  assert.deepEqual(above, { startIdx: 10, endIdx: 10, visStart: 10, visEnd: 10, topPx: 450, bottomPx: 0 });
+
+  // Completely below viewport: renders empty slice with bottomPx = totalHeight
+  const below = computeVariableVirtualWindow(offsets, -600, 380, 30);
+  assert.deepEqual(below, { startIdx: 0, endIdx: 0, visStart: 0, visEnd: 0, topPx: 0, bottomPx: 450 });
 });
 
 test('countSubstringMatches counts case-insensitive occurrences', () => {
@@ -156,4 +188,15 @@ test('mergeIncrementalLogData enforces rolling buffer cap and sets truncated/tri
   assert.deepEqual(merged.segments[0].lines, ['line-3', 'line-4', 'line-5']);
   assert.equal(merged.truncated, true);
   assert.equal(merged.trimmed, true);
+
+  // #A91: pauseTrim lifts cap while reading so earlier lines are not deleted under the user
+  const kept = mergeIncrementalLogData(existing, {
+    lines: [],
+    segments: [{ stepId: 's1', status: 'RUNNING', lines: ['line-4', 'line-5'] }],
+    nextByte: 40,
+    hasMore: false,
+    reset: false
+  }, { pauseTrim: true });
+  assert.equal(kept.trimmed, false);
+  assert.equal(kept.segments[0].lines.length, 5);
 });
