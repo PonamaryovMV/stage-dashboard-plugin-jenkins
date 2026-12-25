@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [0.5.0-rc3] - 2026-12-25
+
+### Added
+- **Единая таблица «Очередь экзекьюторов» и pre-stage индикация ожидания (`#A93`):**
+  - В `StageWaitExtractor`, `StageTreeExtractor`, `RunGraphDto` и `StageNodeDto` добавлено извлечение ожидания экзекьютора/блокировки на уровне запуска (до первого `stage`, когда `stages = []`), извлечение `waitMessage` и fallback-метки из активного `Queue.Item`, а также `waitSinceMillis` для 1s live-таймера; `FleetQueueListener` теперь обрабатывает и `PlaceholderTask` (`getOwnerTask()`) с немедленной инвалидацией активного `GraphCache`.
+  - Добавлен модуль `fleet-wait-banner.js` (единая сворачиваемая таблица над лентой карточек с чипами-фильтрами по каждому `label` и переходом к карточке, скрывается автоматически при `0` ожиданий), рельс + плашка ожидания при `stages = []` и исторический pre-stage бейдж в `subway-renderer.js`, `tiles-renderer.js`, `timeline-renderer.js`, `fleet-dom.js`, `fleet-poller.js`, `fleet-reconcile.js`, `fleet-actions.js`, `jfs-cards.css` и `Messages*.properties`.
+  - Добавлены тесты `test-js/wait-banner.test.mjs`, дополнительные кейсы в `StageWaitExtractorTest` и демо-пайплайны `docs/demo-pipelines/executor-wait-demo-pipeline.md`.
+
+### Fixed
+- **Каскадная остановка дочерних пайплайнов и сборок в очереди с учётом прав `Item.CANCEL` (`#A92`):**
+  - Выделен `FleetAbortSupport` (`FleetStagesRestApi#doAbort`): перед остановкой под правами вызывающего пользователя рекурсивно (до глубины 5) собирает активные downstream-сборки (`DownstreamBuildAction` + `FleetRunIndex#getDownstreamRefs`) и ожидающие элементы очереди (`Cause.UpstreamCause`), проверяя `Item.CANCEL` на каждой цели и пропуская недоступные без утечки их существования.
+  - Вместо немедленного `doTerm()` + `doKill()` через 250 мс выполняется мягкий `WorkflowRun#doStop()` (для freestyle — `Executor#interrupt(Result.ABORTED)`) с отложенной эскалацией в `doTerm()` через 5 с; ответ `POST api/abort` дополнен счётчиками `stoppedCount`, `cancelledQueueCount` и `skippedCount`.
+  - Добавлен интеграционный тест `FleetAbortSupportTest` (проверка каскадной остановки `wait: false` дочернего пайплайна и пропуска дочерней джобы без `Item.CANCEL`).
+
 ## [0.5.0-rc2] - 2026-12-22
 
 ### Fixed

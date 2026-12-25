@@ -82,6 +82,7 @@ export function createFleetControls({
       .forEach((node) => node.classList.toggle('jfs-hidden', hide));
     if (hide) {
       dom.errorBanner.classList.add('jfs-hidden');
+      if (dom.waitBanner) dom.waitBanner.classList.add('jfs-hidden');
       dom.clusterBanner.classList.add('jfs-hidden');
       dom.emptyBox.classList.add('jfs-hidden');
       clearTimeout(state.pollTimer);

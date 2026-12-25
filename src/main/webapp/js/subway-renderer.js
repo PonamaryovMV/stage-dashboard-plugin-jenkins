@@ -13,7 +13,7 @@ import {
   buildTip, worstStatus, isHubExpanded, isArgoExpanded,
   buildBranchPath, computeBranchColumns, trackBadgeWidth,
   buildHubTrackDescriptors, formatParallelSummaryLabel, parallelSummaryPillWidth, measureTrackGroup,
-  hasWaitBadge, waitBadgeLabel, waitLeadWidth, formatWaitTooltip, stageWorkDurationMillis
+  hasRunWaitBadge, hasWaitBadge, runWaitStageObj, waitBadgeLabel, waitLeadWidth, formatWaitTooltip, stageWorkDurationMillis
 } from './subway-geometry.js';
 
 export { formatDuration, isHubExpanded, isArgoExpanded };
@@ -414,6 +414,47 @@ function renderUpstreamPrefix(run, yMain, safeUrlResolver) {
 export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'auto', i18n = {}, opts = {}) {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   if (stages.length === 0) {
+    if (run && hasRunWaitBadge(run) && run.waiting) {
+      const leadStage = runWaitStageObj(run);
+      const leadW = Math.max(96, waitLeadWidth(leadStage));
+      const startX = 32;
+      const endRailX = startX + R_TERMINAL + leadW + 18;
+      const svgW = endRailX + 18;
+      const yMain = 42;
+      const railSvg = `<svg viewBox="0 0 ${svgW} 84" width="${svgW}" height="84" role="img" aria-label="${escapeXml(formatWaitTooltip(leadStage, i18n))}">
+        ${renderWaitLeadSegment(startX + R_TERMINAL + 2, endRailX - 7, yMain, leadStage, i18n)}
+        ${renderTerminalNode(startX, yMain, 'Start', 'start')}
+        <circle cx="${endRailX}" cy="${yMain}" r="7" fill="var(--jfs-card)" stroke="var(--jfs-warn)" stroke-width="2"/>
+      </svg>`;
+      const targetTxt = run.waitTarget ? String(run.waitTarget).trim() : '';
+      const titleTxt = run.waitReason === 'lock'
+        ? (i18n['wait.lock'] || 'Waiting for lock')
+        : (i18n['wait.preStageTitle'] || 'Waiting for available executor');
+      const reasonTxt = run.waitMessage || formatWaitTooltip(leadStage, i18n);
+      const durTxt = `${formatDuration(Number(run.waitPauseMillis) || 0)}…`;
+      const sinceAttr = run.waitSinceMillis > 0 ? ` data-wait-since="${escapeXml(run.waitSinceMillis)}"` : '';
+      const safeBuildUrl = safeUrlResolver && run.buildUrl ? safeUrlResolver(run.buildUrl) : null;
+      const logHref = safeBuildUrl ? `${safeBuildUrl.replace(/\/+$/, '')}/console` : null;
+      const logBtn = logHref
+        ? `<a class="jfs-btn jfs-btn-sm jfs-btn-link" href="${escapeXml(logHref)}" target="_blank" rel="noopener noreferrer">${escapeXml(i18n['wait.consoleLog'] || 'Console')}</a>`
+        : '';
+      return `<div class="jfs-wait-empty-rail">
+        ${railSvg}
+        <div class="jfs-wait-empty-card">
+          <div class="jfs-wait-empty-info">
+            <div class="jfs-wait-empty-head">
+              <span class="jfs-wait-empty-title">⏳ ${escapeXml(titleTxt)}</span>
+              ${targetTxt ? `<span class="jfs-wait-label-pill">${escapeXml(targetTxt)}</span>` : ''}
+            </div>
+            <div class="jfs-wait-empty-msg">${escapeXml(reasonTxt)}</div>
+          </div>
+          <div class="jfs-wait-empty-actions">
+            <span class="jfs-wait-dur jfs-tabular"${sinceAttr}>${escapeXml(durTxt)}</span>
+            ${logBtn}
+          </div>
+        </div>
+      </div>`;
+    }
     const emptyMsg = (run && (run.queued || normalizeStatus(run.status) === 'QUEUED'))
       ? `Queued${run.queueWhy ? `: ${String(run.queueWhy).slice(0, 64)}` : '...'}`
       : 'No stage graph data recorded for this run.';
@@ -460,14 +501,15 @@ export function renderSubwaySvg(run, hubOverrides, safeUrlResolver, hubMode = 'a
   const startX = upPrefix.startX;
   const firstRadius = stageMeta[0].isHub ? R_HUB : R_REGULAR;
   const firstErr = !stageMeta[0].expanded ? stages[0].errorSummary : null;
-  const firstWaitW = waitLeadWidth(stages[0]);
+  const firstLeadStage = hasWaitBadge(stages[0]) ? stages[0] : (hasRunWaitBadge(run) ? runWaitStageObj(run) : null);
+  const firstWaitW = firstLeadStage ? waitLeadWidth(firstLeadStage) : 0;
   let curX = Math.max(
     startX + R_TERMINAL + firstRadius + 28 + firstWaitW,
     startX + Math.round(stageLabelSpan(stages[0].name, stages[0].note, firstErr) / 2) + 10 + firstWaitW
   );
   let maxX = curX, lastRightEdge = curX, argoRightX = 0, argoBottomY = 0;
-  let trunkSvg = upPrefix.svg + (hasWaitBadge(stages[0])
-    ? renderWaitLeadSegment(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain, stages[0], i18n)
+  let trunkSvg = upPrefix.svg + (firstLeadStage
+    ? renderWaitLeadSegment(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain, firstLeadStage, i18n)
     : renderNeutralRail(startX + R_TERMINAL + 2, curX - firstRadius - 2, yMain));
   let branchesSvg = '', nodesSvg = renderTerminalNode(startX, yMain, 'Start', 'start'), argoSvg = '';
   const argoAnchorIndex = (run && run.argoCd) ? resolveArgoAnchorIndex(stages, run.argoStageName) : -1;

@@ -7,7 +7,7 @@
 
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
 import { safeArgoLink } from './subway-argo.js';
-import { formatDownstreamLabel, formatDuration, hasWaitBadge, waitBadgeLabel, formatWaitTooltip } from './subway-geometry.js';
+import { formatDownstreamLabel, formatDuration, hasRunWaitBadge, hasWaitBadge, runWaitStageObj, waitBadgeLabel, formatWaitTooltip } from './subway-geometry.js';
 
 const STATUS_LABELS_RU = {
   SUCCESS: 'Успешно',
@@ -198,6 +198,17 @@ function renderParallelGroup(stage, run, safeUrlResolver) {
 export function renderTilesHtml(run, safeUrlResolver) {
   const stages = Array.isArray(run && run.stages) ? run.stages : [];
   if (stages.length === 0) {
+    if (run && hasRunWaitBadge(run) && run.waiting) {
+      const lead = runWaitStageObj(run);
+      const dur = `${formatDuration(Number(run.waitPauseMillis) || 0)}…`;
+      const target = run.waitTarget ? ` · ${String(run.waitTarget).trim()}` : '';
+      return `<div class="jfs-tiles-wrap"><div class="jfs-tile" style="--tile-col:var(--jfs-warn)">
+        <div class="jfs-tile-top">${shapeIconSvg('QUEUED', 30)}<span class="jfs-tile-dur jfs-tabular">${escapeXml(dur)}</span></div>
+        <div class="jfs-tile-name">${escapeXml(run.waitReason === 'lock' ? 'Waiting for lock' : 'Waiting for executor')}</div>
+        <div class="jfs-tile-wait">${escapeXml(`${waitBadgeLabel(lead)}${target}`)}</div>
+        ${run.waitMessage ? `<div class="jfs-tile-note">${escapeXml(run.waitMessage)}</div>` : ''}
+      </div></div>`;
+    }
     const isQueued = Boolean(run && (run.queued || normalizeStatus(run.status) === 'QUEUED'));
     const msg = isQueued
       ? `В очереди${run.queueWhy ? `: ${run.queueWhy}` : '...'}`

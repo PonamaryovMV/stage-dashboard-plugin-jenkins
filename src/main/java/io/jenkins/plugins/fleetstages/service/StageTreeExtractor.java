@@ -8,6 +8,7 @@ import io.jenkins.plugins.fleetstages.model.StageNodeDto;
 import io.jenkins.plugins.fleetstages.service.RunMetadataExtractor.RunEnvInfo;
 import io.jenkins.plugins.fleetstages.service.StageNodeSupport.BranchBuilder;
 import io.jenkins.plugins.fleetstages.service.StageNodeSupport.StageBuilder;
+import io.jenkins.plugins.fleetstages.service.StageWaitExtractor.RunWaitInfo;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -88,6 +89,14 @@ public final class StageTreeExtractor {
             dto.setTestSummary(tests.total, tests.failed, tests.skipped);
         }
         dto.setQueued(false);
+        if (extracted.runWait != null) {
+            dto.setWaiting(extracted.runWait.waiting);
+            dto.setWaitReason(extracted.runWait.waitReason);
+            dto.setWaitTarget(extracted.runWait.waitTarget);
+            dto.setWaitMessage(extracted.runWait.waitMessage);
+            dto.setWaitPauseMillis(extracted.runWait.pauseMillis);
+            dto.setWaitSinceMillis(extracted.runWait.waiting ? extracted.runWait.waitSinceMillis : 0L);
+        }
         dto.setCanAbort(building && job.hasPermission(Item.CANCEL));
         dto.setCanRebuild(!building && job.hasPermission(Item.BUILD) && job.isBuildable());
         return dto;
@@ -116,15 +125,21 @@ public final class StageTreeExtractor {
 
     private static ExtractionResult extractStagesWithMetadata(WorkflowRun run) {
         if (run == null) {
-            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList());
+            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList(), null);
         }
         FlowExecution execution = run.getExecution();
         if (execution == null) {
-            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList());
+            long now = System.currentTimeMillis();
+            RunWaitInfo runWait = StageWaitExtractor.applyStageWaits(
+                    run, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), now);
+            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList(), runWait);
         }
         List<FlowNode> heads = execution.getCurrentHeads();
         if (heads == null || heads.isEmpty()) {
-            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList());
+            long now = System.currentTimeMillis();
+            RunWaitInfo runWait = StageWaitExtractor.applyStageWaits(
+                    run, Collections.emptyList(), Collections.emptyMap(), Collections.emptyMap(), now);
+            return new ExtractionResult(Collections.emptyList(), null, Collections.emptyList(), runWait);
         }
 
         List<FlowNode> nodes = scanTopologically(heads);
@@ -149,14 +164,15 @@ public final class StageTreeExtractor {
         if (runNodeName == null) {
             runNodeName = findAnyWorkspaceNode(nodes);
         }
+        long now = System.currentTimeMillis();
+        RunWaitInfo runWait = StageWaitExtractor.applyStageWaits(
+                run, nodes, allBuildersById, endNodesByStartId, now);
         if (allBuildersById.isEmpty()) {
-            return new ExtractionResult(Collections.emptyList(), runNodeName, nodes);
+            return new ExtractionResult(Collections.emptyList(), runNodeName, nodes, runWait);
         }
 
         StageNodeSupport.applyScopedErrorsAndWarnings(nodes, allBuildersById, endNodesByStartId);
         StageNodeSupport.applyStageDescriptions(nodes, allBuildersById);
-        long now = System.currentTimeMillis();
-        StageWaitExtractor.applyStageWaits(nodes, allBuildersById, now);
         filterEmptyPostStages(nodes, trunkStages, allBuildersById, endNodesByStartId);
 
         boolean runBuilding = run.isBuilding();
@@ -165,7 +181,7 @@ public final class StageTreeExtractor {
         for (StageBuilder sb : trunkStages) {
             stages.add(StageNodeSupport.buildStageDto(sb, endNodesByStartId, runBuilding, runResult, now));
         }
-        return new ExtractionResult(stages, runNodeName, nodes);
+        return new ExtractionResult(stages, runNodeName, nodes, runWait);
     }
 
     private static void filterEmptyPostStages(
@@ -303,11 +319,14 @@ public final class StageTreeExtractor {
         private final List<StageNodeDto> stages;
         private final String runNodeName;
         private final List<FlowNode> nodes;
+        private final RunWaitInfo runWait;
 
-        private ExtractionResult(List<StageNodeDto> stages, String runNodeName, List<FlowNode> nodes) {
+        private ExtractionResult(
+                List<StageNodeDto> stages, String runNodeName, List<FlowNode> nodes, RunWaitInfo runWait) {
             this.stages = stages;
             this.runNodeName = runNodeName;
             this.nodes = nodes;
+            this.runWait = runWait;
         }
     }
 }

@@ -442,6 +442,14 @@ export function writeHideQueuedPref(hidden) {
   try { window.localStorage.setItem('jfs-hide-queued', hidden ? '1' : '0'); } catch (_) {}
 }
 
+export function readWaitTableOpenPref() {
+  try { return window.localStorage.getItem('jfs-wait-table-open') !== '0'; } catch (_) { return true; }
+}
+
+export function writeWaitTableOpenPref(open) {
+  try { window.localStorage.setItem('jfs-wait-table-open', open ? '1' : '0'); } catch (_) {}
+}
+
 export function openRebuildModal(opts) {
   return openRebuildModalImpl({ ...opts, postRunAction });
 }

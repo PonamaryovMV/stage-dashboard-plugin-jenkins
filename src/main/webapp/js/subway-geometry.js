@@ -24,6 +24,24 @@ export function hasWaitBadge(stage) {
   return pauseMs >= WAIT_BADGE_THRESHOLD_MS;
 }
 
+export function hasRunWaitBadge(run) {
+  if (!run) return false;
+  if (run.waiting === true) return true;
+  const pauseMs = Number(run.waitPauseMillis) || 0;
+  return pauseMs >= WAIT_BADGE_THRESHOLD_MS;
+}
+
+export function runWaitStageObj(run) {
+  if (!run) return null;
+  return {
+    waiting: Boolean(run.waiting),
+    pauseMillis: Number(run.waitPauseMillis) || 0,
+    waitSinceMillis: Number(run.waitSinceMillis) || 0,
+    waitReason: run.waitReason || 'agent',
+    waitTarget: run.waitTarget || ''
+  };
+}
+
 export function waitBadgeLabel(stage) {
   if (!stage) return '';
   const ico = stage.waitReason === 'lock' ? '🔒' : '⏳';

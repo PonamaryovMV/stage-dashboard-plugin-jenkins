@@ -4,7 +4,8 @@
 
 import { normalizeStatus } from './icon-pack-c.js';
 import { formatDuration, isArgoExpanded, isHubExpanded, renderSubwaySvg } from './subway-renderer.js';
-import { DEFAULT_PARALLEL_COLLAPSE_THRESHOLD, isParallelGroupExpanded } from './subway-geometry.js';
+import { DEFAULT_PARALLEL_COLLAPSE_THRESHOLD, hasRunWaitBadge, isParallelGroupExpanded } from './subway-geometry.js';
+import { collectActiveWaits } from './fleet-wait-banner.js';
 import { renderTilesHtml } from './tiles-renderer.js';
 import { renderTimelineSvg } from './timeline-renderer.js';
 import { el, makeSvgIcon } from './fleet-log-helpers.js';
@@ -80,9 +81,11 @@ export function computeRunSignature(run, hubOverrides, hubMode = 'auto', viewMod
   const tags = run.tags ? Object.entries(run.tags).sort().map(([k, v]) => `${k}=${v}`).join(',') : '';
   const upSig = `${run.upstreamOverflowCount || 0}:${(run.upstream || []).map((u) => `${u.jobFullName || ''}:${u.buildNumber || 0}:${u.buildDisplayName || ''}:${u.status || ''}:${u.restricted ? 1 : 0}`).join(',')}`;
   const testSig = run.testSummary ? `${run.testSummary.total || 0}:${run.testSummary.failed || 0}:${run.testSummary.skipped || 0}` : '';
-  const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['action.compare'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}:${i18n['run.queued'] || ''}:${i18n['run.consoleTip'] || ''}:${i18n['run.agentLabel'] || ''}:${i18n['tests.junitLabel'] || ''}:${i18n['argo.collapseTree'] || ''}:${i18n['parallel.passedBranches'] || ''}:${i18n['parallel.skippedBranches'] || ''}:${i18n['parallel.hideBranches'] || ''}:${i18n['wait.agent'] || ''}:${i18n['wait.lock'] || ''}:${i18n['wait.generic'] || ''}:${i18n['wait.work'] || ''}`;
+  const i18nSig = `${i18n['action.stop'] || ''}:${i18n['action.rebuild'] || ''}:${i18n['action.replay'] || ''}:${i18n['action.compare'] || ''}:${i18n['view.subway'] || ''}:${i18n['view.timeline'] || ''}:${i18n['run.queued'] || ''}:${i18n['run.consoleTip'] || ''}:${i18n['run.agentLabel'] || ''}:${i18n['tests.junitLabel'] || ''}:${i18n['argo.collapseTree'] || ''}:${i18n['parallel.passedBranches'] || ''}:${i18n['parallel.skippedBranches'] || ''}:${i18n['parallel.hideBranches'] || ''}:${i18n['wait.agent'] || ''}:${i18n['wait.lock'] || ''}:${i18n['wait.generic'] || ''}:${i18n['wait.work'] || ''}:${i18n['wait.preStageTitle'] || ''}:${i18n['wait.consoleLog'] || ''}`;
   const runDurSig = (run.building || normalizeStatus(run.status) === 'RUNNING') ? '' : run.durationMillis;
-  return `${viewMode}|${tilesMode ? 1 : 0}|${parallelThreshold}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.startTimeMillis || 0}|${runDurSig}|${run.nodeName || ''}|${run.buildUser || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitBranchUrl || ''}|${run.gitCommitShort || ''}|${run.gitCommitUrl || ''}|${run.sharedLibVersion || ''}|${testSig}|${tags}|${upSig}|${argo}|${stagePart}`;
+  const runWaitPauseSig = run.waiting ? 'W' : ((Number(run.waitPauseMillis) || 0) >= 5000 ? run.waitPauseMillis : 0);
+  const runWaitSig = `${runWaitPauseSig}:${run.waitReason || ''}:${run.waitTarget || ''}:${run.waitMessage || ''}:${run.waitSinceMillis || 0}`;
+  return `${viewMode}|${tilesMode ? 1 : 0}|${parallelThreshold}|${i18nSig}|${run.status}|${run.building ? 1 : 0}|${run.queued ? 1 : 0}|${run.queueId || ''}|${run.queueWhy || ''}|${runWaitSig}|${run.canAbort ? 1 : 0}|${run.canRebuild ? 1 : 0}|${run.hasParams ? 1 : 0}|${run.startTimeMillis || 0}|${runDurSig}|${run.nodeName || ''}|${run.buildUser || ''}|${run.causeSummary || ''}|${run.gitBranch || ''}|${run.gitBranchUrl || ''}|${run.gitCommitShort || ''}|${run.gitCommitUrl || ''}|${run.sharedLibVersion || ''}|${testSig}|${tags}|${upSig}|${argo}|${stagePart}`;
 }
 
 function makeEmptyIcon(kind) {
@@ -363,6 +366,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
   const retryBtn = mkBtn('Retry', 'jfs-btn jfs-btn-primary');
   errorBanner.append(errorIcon, errorTitle, errorText, retryBtn);
 
+  const waitBanner = el('div', 'jfs-wait-banner jfs-hidden');
   const clusterBanner = el('div', 'jfs-cluster-banner jfs-hidden');
   const runsContainer = el('div', 'jfs-runs');
   const loadMoreWrap = !runPage ? el('div', 'jfs-load-more-wrap jfs-hidden') : null;
@@ -380,7 +384,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
 
   const tipEl = el('div', 'jfs-tip jfs-hidden');
   tipEl.setAttribute('role', 'tooltip');
-  root.append(toolbar, errorBanner, clusterBanner, emptyBox, runsContainer);
+  root.append(toolbar, errorBanner, waitBanner, clusterBanner, emptyBox, runsContainer);
   if (loadMoreWrap) root.append(loadMoreWrap);
   root.append(tipEl);
 
@@ -391,7 +395,7 @@ export function buildDashboardShell(root, pageTitle, opts = {}) {
     pillsWrap, pillButtons, mineBtn, latestBtn, searchInput,
     limitWrap, limitLabel, limitSelect,
     presetSelect, presetSaveOpenBtn, presetDelBtn, presetEditor, presetNameInput, presetPatInput,
-    presetConfirmBtn, presetCancelBtn, clusterBanner, errorBanner, errorIcon, errorTitle, errorText, retryBtn,
+    presetConfirmBtn, presetCancelBtn, waitBanner, clusterBanner, errorBanner, errorIcon, errorTitle, errorText, retryBtn,
     runsContainer, loadMoreWrap, loadMoreBtn, emptyBox, emptyIcon, emptyText, emptyDesc, emptyActions, resetBtn, tipEl
   };
 }
@@ -580,6 +584,9 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
 
   const spine = el('div', 'jfs-spine');
   spine.dataset.status = isQueued ? 'QUEUED' : st;
+  if (hasRunWaitBadge(run) && run.waiting && (!Array.isArray(run.stages) || run.stages.length === 0)) {
+    spine.dataset.wait = '1';
+  }
   spine.append(el('div', 'jfs-spine-seg s1'), el('div', 'jfs-spine-seg s2'), el('div', 'jfs-spine-seg s3'));
 
   // Section 1: Identity (full-width job title, #build + status pill, Git)
@@ -684,6 +691,20 @@ export function buildRunCardElement(run, hubOverrides, rootUrl, hubMode = 'auto'
       el('span', 'jfs-agent-name', run.nodeName)
     );
     statsBox.append(agentRow);
+  }
+
+  const activeWaits = !isQueued ? collectActiveWaits([run], i18n) : [];
+  if (activeWaits.length > 0) {
+    const w = activeWaits[0];
+    const wTarget = w.target || (w.reason === 'lock' ? 'lock' : 'executor');
+    const wPrefix = w.reason === 'lock' ? '🔒' : '⏳';
+    const waitBadge = el('div', 'jfs-run-wait-pill');
+    waitBadge.append(
+      el('span', null, `${wPrefix} ${i18n['wait.waitingLabel'] || 'Waiting'}: `),
+      el('strong', 'jfs-run-wait-target', wTarget)
+    );
+    if (w.message) waitBadge.dataset.tip = w.message;
+    statsBox.append(waitBadge);
   }
 
   if (run.testSummary && Number(run.testSummary.total) > 0) {

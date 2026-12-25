@@ -5,7 +5,7 @@
 
 import {
   clampRunLimit, createDrawerManager, fetchPresets,
-  readHideQueuedPref, readJobHiddenPref, readLimitPref, readTilesPref, readUrlFilters
+  readHideQueuedPref, readJobHiddenPref, readLimitPref, readTilesPref, readUrlFilters, readWaitTableOpenPref
 } from './fleet-actions.js';
 import { createFleetControls } from './fleet-controls.js';
 import { buildDashboardShell, renderTagPicker } from './fleet-dom.js';
@@ -71,6 +71,8 @@ export function createApp(options = {}) {
     mine: initFilters.mine,
     latestPerJob: initFilters.latestPerJob,
     hideQueued: initFilters.hideQueued !== null ? initFilters.hideQueued : readHideQueuedPref(),
+    waitFilterLabel: '',
+    waitTableOpen: readWaitTableOpenPref(),
     status: initFilters.status,
     q: initFilters.q,
     limit: initialLimit,

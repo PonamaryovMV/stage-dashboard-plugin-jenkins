@@ -5,7 +5,7 @@
  */
 
 import { escapeXml, normalizeStatus, statusColor } from './icon-pack-c.js';
-import { formatDownstreamLabel, formatDuration, hasWaitBadge, formatWaitTooltip } from './subway-geometry.js';
+import { formatDownstreamLabel, formatDuration, hasRunWaitBadge, hasWaitBadge, runWaitStageObj, formatWaitTooltip } from './subway-geometry.js';
 
 function resolveOriginMs(run, stages) {
   const runStart = Number(run && run.startTimeMillis) || 0;
@@ -147,6 +147,19 @@ export function buildGanttRows(run, safeUrlResolver) {
 export function renderTimelineSvg(run, safeUrlResolver) {
   const { rows, totalMs } = buildGanttRows(run, safeUrlResolver);
   if (rows.length === 0) {
+    if (run && hasRunWaitBadge(run) && run.waiting) {
+      const lead = runWaitStageObj(run);
+      const durText = `${formatDuration(Number(run.waitPauseMillis) || 0)}…`;
+      const lbl = run.waitTarget ? `pipeline agent · ${String(run.waitTarget).trim()}` : 'pipeline agent';
+      const tip = run.waitMessage || formatWaitTooltip(lead);
+      return `<svg viewBox="0 0 640 62" width="640" height="62" role="img" aria-label="${escapeXml(tip)}">
+        <g data-tip="${escapeXml(tip)}">
+          <text x="10" y="35" fill="var(--jfs-warn)" font-size="11.5" font-weight="600">${escapeXml(lbl.slice(0, 28))}</text>
+          <rect x="228" y="21" width="310" height="18" rx="4" fill="var(--jfs-warn)" fill-opacity="0.32" stroke="var(--jfs-warn)" stroke-width="1.2" stroke-dasharray="4 2"/>
+          <text x="546" y="35" fill="var(--jfs-warn)" font-size="10.5" class="jfs-tabular" font-family="var(--jfs-font-mono)" font-weight="700">⏳ ${escapeXml(durText)}</text>
+        </g>
+      </svg>`;
+    }
     const msg = (run && (run.queued || normalizeStatus(run.status) === 'QUEUED'))
       ? `Queued${run.queueWhy ? `: ${String(run.queueWhy).slice(0, 64)}` : '...'}`
       : 'No timeline data recorded for this run.';

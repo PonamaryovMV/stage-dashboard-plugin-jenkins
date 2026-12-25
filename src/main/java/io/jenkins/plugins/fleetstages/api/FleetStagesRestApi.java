@@ -9,8 +9,6 @@ import hudson.model.ParametersAction;
 import hudson.model.Queue;
 import hudson.model.User;
 import hudson.model.queue.QueueTaskFuture;
-import hudson.security.ACL;
-import hudson.security.ACLContext;
 import io.jenkins.plugins.fleetstages.config.FleetStagesConfiguration;
 import io.jenkins.plugins.fleetstages.index.FleetEventBus;
 import io.jenkins.plugins.fleetstages.index.FleetRunIndex;
@@ -36,9 +34,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.servlet.http.HttpServletResponse;
@@ -61,11 +56,6 @@ import org.kohsuke.stapler.verb.POST;
 public class FleetStagesRestApi {
 
     private static final Logger LOGGER = Logger.getLogger(FleetStagesRestApi.class.getName());
-    private static final ScheduledExecutorService ABORT_ESCALATOR = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "fleet-abort-escalator");
-        t.setDaemon(true);
-        return t;
-    });
     private static final int MAX_STAGE_LOG_BYTES = StageLogService.FULL_MAX_BYTES;
     private final AbstractFolder<?> folder;
     private final WorkflowJob jobScope;
@@ -350,26 +340,14 @@ public class FleetStagesRestApi {
         if (build <= 0) return FleetPresetSupport.jsonError(HttpServletResponse.SC_BAD_REQUEST, "Missing build or queueId");
         WorkflowRun run = wfJob.getBuildByNumber(build);
         if (run == null) return FleetPresetSupport.jsonError(HttpServletResponse.SC_NOT_FOUND, "Build not found");
-        if (run.isBuilding()) {
-            try (ACLContext ignored = ACL.as2(ACL.SYSTEM2)) {
-                run.doTerm();
-                if (run.isBuilding()) {
-                    ABORT_ESCALATOR.schedule(() -> {
-                        if (run.isBuilding()) {
-                            try (ACLContext ignoredBg = ACL.as2(ACL.SYSTEM2)) {
-                                if (run.isBuilding()) run.doKill();
-                            } catch (Exception ex) {
-                                LOGGER.log(Level.FINE, "Background doKill failed", ex);
-                            }
-                        }
-                    }, 250L, TimeUnit.MILLISECONDS);
-                }
-            } catch (Exception ex) {
-                LOGGER.log(Level.WARNING, "doAbort failed", ex);
-                return FleetPresetSupport.jsonError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed to abort build");
-            }
+        try {
+            FleetAbortSupport.AbortResult result = FleetAbortSupport.abortCascade(jenkins, run);
+            return FleetPresetSupport.jsonResponse(
+                    HttpServletResponse.SC_OK, FleetAbortSupport.toJson(result).toString());
+        } catch (Exception ex) {
+            LOGGER.log(Level.WARNING, "doAbort failed", ex);
+            return FleetPresetSupport.jsonError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Failed to abort build");
         }
-        return FleetPresetSupport.okJson(false);
     }
 
     @GET

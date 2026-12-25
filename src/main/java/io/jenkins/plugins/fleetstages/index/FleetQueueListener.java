@@ -30,6 +30,13 @@ public class FleetQueueListener extends QueueListener {
     private static void publishIfWorkflowJob(Queue.Task task) {
         if (task instanceof WorkflowJob) {
             FleetEventBus.get().publish(((WorkflowJob) task).getFullName());
+        } else if (task != null) {
+            Queue.Task owner = task.getOwnerTask();
+            if (owner instanceof WorkflowJob) {
+                String fullName = ((WorkflowJob) owner).getFullName();
+                GraphCache.get().invalidateByPrefix(fullName + "#");
+                FleetEventBus.get().publish(fullName);
+            }
         }
     }
 }

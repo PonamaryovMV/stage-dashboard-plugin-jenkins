@@ -6,8 +6,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import hudson.model.Result;
+import io.jenkins.plugins.fleetstages.model.RunGraphDto;
 import io.jenkins.plugins.fleetstages.model.StageNodeDto;
 import io.jenkins.plugins.fleetstages.service.StageNodeSupport.StageBuilder;
+import io.jenkins.plugins.fleetstages.service.StageWaitExtractor.RunWaitInfo;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -112,9 +114,47 @@ public class StageWaitExtractorTest {
 
         JSONObject json = dto.toJson();
         assertEquals(45_000L, json.getLong("pauseMillis"));
+        assertEquals(100_000L, json.getLong("waitSinceMillis"));
         assertEquals("agent", json.getString("waitReason"));
         assertEquals("docker-heavy", json.getString("waitTarget"));
         assertTrue(json.getBoolean("waiting"));
+    }
+
+    @Test
+    public void extractsPreStageRunWaitAndParsesQueueLabel() {
+        TestFlowNode nodeStep = new TestFlowNode("1", Collections.emptyList());
+        nodeStep.addAction(new FixedPauseAction("Queue", 50_000L, 0L, true));
+        nodeStep.addAction(new FixedArgumentsAction(Map.of("label", "linux")));
+
+        RunWaitInfo info = StageWaitExtractor.applyStageWaits(
+                null, List.of(nodeStep), Collections.emptyMap(), Collections.emptyMap(), 120_000L);
+        assertEquals(70_000L, info.pauseMillis);
+        assertEquals(50_000L, info.waitSinceMillis);
+        assertEquals("agent", info.waitReason);
+        assertEquals("linux", info.waitTarget);
+        assertTrue(info.waiting);
+        assertNull(StageWaitExtractor.extractLabelFromWhy("Still waiting to schedule task"));
+        assertEquals("linux", StageWaitExtractor.extractLabelFromWhy("Waiting for next available executor on ‘linux’"));
+        assertEquals("k8s-prod", StageWaitExtractor.extractLabelFromWhy("Waiting for next available executor on 'k8s-prod'"));
+        assertEquals("k8s", StageWaitExtractor.extractLabelFromWhy("There are no nodes with the label ‘k8s’"));
+
+        RunGraphDto runDto = new RunGraphDto(
+                "fp/app#1", "fp", "app", "fp/app", "/job/fp/job/app/",
+                1, "/job/fp/job/app/1/", "RUNNING", true, 40_000L, 80_000L, null, 0, Collections.emptyList());
+        runDto.setWaiting(true);
+        runDto.setWaitReason("agent");
+        runDto.setWaitTarget("linux");
+        runDto.setWaitMessage("Waiting for next available executor on ‘linux’");
+        runDto.setWaitPauseMillis(70_000L);
+        runDto.setWaitSinceMillis(50_000L);
+
+        JSONObject json = runDto.toJson();
+        assertTrue(json.getBoolean("waiting"));
+        assertEquals("agent", json.getString("waitReason"));
+        assertEquals("linux", json.getString("waitTarget"));
+        assertEquals("Waiting for next available executor on ‘linux’", json.getString("waitMessage"));
+        assertEquals(70_000L, json.getLong("waitPauseMillis"));
+        assertEquals(50_000L, json.getLong("waitSinceMillis"));
     }
 
     private static class TestFlowNode extends FlowNode {

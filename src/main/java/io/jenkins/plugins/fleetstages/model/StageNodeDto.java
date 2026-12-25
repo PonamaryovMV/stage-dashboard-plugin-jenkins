@@ -26,6 +26,7 @@ public class StageNodeDto {
     private FleetStageNoteAction note;
     private String description;
     private long pauseMillis;
+    private long waitSinceMillis;
     private String waitReason;
     private String waitTarget;
     private boolean waiting;
@@ -136,6 +137,9 @@ public class StageNodeDto {
     public long getPauseMillis() { return pauseMillis; }
     public void setPauseMillis(long pauseMillis) { this.pauseMillis = Math.max(0L, pauseMillis); }
 
+    public long getWaitSinceMillis() { return waitSinceMillis; }
+    public void setWaitSinceMillis(long waitSinceMillis) { this.waitSinceMillis = Math.max(0L, waitSinceMillis); }
+
     public String getWaitReason() { return waitReason; }
     public void setWaitReason(String waitReason) { this.waitReason = waitReason; }
 
@@ -173,6 +177,9 @@ public class StageNodeDto {
         obj.put("waitTarget", waitTarget != null ? waitTarget : JSONNull.getInstance());
         if (waiting) {
             obj.put("waiting", true);
+            if (waitSinceMillis > 0L) {
+                obj.put("waitSinceMillis", waitSinceMillis);
+            }
         }
         return obj;
     }

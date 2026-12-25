@@ -2,9 +2,10 @@
  * Polling, pagination, live duration ticker, and run action requests (abort/rebuild).
  */
 
-import { applyI18nToShell, getJenkinsCrumb, openRebuildModal, postRunAction } from './fleet-actions.js';
+import { applyI18nToShell, getJenkinsCrumb, openRebuildModal, postRunAction, writeWaitTableOpenPref } from './fleet-actions.js';
 import { openCompareModal } from './fleet-compare-modal.js';
 import { renderClusterBanner, renderTagPicker, resolveAvailableTags, safeJenkinsUrl } from './fleet-dom.js';
+import { renderWaitBanner } from './fleet-wait-banner.js';
 import { formatDuration } from './subway-geometry.js';
 
 export const POLL_RUNNING_MS = 5000;
@@ -27,6 +28,15 @@ export function createFleetPoller({ endpoints, rootUrl, compact, runPage, jobMet
         const startMs = Number(durEl.dataset.startMs);
         if (Number.isFinite(startMs) && startMs > 0) {
           durEl.textContent = `${formatDuration(Math.max(0, now - startMs))}…`;
+        }
+      }
+      const scopes = [dom.runsContainer, dom.waitBanner].filter(Boolean);
+      for (const scope of scopes) {
+        for (const wEl of scope.querySelectorAll('.jfs-wait-dur[data-wait-since]')) {
+          const sinceMs = Number(wEl.dataset.waitSince);
+          if (Number.isFinite(sinceMs) && sinceMs > 0) {
+            wEl.textContent = `${formatDuration(Math.max(0, now - sinceMs))}…`;
+          }
         }
       }
     }, 1000);
@@ -170,6 +180,26 @@ export function createFleetPoller({ endpoints, rootUrl, compact, runPage, jobMet
       }
       if (!compact) {
         renderClusterBanner(dom.clusterBanner, data.clusters, state.q, state.i18n);
+      }
+      if (!runPage && dom.waitBanner) {
+        const refreshWaitBanner = () => renderWaitBanner(dom.waitBanner, mergedRuns, state, {
+          onToggleOpen: (open) => {
+            state.waitTableOpen = open;
+            writeWaitTableOpenPref(open);
+            refreshWaitBanner();
+          },
+          onJumpCard: (uid) => {
+            const entry = state.runsByUid.get(uid);
+            const cardEl = entry && entry.el;
+            if (!cardEl) return;
+            if (typeof cardEl.scrollIntoView === 'function') {
+              cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            cardEl.classList.add('jfs-card-flash');
+            setTimeout(() => cardEl.classList.remove('jfs-card-flash'), 1400);
+          }
+        });
+        refreshWaitBanner();
       }
       reconciler.reconcileRuns(mergedRuns);
       if (state.pendingPermalink && drawers.openByPermalink(state.pendingPermalink)) {

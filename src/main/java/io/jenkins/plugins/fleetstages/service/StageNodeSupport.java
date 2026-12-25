@@ -175,9 +175,11 @@ final class StageNodeSupport {
         }
         long clampedPause = durationMillis > 0L ? Math.min(sb.pauseMillis, durationMillis) : sb.pauseMillis;
         dto.setPauseMillis(clampedPause);
+        boolean activeWait = sb.waiting && "RUNNING".equals(status);
+        dto.setWaitSinceMillis(activeWait ? sb.waitSinceMillis : 0L);
         dto.setWaitReason(sb.waitReason);
         dto.setWaitTarget(sb.waitTarget);
-        dto.setWaiting(sb.waiting && "RUNNING".equals(status));
+        dto.setWaiting(activeWait);
         return dto;
     }
 
@@ -362,6 +364,7 @@ final class StageNodeSupport {
         String nodeName;
         String description;
         long pauseMillis;
+        long waitSinceMillis;
         String waitReason;
         String waitTarget;
         boolean waiting;
@@ -388,11 +391,18 @@ final class StageNodeSupport {
         }
 
         void recordWait(long ms, String reason, String target, boolean active) {
+            recordWait(ms, reason, target, active, 0L);
+        }
+
+        void recordWait(long ms, String reason, String target, boolean active, long startMillis) {
             if (ms > 0L) {
                 this.pauseMillis += ms;
             }
             if (active) {
                 this.waiting = true;
+                if (startMillis > 0L && (this.waitSinceMillis <= 0L || startMillis < this.waitSinceMillis)) {
+                    this.waitSinceMillis = startMillis;
+                }
             }
             if (this.waitReason == null || active || "lock".equals(reason)) {
                 if (reason != null) {

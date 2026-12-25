@@ -40,6 +40,12 @@ public class RunGraphDto {
     private boolean queued;
     private Long queueId;
     private String queueWhy;
+    private boolean waiting;
+    private String waitReason;
+    private String waitTarget;
+    private String waitMessage;
+    private long waitPauseMillis;
+    private long waitSinceMillis;
     private boolean canAbort;
     private boolean canRebuild;
     private boolean hasParams;
@@ -155,6 +161,24 @@ public class RunGraphDto {
     public String getQueueWhy() { return queueWhy; }
     public void setQueueWhy(String queueWhy) { this.queueWhy = queueWhy; }
 
+    public boolean isWaiting() { return waiting; }
+    public void setWaiting(boolean waiting) { this.waiting = waiting; }
+
+    public String getWaitReason() { return waitReason; }
+    public void setWaitReason(String waitReason) { this.waitReason = waitReason; }
+
+    public String getWaitTarget() { return waitTarget; }
+    public void setWaitTarget(String waitTarget) { this.waitTarget = waitTarget; }
+
+    public String getWaitMessage() { return waitMessage; }
+    public void setWaitMessage(String waitMessage) { this.waitMessage = waitMessage; }
+
+    public long getWaitPauseMillis() { return waitPauseMillis; }
+    public void setWaitPauseMillis(long waitPauseMillis) { this.waitPauseMillis = Math.max(0L, waitPauseMillis); }
+
+    public long getWaitSinceMillis() { return waitSinceMillis; }
+    public void setWaitSinceMillis(long waitSinceMillis) { this.waitSinceMillis = Math.max(0L, waitSinceMillis); }
+
     public boolean isCanAbort() { return canAbort; }
     public void setCanAbort(boolean canAbort) { this.canAbort = canAbort; }
 
@@ -251,6 +275,12 @@ public class RunGraphDto {
         copy.setQueued(queued);
         copy.setQueueId(queueId);
         copy.setQueueWhy(queueWhy);
+        copy.setWaiting(waiting);
+        copy.setWaitReason(waitReason);
+        copy.setWaitTarget(waitTarget);
+        copy.setWaitMessage(waitMessage);
+        copy.setWaitPauseMillis(waitPauseMillis);
+        copy.setWaitSinceMillis(waitSinceMillis);
         copy.setCanAbort(abortAllowed);
         copy.setCanRebuild(rebuildAllowed);
         copy.setHasParams(hasParams);
@@ -306,6 +336,16 @@ public class RunGraphDto {
         obj.put("queued", queued);
         obj.put("queueId", queueId != null ? queueId : JSONNull.getInstance());
         obj.put("queueWhy", orNull(queueWhy));
+        if (waiting || waitPauseMillis > 0L) {
+            obj.put("waiting", waiting);
+            obj.put("waitReason", orNull(waitReason));
+            obj.put("waitTarget", orNull(waitTarget));
+            obj.put("waitMessage", orNull(waitMessage));
+            obj.put("waitPauseMillis", waitPauseMillis);
+            if (waiting && waitSinceMillis > 0L) {
+                obj.put("waitSinceMillis", waitSinceMillis);
+            }
+        }
         obj.put("canAbort", canAbort);
         obj.put("canRebuild", canRebuild);
         obj.put("hasParams", hasParams);

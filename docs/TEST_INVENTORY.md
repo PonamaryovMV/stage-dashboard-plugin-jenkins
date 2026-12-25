@@ -13,6 +13,7 @@
    - `test-js/empty-states.test.mjs` — mock-DOM integration tests (`#A89`) for 4 contextual empty states (active filters + `hideQueued`, `FAILED=0` all-green state, job page with no builds + `Start first build` / `Configure`, and network error empty card).
    - `test-js/i18n-a11y.test.mjs` — end-to-end i18n (`#A44`), focus trap & focus return in Rebuild modal and tag popover (`#A60`), Subway roving tabindex & 2D arrow navigation (`#A61`), and viewport-aware tooltip positioning (`#A63`).
    - `test-js/batch11-features.test.mjs` — honest Gantt `startTimeMillis` timeline (`#A46`), JUnit test badges & signature (`#A52`), stage `?` description popover (`#A73`), and Compare Builds modal (`#A50`).
+   - `test-js/wait-banner.test.mjs` — `collectActiveWaits`, unified `renderWaitBanner` (multi-label chips `linux`/`k8s`, collapse, jump-to-card, auto-hide), pre-stage Subway/Tiles/Timeline rendering, and `createApp()` wait→running transition (`#A93`).
 3. **Contract Audits (`scripts/verify.ps1`):**
    - `.jelly` CSP & XSS audit (`escape-by-default='true'`, zero inline `<script>` without `src=`, zero `on*=`).
    - 100% i18n key parity (`Messages.properties` vs `Messages_ru.properties`).
@@ -25,7 +26,7 @@
 - `index/FleetRunIndexTest.java` — RingBuffer eviction, `FleetRunListener` updates, sorting, folder scoping, filters, `latestPerJob`, ReDoS guard, and multi-threaded `ExecutorService` concurrency stress test.
 - `index/FleetScaleBenchmarkTest.java` — scalability & constant-memory benchmark (`#A69`): 100 folders × 300 `RunRef`s (45,000 inserts), parameterized query modes (`unfiltered`, `latestPerJob`, `FP+FAILED`, ReDoS-safe `regex:`, `apps:` + tags), and parallel readers/writers asserting `< 15 ms` p50/p95 latency.
 - `service/StageTreeExtractorTest.java` — `JenkinsRule` pipelines, synthetic filtering, `SKIPPED`, `UNSTABLE`, caught-error `UNSTABLE`, `parallelBranches`, nested `parallel` + downstream `build job`.
-- `service/StageWaitExtractorTest.java` — `StageWaitExtractor` (`#A87`) unit tests for `PauseAction` (`Queue`/`Executor`/`Agent`/`Node`/`Lock`, ignoring `Input`), wait reason/target extraction, and innermost stage attribution.
+- `service/StageWaitExtractorTest.java` — `StageWaitExtractor` (`#A87`, `#A93`) unit tests for `PauseAction` (`Queue`/`Executor`/`Agent`/`Node`/`Lock`, ignoring `Input`), pre-stage `RunWaitInfo`, queue `why` label parsing, `waitSinceMillis`, and innermost stage attribution.
 - `config/FleetStagesConfigurationTest.java` — `FleetStagesConfiguration` (`#A76`) `parallelCollapseThreshold` validation/defaults and persistence tests.
 - `service/DownstreamStageAssemblerTest.java` — `JenkinsRule` `parallel build job`, `maxDepth`, `upstreamOverflowCount`, RBAC `restricted: true`.
 - `service/StageLogServiceTest.java` — `JenkinsRule` stage log tail, `segments[]`, `maxBytes` truncation, `GET api/stage-log?full=true`, RBAC.

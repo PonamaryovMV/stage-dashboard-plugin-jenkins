@@ -69,6 +69,11 @@ export function createRunsReconciler({ rootUrl, runPage, jobMeta = {}, dom, stat
             durEl.textContent = `${formatDuration(run.durationMillis)}…`;
             if (run.startTimeMillis > 0) durEl.dataset.startMs = String(run.startTimeMillis);
           }
+          const waitEl = cardEl.querySelector('.jfs-wait-dur[data-wait-since]');
+          if (waitEl && run.waitSinceMillis > 0) {
+            waitEl.dataset.waitSince = String(run.waitSinceMillis);
+            waitEl.textContent = `${formatDuration(Math.max(0, Date.now() - run.waitSinceMillis))}…`;
+          }
         }
         const open = drawers.openDrawers.get(run.uid);
         if (open && open.drawer.el.parentElement === existing.el) {
