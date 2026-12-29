@@ -37,10 +37,16 @@ function shapeIconSvg(status, size = 32) {
       <path d="M9.8 16.4l4.2 4.2L22.6 12" fill="none" stroke="${col}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`;
   }
-  if (st === 'FAILED' || st === 'ABORTED') {
+  if (st === 'FAILED') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true" class="jfs-tile-ico">
       <polygon points="10,2.5 22,2.5 29.5,10 29.5,22 22,29.5 10,29.5 2.5,22 2.5,10" fill="${fill}" stroke="${col}" stroke-width="2.7" stroke-linejoin="round"/>
       <path d="M11 11l10 10M21 11l-10 10" stroke="${col}" stroke-width="3.2" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (st === 'ABORTED') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true" class="jfs-tile-ico">
+      <circle cx="16" cy="16" r="13.5" fill="${fill}" stroke="${col}" stroke-width="2.7"/>
+      <rect x="11" y="11" width="10" height="10" rx="2" fill="${col}"/>
     </svg>`;
   }
   if (st === 'UNSTABLE' || st === 'QUEUED') {

@@ -94,3 +94,20 @@ test('renderTimelineSvg and renderTilesHtml display Wait/Lock metadata (#A87)', 
   assert.ok(tiles.includes('jfs-tile-wait'));
   assert.ok(tiles.includes('🔒 2m · prod-stand'));
 });
+
+test('renderTilesHtml renders ABORTED with neutral grey token and stop-square icon (#A94)', () => {
+  const abortedRun = {
+    uid: 'fp/app#12',
+    jobFullName: 'fp/app',
+    buildNumber: 12,
+    status: 'ABORTED',
+    durationMillis: 9000,
+    stages: [
+      { nodeId: 'st-a', name: 'Build', status: 'ABORTED', durationMillis: 9000 }
+    ]
+  };
+  const tiles = renderTilesHtml(abortedRun, safeUrl);
+  assert.ok(tiles.includes('var(--jfs-aborted)'));
+  assert.ok(tiles.includes('<rect x="11" y="11" width="10" height="10" rx="2" fill="var(--jfs-aborted)"/>'));
+  assert.equal(tiles.includes('var(--jfs-err)'), false);
+});

@@ -47,7 +47,8 @@
 .jfs-spine { --spine-col: var(--jfs-muted); display: contents; }
 .jfs-spine[data-status="SUCCESS"] { --spine-col: var(--jfs-ok); }
 .jfs-spine[data-status="UNSTABLE"], .jfs-spine[data-status="QUEUED"] { --spine-col: var(--jfs-warn); }
-.jfs-spine[data-status="FAILED"], .jfs-spine[data-status="ABORTED"] { --spine-col: var(--jfs-err); }
+.jfs-spine[data-status="FAILED"] { --spine-col: var(--jfs-err); }
+.jfs-spine[data-status="ABORTED"] { --spine-col: var(--jfs-aborted); }
 .jfs-spine[data-status="RUNNING"] { --spine-col: var(--jfs-primary); }
 .jfs-spine[data-wait="1"] { --spine-col: var(--jfs-warn); }
 .jfs-spine-seg {
@@ -85,7 +86,8 @@
 .jfs-status-dot { width: 9px; height: 9px; border-radius: 999px; flex-shrink: 0; background: var(--jfs-muted); }
 .jfs-status-dot[data-status="SUCCESS"] { background: var(--jfs-ok); }
 .jfs-status-dot[data-status="UNSTABLE"], .jfs-status-dot[data-status="QUEUED"] { background: var(--jfs-warn); }
-.jfs-status-dot[data-status="FAILED"], .jfs-status-dot[data-status="ABORTED"] { background: var(--jfs-err); }
+.jfs-status-dot[data-status="FAILED"] { background: var(--jfs-err); }
+.jfs-status-dot[data-status="ABORTED"] { background: var(--jfs-aborted); }
 .jfs-status-dot[data-status="RUNNING"] { background: var(--jfs-primary); }
 
 .jfs-status-pill {
@@ -98,7 +100,8 @@
 }
 .jfs-status-pill[data-status="SUCCESS"] { --pill-col: var(--jfs-ok); --pill-fg: var(--jfs-ok); }
 .jfs-status-pill[data-status="UNSTABLE"], .jfs-status-pill[data-status="QUEUED"] { --pill-col: var(--jfs-warn); --pill-fg: var(--jfs-amber-text); }
-.jfs-status-pill[data-status="FAILED"], .jfs-status-pill[data-status="ABORTED"] { --pill-col: var(--jfs-err); --pill-fg: var(--jfs-err); }
+.jfs-status-pill[data-status="FAILED"] { --pill-col: var(--jfs-err); --pill-fg: var(--jfs-err); }
+.jfs-status-pill[data-status="ABORTED"] { --pill-col: var(--jfs-aborted); --pill-fg: var(--jfs-aborted); }
 .jfs-status-pill[data-status="RUNNING"] { --pill-col: var(--jfs-primary); --pill-fg: var(--jfs-primary); }
 
 .jfs-app-link {

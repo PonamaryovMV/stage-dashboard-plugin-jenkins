@@ -96,7 +96,8 @@ function renderTrunkSegment(x1, x2, yMain, prevStatus, nextStatus) {
   const nextSt = normalizeStatus(nextStatus), prevSt = normalizeStatus(prevStatus);
   let stroke = 'var(--jfs-ok)', opacity = '0.45', cls = '', width = 4;
   if (nextSt === 'RUNNING') { stroke = 'var(--jfs-primary)'; opacity = '1'; cls = 'jfs-rail-running'; }
-  else if (prevSt === 'FAILED' || prevSt === 'ABORTED') { stroke = 'var(--jfs-border)'; opacity = '0.45'; width = 3; }
+  else if (prevSt === 'ABORTED' || nextSt === 'ABORTED') { stroke = 'var(--jfs-aborted)'; opacity = '0.72'; width = 3.5; }
+  else if (prevSt === 'FAILED') { stroke = 'var(--jfs-border)'; opacity = '0.45'; width = 3; }
   else if (prevSt === 'UNSTABLE') { stroke = 'var(--jfs-warn)'; opacity = '0.55'; }
   else if (nextSt === 'SKIPPED') { stroke = 'var(--jfs-border)'; opacity = '0.45'; width = 3; }
 
@@ -109,29 +110,86 @@ function renderTrunkSegment(x1, x2, yMain, prevStatus, nextStatus) {
 }
 
 function downstreamBadgeColors(st) {
-  if (st === 'FAILED' || st === 'ABORTED') return { stroke: 'var(--jfs-err)', text: 'var(--jfs-err)' };
+  if (st === 'FAILED') return { stroke: 'var(--jfs-err)', text: 'var(--jfs-err)' };
+  if (st === 'ABORTED') return { stroke: 'var(--jfs-aborted)', text: 'var(--jfs-aborted)' };
   if (st === 'UNSTABLE') return { stroke: 'var(--jfs-warn)', text: 'var(--jfs-warn)' };
   if (st === 'RUNNING') return { stroke: 'var(--jfs-primary)', text: 'var(--jfs-primary)' };
   return { stroke: 'var(--jfs-border)', text: 'var(--jfs-muted)' };
 }
 
 function railPriority(st) {
-  if (st === 'RUNNING') return 4;
-  if (st === 'FAILED' || st === 'ABORTED') return 3;
-  if (st === 'UNSTABLE') return 2;
+  if (st === 'RUNNING') return 5;
+  if (st === 'FAILED') return 4;
+  if (st === 'UNSTABLE') return 3;
+  if (st === 'ABORTED') return 2;
   if (st === 'SUCCESS') return 1;
   return 0;
 }
 
 function railStrokeColor(st, col) {
   if (st === 'RUNNING') return col;
-  const pct = (st === 'FAILED' || st === 'ABORTED') ? 85 : st === 'UNSTABLE' ? 78 : st === 'SUCCESS' ? 58 : 52;
+  const pct = st === 'FAILED' ? 85 : st === 'UNSTABLE' ? 78 : st === 'ABORTED' ? 68 : st === 'SUCCESS' ? 58 : 52;
   return `color-mix(in srgb, ${col} ${pct}%, var(--jfs-card))`;
 }
 
-function buildTrackRailSvg(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext, col, isRunning, skipSpans) {
+function buildTrackRailSvg(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext, col, isRunning, skipSpans, splitAt = null) {
   const cls = isRunning ? ' class="jfs-rail-running"' : '';
   const attrs = `fill="none" stroke="${col}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"${cls}`;
+  const hasSplit = Boolean(splitAt && Number.isFinite(splitAt.x) && splitAt.afterColor);
+  if (hasSplit) {
+    const splitX = splitAt.x;
+    const afterAttrs = `fill="none" stroke="${splitAt.afterColor}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"`;
+    const dy = branchY - yMain;
+    const vertX1 = hubRightX + ARC_R;
+    const vertX2 = trackEndX + ARC_R;
+    let out = '';
+
+    let dIn;
+    if (dy === 0) {
+      dIn = `M ${hubRightX} ${yMain} L ${trackStartX} ${yMain}`;
+    } else if (Math.abs(dy) < FORK_SPAN) {
+      dIn = `M ${hubRightX} ${yMain} C ${vertX1} ${yMain}, ${trackStartX - ARC_R} ${branchY}, ${trackStartX} ${branchY}`;
+    } else if (dy > 0) {
+      dIn = `M ${hubRightX} ${yMain} A ${ARC_R} ${ARC_R} 0 0 1 ${vertX1} ${yMain + ARC_R} L ${vertX1} ${branchY - ARC_R} A ${ARC_R} ${ARC_R} 0 0 0 ${trackStartX} ${branchY}`;
+    } else {
+      dIn = `M ${hubRightX} ${yMain} A ${ARC_R} ${ARC_R} 0 0 0 ${vertX1} ${yMain - ARC_R} L ${vertX1} ${branchY + ARC_R} A ${ARC_R} ${ARC_R} 0 0 1 ${trackStartX} ${branchY}`;
+    }
+    out += `<path d="${dIn}" ${attrs}/>`;
+
+    const spans = [];
+    let cursor = trackStartX;
+    for (const gap of (skipSpans || [])) {
+      if (gap.start > cursor) spans.push([cursor, Math.min(gap.start, trackEndX)]);
+      cursor = Math.max(cursor, gap.end);
+    }
+    if (cursor < trackEndX) spans.push([cursor, trackEndX]);
+
+    for (const [s, e] of spans) {
+      if (e <= splitX) {
+        out += `<line x1="${s}" y1="${branchY}" x2="${e}" y2="${branchY}" ${attrs}/>`;
+      } else if (s >= splitX) {
+        out += `<line x1="${s}" y1="${branchY}" x2="${e}" y2="${branchY}" ${afterAttrs}/>`;
+      } else {
+        out += `<line x1="${s}" y1="${branchY}" x2="${splitX}" y2="${branchY}" ${attrs}/>`;
+        out += `<line x1="${splitX}" y1="${branchY}" x2="${e}" y2="${branchY}" ${afterAttrs}/>`;
+      }
+    }
+
+    if (hasNext) {
+      let dOut;
+      if (dy === 0) {
+        dOut = `M ${trackEndX} ${yMain} L ${joinX} ${yMain}`;
+      } else if (Math.abs(dy) < FORK_SPAN) {
+        dOut = `M ${trackEndX} ${branchY} C ${vertX2} ${branchY}, ${joinX - ARC_R} ${yMain}, ${joinX} ${yMain}`;
+      } else if (dy > 0) {
+        dOut = `M ${trackEndX} ${branchY} A ${ARC_R} ${ARC_R} 0 0 0 ${vertX2} ${branchY - ARC_R} L ${vertX2} ${yMain + ARC_R} A ${ARC_R} ${ARC_R} 0 0 1 ${joinX} ${yMain}`;
+      } else {
+        dOut = `M ${trackEndX} ${branchY} A ${ARC_R} ${ARC_R} 0 0 1 ${vertX2} ${branchY + ARC_R} L ${vertX2} ${yMain - ARC_R} A ${ARC_R} ${ARC_R} 0 0 0 ${joinX} ${yMain}`;
+      }
+      out += `<path d="${dOut}" ${afterAttrs}/>`;
+    }
+    return out;
+  }
   if (!skipSpans || skipSpans.length === 0) {
     const d = buildBranchPath(hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext);
     return `<path d="${d}" ${attrs}/>`;
@@ -202,10 +260,29 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
         skipSpans.push({ start: colX[c] + 20, end: colX[c] + sl.subGroup.relJoinX });
       }
     }
+    let railCol = tr.kind === 'parallel-summary' && tr.expanded ? 'var(--jfs-border)' : railStrokeColor(dst, col);
+    let splitAt = null;
+    if (tr.kind !== 'parallel-summary' && Array.isArray(tr.stages) && tr.stages.length > 0) {
+      let abortIdx = tr.stages.findIndex((s) => normalizeStatus(s.status) === 'ABORTED');
+      if (abortIdx === -1 && dst === 'ABORTED') {
+        abortIdx = tr.stages.findIndex((s) => normalizeStatus(s.status) === 'SKIPPED');
+      }
+      if (abortIdx > 0) {
+        const preStatus = worstStatus(tr.stages.slice(0, abortIdx));
+        railCol = railStrokeColor(preStatus, statusColor(preStatus));
+        const prevLayout = tr.stageLayouts && tr.stageLayouts[abortIdx - 1];
+        const splitX = (prevLayout && prevLayout.expanded && prevLayout.subGroup)
+          ? (colX[abortIdx - 1] + prevLayout.subGroup.relJoinX)
+          : colX[abortIdx - 1];
+        splitAt = { x: splitX, afterColor: railStrokeColor('ABORTED', statusColor('ABORTED')) };
+      }
+    }
     railsSvg += buildTrackRailSvg(
       hubRightX, yMain, branchY, trackStartX, trackEndX, joinX, hasNext,
-      tr.kind === 'parallel-summary' && tr.expanded ? 'var(--jfs-border)' : railStrokeColor(dst, col),
-      isRunning, skipSpans
+      railCol,
+      splitAt && dst === 'ABORTED' ? false : isRunning,
+      skipSpans,
+      splitAt
     );
 
     if (tr.kind === 'parallel-summary') {
@@ -235,7 +312,7 @@ function renderTracksBlock(hubX, yMain, tracks, colX, badgeX, badgeW, trackStart
       const safeHref = !tr.restricted && tr.buildUrl && safeUrlResolver ? safeUrlResolver(tr.buildUrl) : null;
       const { stroke: badgeStroke, text: badgeFillText } = tr.kind === 'downstream'
         ? downstreamBadgeColors(dst)
-        : { stroke: dst === 'SUCCESS' ? 'var(--jfs-border)' : col, text: dst === 'FAILED' || dst === 'ABORTED' ? 'var(--jfs-err)' : dst === 'SUCCESS' ? 'var(--jfs-muted)' : 'var(--jfs-fg)' };
+        : { stroke: dst === 'SUCCESS' ? 'var(--jfs-border)' : col, text: dst === 'FAILED' ? 'var(--jfs-err)' : dst === 'ABORTED' ? 'var(--jfs-aborted)' : dst === 'SUCCESS' ? 'var(--jfs-muted)' : 'var(--jfs-fg)' };
 
       const badgeInner = `<g data-tip="${escapeXml(badgeTip)}">
       <rect x="${badgeX}" y="${branchY - 12}" width="${trBadgeW}" height="24" rx="6" fill="var(--jfs-bg)" stroke="${badgeStroke}" stroke-opacity="0.7" stroke-width="1.5"/>

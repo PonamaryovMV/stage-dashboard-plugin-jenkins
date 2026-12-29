@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+## [0.5.0-rc4] - 2026-12-29
+
+### Changed
+- **Нейтральный серый статус `ABORTED` и посегментная линия с момента отмены (`#A94`):**
+  - В `jfs-tokens.css` добавлен серо-сланцевый токен `--jfs-aborted` (`#64748b` Light / `#94a3b8` Dark); `ABORTED` отделён от красного `--jfs-err` в левом Bento-блоке (`jfs-cards.css`: `.jfs-spine`, `.jfs-status-dot`, `.jfs-status-pill`), в лог-дровере (`jfs-log-drawer.css`: `.jfs-step-dot`), в `icon-pack-c.js` (мини-бейдж стоп-квадрат вместо `×`), в `tiles-renderer.js` (круг со стоп-квадратом) и в `subway-renderer.js` (`downstreamBadgeColors`, `railPriority`, `railStrokeColor`, `renderTrunkSegment`).
+  - В `subway-renderer.js` (`buildTrackRailSvg`, `renderTracksBlock`) добавлена поддержка `splitAt` — внутри раскрытых `downstream`/`parallel` веток линия до стадии отмены остаётся зелёной (по статусу пройденных стадий), а начиная с момента отмены и до конца ветки становится серой.
+  - Добавлены юнит-тесты в `test-js/subway-renderer.test.mjs` и `test-js/timeline-tiles.test.mjs`, а также демо-пайплайны `docs/demo-pipelines/aborted-demo-pipeline.md`.
+
 ## [0.5.0-rc3] - 2026-12-25
 
 ### Added

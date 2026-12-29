@@ -1,7 +1,7 @@
 # CONTEXT.md — Jenkins Fleet Stages Plugin
 
 ## Project Goal
-Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `target/fleet-stages.hpi`, version `0.5.0-rc3`) that aggregates `WorkflowRun`s across nested `AbstractFolder` hierarchies (`АС -> ФП -> АПП`), `WorkflowJob`, and `WorkflowRun` pages; visualizes stages as a Subway SVG Graph (Icon Pack C + Animation #1), Gantt Timeline, or Accessible Tile View; and attaches downstream `build job` sub-pipelines inline without modifying `Jenkinsfile`s.
+Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `target/fleet-stages.hpi`, version `0.5.0-rc4`) that aggregates `WorkflowRun`s across nested `AbstractFolder` hierarchies (`АС -> ФП -> АПП`), `WorkflowJob`, and `WorkflowRun` pages; visualizes stages as a Subway SVG Graph (Icon Pack C + Animation #1), Gantt Timeline, or Accessible Tile View; and attaches downstream `build job` sub-pipelines inline without modifying `Jenkinsfile`s.
 
 ## Architectural Constraints & Decisions (ADR-001)
 - **Stable Jenkins APIs only:** `workflow-api`, `workflow-job`, `workflow-cps`, `workflow-support`, `pipeline-graph-analysis`, `pipeline-stage-tags-metadata`, `pipeline-build-step`, `cloudbees-folder`, `credentials`, `plain-credentials`.
@@ -40,6 +40,7 @@ Autonomous Jenkins companion plugin (`jenkins-fleet-stages-plugin`, artifact `ta
 - `graphify-out/` — Codebase AST knowledge graph (`graph.json`, `GRAPH_REPORT.md`).
 
 ## Current Status
+- **Release Candidate `0.5.0-rc4` (`#A94`):** neutral grey `--jfs-aborted` styling (`#64748b` light / `#94a3b8` dark) across Bento C card, Log Drawer, Tiles, Timeline, and Subway SVG (stop-square badge + per-segment rail switch from green to grey at the cancellation point in both trunk and expanded nested tracks); demo pipelines in `docs/demo-pipelines/aborted-demo-pipeline.md`.
 - **Release Candidate `0.5.0-rc3` (`#A92`, `#A93`):** cascade `FleetAbortSupport` (`#A92`) + unified **Executor Queue** wait banner (`fleet-wait-banner.js`), pre-stage/in-stage `StageWaitExtractor` (`PauseAction` + `Queue.Item` `why`/`getAssignedLabel`/`waitSinceMillis`), `PlaceholderTask` events in `FleetQueueListener`, and pre-stage Subway/Tiles/Timeline rendering (`#A93`).
 - **Release Candidate `0.5.0-rc2` (`#A90`, `#A91`):** zoomed Subway SVG `flex-shrink: 0` (`#A90`) and log-drawer stabilization (`#A91`: `position: relative; overflow-anchor: none;`, variable-height virtualizer, preserved `.jfs-run-card` identity).
 - **Release Candidate `0.5.0-rc1` & `0.4.0`:** Bento C run card (`#A82`–`#A84`), neutral `"default"` hub icon (`#A88`), Meaningful Empty States (`#A89`), Wait/Lock Badge (`#A87`), smart wide-`parallel` grouping (`#A76`), Stage Log Audit fixes (`#A56`, `#A83`–`#A86`), Run Compare (`#A50`), JUnit badges (`#A52`), honest Gantt (`#A46`), downstream clusters (`#A48`), `api/diagnostics` (`#A65`), `Jenkinsfile` (`#A66`), `SpotBugs` (`#A70`), and `FleetScaleBenchmarkTest` (`#A69`). See [CHANGELOG.md](CHANGELOG.md).

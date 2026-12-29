@@ -10,6 +10,7 @@
   --jfs-warn: var(--warning-color, var(--orange, #ea8b00));
   --jfs-amber-text: #9a5b00;
   --jfs-err: var(--error-color, var(--red, #d92d20));
+  --jfs-aborted: #64748b;
   --jfs-primary: var(--accent-color, var(--blue, #0b6aa2));
 
   --jfs-primary-fg: #ffffff;
@@ -47,6 +48,7 @@
   --jfs-fg: var(--text-color, #e6edf3);
   --jfs-muted: var(--text-color-secondary, #9da7b3);
   --jfs-amber-text: #fbbf24;
+  --jfs-aborted: #94a3b8;
   --jfs-meta-bg: color-mix(in srgb, #000000 22%, var(--jfs-card));
   --jfs-track-bg: rgba(255, 255, 255, 0.09);
   --jfs-surface-subtle: rgba(255, 255, 255, 0.08);
@@ -70,6 +72,7 @@
     --jfs-fg: var(--text-color, #e6edf3);
     --jfs-muted: var(--text-color-secondary, #9da7b3);
     --jfs-amber-text: #fbbf24;
+    --jfs-aborted: #94a3b8;
     --jfs-surface-subtle: rgba(255, 255, 255, 0.08);
     --jfs-surface-hover: rgba(255, 255, 255, 0.16);
     --jfs-btn-bg: var(--button-background, rgba(255, 255, 255, 0.08));

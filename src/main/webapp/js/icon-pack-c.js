@@ -29,7 +29,8 @@ export function statusColor(status) {
   const s = normalizeStatus(status);
   if (s === 'SUCCESS') return 'var(--jfs-ok)';
   if (s === 'UNSTABLE' || s === 'QUEUED') return 'var(--jfs-warn)';
-  if (s === 'FAILED' || s === 'ABORTED') return 'var(--jfs-err)';
+  if (s === 'FAILED') return 'var(--jfs-err)';
+  if (s === 'ABORTED') return 'var(--jfs-aborted)';
   if (s === 'RUNNING') return 'var(--jfs-primary)';
   return 'var(--jfs-muted)';
 }
@@ -157,9 +158,12 @@ export function renderStageNode(opts) {
     shape += semanticGlyph(iconHint, x, y, col, r);
     const bx = (x + r * 0.82).toFixed(1);
     const by = (y + r * 0.76).toFixed(1);
-    if (st === 'FAILED' || st === 'ABORTED') {
+    if (st === 'FAILED') {
       shape += `<circle cx="${bx}" cy="${by}" r="5" fill="var(--jfs-err)" stroke="var(--jfs-card)" stroke-width="1.5"/>
         <path d="M${Number(bx) - 1.8} ${Number(by) - 1.8}l3.6 3.6 M${Number(bx) + 1.8} ${Number(by) - 1.8}l-3.6 3.6" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/>`;
+    } else if (st === 'ABORTED') {
+      shape += `<circle cx="${bx}" cy="${by}" r="5" fill="var(--jfs-aborted)" stroke="var(--jfs-card)" stroke-width="1.5"/>
+        <rect x="${(Number(bx) - 1.9).toFixed(1)}" y="${(Number(by) - 1.9).toFixed(1)}" width="3.8" height="3.8" rx="0.7" fill="#fff"/>`;
     } else if (st === 'UNSTABLE') {
       shape += `<circle cx="${bx}" cy="${by}" r="5" fill="var(--jfs-warn)" stroke="var(--jfs-card)" stroke-width="1.5"/>
         <text x="${bx}" y="${(Number(by) + 2.8).toFixed(1)}" text-anchor="middle" fill="#111" font-size="7.8" font-weight="800">!</text>`;

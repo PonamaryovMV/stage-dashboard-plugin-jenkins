@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { wrapStageLabel, labelExtraAbove } from '../src/main/webapp/js/icon-pack-c.js';
+import { wrapStageLabel, labelExtraAbove, statusColor, renderStageNode } from '../src/main/webapp/js/icon-pack-c.js';
 import { renderSubwaySvg } from '../src/main/webapp/js/subway-renderer.js';
 
 const safeUrl = (u) => (u && u.startsWith('/') ? u : '');
@@ -315,4 +315,65 @@ test('renderSubwaySvg renders Wait/Lock badges and net work duration for stages 
   assert.ok(svg.includes('prod-stand'));
   assert.ok(svg.includes('jfs-wait-rail-active'));
   assert.equal(svg.includes('⏳ 2s'), false);
+});
+
+test('ABORTED uses neutral grey token, stop-square badge, and switches rail from green to grey at cancellation (#A94)', () => {
+  assert.equal(statusColor('ABORTED'), 'var(--jfs-aborted)');
+
+  const nodeSvg = renderStageNode({
+    x: 40, y: 40, r: 11.5, status: 'ABORTED', iconHint: 'build', name: 'esiadapter', durationText: '8s'
+  });
+  assert.ok(nodeSvg.includes('var(--jfs-aborted)'));
+  assert.ok(nodeSvg.includes('width="3.8" height="3.8" rx="0.7" fill="#fff"'));
+  assert.equal(nodeSvg.includes('var(--jfs-err)'), false);
+
+  const trunkSvg = renderSubwaySvg({
+    uid: 'job#abort-trunk',
+    status: 'ABORTED',
+    stages: [
+      { nodeId: '1', name: 'Checkout', status: 'SUCCESS', durationMillis: 1000 },
+      { nodeId: '2', name: 'Build', status: 'ABORTED', durationMillis: 8000 },
+      { nodeId: '3', name: 'Deploy', status: 'SKIPPED', durationMillis: 0 }
+    ]
+  }, new Map(), safeUrl, 'auto');
+  assert.ok(trunkSvg.includes('stroke="var(--jfs-aborted)"'));
+  assert.equal(trunkSvg.includes('var(--jfs-err)'), false);
+
+  const nestedSvg = renderSubwaySvg({
+    uid: 'job#abort-nested',
+    status: 'ABORTED',
+    stages: [{
+      nodeId: '1',
+      name: 'BuildAndDeploy',
+      status: 'ABORTED',
+      durationMillis: 26_000,
+      downstream: [{
+        jobFullName: 'fleet/child',
+        buildNumber: 9,
+        status: 'ABORTED',
+        durationMillis: 25_000,
+        stages: [
+          { nodeId: 'c1', name: 'Output Parameters', status: 'SUCCESS', durationMillis: 300 },
+          { nodeId: 'c2', name: 'Checkout Project', status: 'SUCCESS', durationMillis: 2000 },
+          {
+            nodeId: 'c3',
+            name: 'Build',
+            status: 'ABORTED',
+            durationMillis: 8000,
+            parallelBranches: [
+              { name: 'esiadapter', stages: [{ nodeId: 'p1', name: 'esiadapter', status: 'ABORTED', durationMillis: 8000 }] }
+            ]
+          },
+          { nodeId: 'c4', name: 'Update Vars', status: 'SKIPPED', durationMillis: 0 },
+          { nodeId: 'c5', name: 'Deploy', status: 'SKIPPED', durationMillis: 0 }
+        ]
+      }]
+    }]
+  }, new Map(), safeUrl, 'auto');
+
+  const okRail = 'stroke="color-mix(in srgb, var(--jfs-ok) 58%, var(--jfs-card))"';
+  const abortedRail = 'stroke="color-mix(in srgb, var(--jfs-aborted) 68%, var(--jfs-card))"';
+  assert.ok(nestedSvg.includes(okRail), 'prefix stages before abort must have green rail');
+  assert.ok(nestedSvg.includes(abortedRail), 'stages from abort onward must have grey rail');
+  assert.equal(nestedSvg.includes('var(--jfs-err)'), false, 'ABORTED graph must not use red error token');
 });

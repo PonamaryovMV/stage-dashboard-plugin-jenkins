@@ -69,7 +69,8 @@
 .jfs-step-dot { width: 9px; height: 9px; border-radius: 999px; margin-top: 3px; flex-shrink: 0; background: var(--jfs-muted); position: relative; z-index: 1; }
 .jfs-step-dot[data-status="SUCCESS"] { background: var(--jfs-ok); }
 .jfs-step-dot[data-status="UNSTABLE"] { background: var(--jfs-warn); }
-.jfs-step-dot[data-status="FAILED"], .jfs-step-dot[data-status="ABORTED"] { background: var(--jfs-err); }
+.jfs-step-dot[data-status="FAILED"] { background: var(--jfs-err); }
+.jfs-step-dot[data-status="ABORTED"] { background: var(--jfs-aborted); }
 .jfs-step-dot[data-status="RUNNING"] { background: var(--jfs-primary); }
 .jfs-step-info { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .jfs-step-cmd { font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

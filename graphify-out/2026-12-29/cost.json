@@ -1,0 +1,78 @@
+{
+  "runs": [
+    {
+      "date": "2026-12-11T22:15:46.449859+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 8
+    },
+    {
+      "date": "2026-12-11T22:22:00.256061+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 33
+    },
+    {
+      "date": "2026-12-11T23:11:55.197475+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 33
+    },
+    {
+      "date": "2026-12-12T00:00:39.699372+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 40
+    },
+    {
+      "date": "2026-12-12T01:54:33.705657+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 24
+    },
+    {
+      "date": "2026-12-12T12:01:21.740996+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 14
+    },
+    {
+      "date": "2026-12-12T13:48:30.835425+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 13
+    },
+    {
+      "date": "2026-12-12T14:28:24.010133+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 6
+    },
+    {
+      "date": "2026-12-12T14:41:12.923233+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 7
+    },
+    {
+      "date": "2026-12-12T14:49:23.751751+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 7
+    },
+    {
+      "date": "2026-12-12T15:01:10.768315+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 6
+    },
+    {
+      "date": "2026-12-12T15:43:32.721596+00:00",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "files": 14
+    }
+  ],
+  "total_input_tokens": 0,
+  "total_output_tokens": 0
+}
